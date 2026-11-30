@@ -16,6 +16,10 @@ studio_add_test(image_viewport_transform_test image_viewport_transform
     image_viewport_transform_test.cpp)
 studio_add_test(dataset_visual_test dataset_visual_contract
     dataset_visual_test.cpp "${CMAKE_SOURCE_DIR}/resources/studio.qrc")
+studio_add_test(height_dataset_visual_test height_dataset_visual_contract
+    height_dataset_visual_test.cpp "${CMAKE_SOURCE_DIR}/resources/studio.qrc")
+target_compile_definitions(height_dataset_visual_test PRIVATE
+    STUDIO_HEIGHT_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata/height")
 studio_add_test(workflow_engine_test workflow_engine
     workflow_test.cpp)
 studio_add_test(workflow_document_test workflow_document_roundtrip

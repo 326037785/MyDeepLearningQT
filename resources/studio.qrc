@@ -17,6 +17,7 @@
     <file alias="threshold.svg">icons/threshold.svg</file>
     <file alias="fill.svg">icons/fill.svg</file>
     <file alias="pick.svg">icons/pick.svg</file>
+    <file alias="pseudocolor.svg">icons/pseudocolor.svg</file>
     <file alias="undo.svg">icons/undo.svg</file>
     <file alias="redo.svg">icons/redo.svg</file>
     <file alias="zoom-in.svg">icons/zoom-in.svg</file>

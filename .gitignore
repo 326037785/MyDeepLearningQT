@@ -2,6 +2,7 @@
 /build/
 /Testing/
 /CMakeUserPresets.json
+/test/testdata/height/laser_camera_single_channel_height.tif
 
 # Local AI bridge notes
 /.ai-bridge/

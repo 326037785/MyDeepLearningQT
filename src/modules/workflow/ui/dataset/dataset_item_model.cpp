@@ -1,6 +1,7 @@
 #include "modules/workflow/ui/dataset/dataset_item_model.h"
+#include "common/processor/height_image.h"
+#include "common/ui/icon_provider.h"
 
-#include <QFileIconProvider>
 #include <QFileInfo>
 #include <QIcon>
 #include <QColor>
@@ -35,8 +36,15 @@ QVariant DatasetItemModel::data(const QModelIndex& index, int role) const {
         return tooltip;
     }
     if (role == Qt::ForegroundRole && !item.valid) return QColor("#A74720");
-    if (role == Qt::DecorationRole)
-        return item.valid ? QIcon(path) : QIcon::fromTheme("dialog-error");
+    if (role == Qt::DecorationRole) {
+        if (!item.valid) {
+            return QIcon::fromTheme("dialog-error");
+        }
+        if (jocelin::processor::is_height_tiff_path(item.path)) {
+            return IconProvider::icon("dataset");
+        }
+        return QIcon(path);
+    }
     if (role == PathRole) return path;
     if (role == ValidRole) return item.valid;
     if (role == ErrorRole) return QString::fromStdString(item.error);

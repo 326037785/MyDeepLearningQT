@@ -803,4 +803,9 @@ Cancel keeps Project data unchanged; unavailable weights cannot be used for trai
     <message><source>Unsaved boxes</source><translation>未保存的标注框</translation></message>
     <message><source>Save the current boxes before continuing?</source><translation>继续之前保存当前的标注框？</translation></message>
   </context>
+  <context>
+    <name>DatasetImportDialog</name>
+    <message><source>Pseudocolor</source><translation>伪彩色</translation></message>
+    <message><source>Pseudocolor range</source><translation>伪彩色范围</translation></message>
+  </context>
 </TS>

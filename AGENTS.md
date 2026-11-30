@@ -3,6 +3,7 @@
 - Before proposing product or architecture changes, read `docs/project-overview.md`, `docs/ai_metadata.md` and the owning module documentation, plus Core `docs/project-overview.md` and `docs/trainer-build-and-weight-loading.md` for backend contracts. Read `README.md` for build and test rules. If present, also consult `.ai-bridge/project-context.md`, `.ai-bridge/decisions.md` and `.ai-bridge/current-handoff.md`. Current user decisions and owning design documents take precedence over handoff summaries.
 
 - For Qt annotation tool work, read `docs/annotation-tool-layering.md` before changing code. Tool definitions and gesture maintenance are task-independent; each Task composes its tools and owns target edits, undo history and validation. The document records the implemented boundary and behavior constraints.
+- For Data node TIFF height image preview, follow [the Core and Qt display rules](docs/data-node-height-image-display.md).
 - In changed C++ code, every `if` branch uses braces. Spell out simple data types such as `int`, `bool`, `QPoint`, and `QImage` instead of using `auto`.
 
 - Use the single owner-approved Studio build directory from the local preset. Import `DeepLearning::Core` from its existing build directory or an explicitly selected installation; do not compile a second Core copy. Do not install Core or create `package` output unless the owner requests it.

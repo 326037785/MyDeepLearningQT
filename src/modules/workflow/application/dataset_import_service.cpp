@@ -1,5 +1,6 @@
 #include "modules/workflow/application/dataset_import_service.h"
 #include "modules/task/application/task_dataset_binding.h"
+#include "common/processor/height_image.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -116,6 +117,11 @@ DatasetImportResult DatasetImportService::import_paths(
         if (!info.exists() || !info.isFile()) {
             item.valid = false;
             item.error = QObject::tr("File does not exist").toStdString();
+        } else if (jocelin::processor::is_height_tiff_path(item.path)) {
+            if (jocelin::processor::read_height_image_tiff(item.path).empty()) {
+                item.valid = false;
+                item.error = QObject::tr("Unsupported or damaged image").toStdString();
+            }
         } else {
             QImageReader reader(path);
             reader.setDecideFormatFromContent(true);
