@@ -1,3 +1,4 @@
+#include "common/diagnostics/exception.h"
 #include "modules/diagnostics/activity_log.h"
 #include "modules/execution/application/execution_module.h"
 #include "modules/model_management/application/model_actions.h"
@@ -11,6 +12,7 @@
 #include "modules/settings/application/ui_language.h"
 
 #include <checkpoint/checkpoint_catalog.h>
+#include <common/exception/exception.h>
 
 #include <QAction>
 #include <QAbstractButton>
@@ -52,6 +54,30 @@
 
 namespace {
 void require(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
+
+void error_identity_contract() {
+    const auto studio_code = studio::ErrorCode::ProjectWriteFailed;
+    const std::int32_t numeric_code = static_cast<std::int32_t>(studio_code);
+    const auto overlapping_core_code = static_cast<jocelin::exception::ErrorCode>(numeric_code);
+    const QString diagnostic = QString::fromUtf8("原始诊断\nsecond line");
+
+    std::optional<studio::ErrorInfo> core_error;
+    try {
+        throw jocelin::exception::Exception(overlapping_core_code, diagnostic.toStdString());
+    } catch (...) {
+        core_error = studio::describe_current_error(studio::ErrorDomain::Studio, "fallback");
+    }
+    const studio::ErrorInfo studio_error = studio::describe_error(studio::Exception(studio_code, diagnostic));
+    require(core_error && core_error->domain == studio::ErrorDomain::Core && core_error->code == numeric_code &&
+            core_error->diagnostic == diagnostic && core_error->log_text() == "[Core:2000] " + diagnostic &&
+            studio_error.domain == studio::ErrorDomain::Studio && studio_error.code == numeric_code &&
+            studio_error.diagnostic == diagnostic && studio_error.log_text() == "[Studio:2000] " + diagnostic,
+            "error propagation renumbered a code, merged overlapping domains or altered the diagnostic");
+
+    const studio::ErrorInfo legacy = studio::describe_error(std::runtime_error(""), studio::ErrorDomain::Core);
+    require(legacy.domain == studio::ErrorDomain::Core && !legacy.code && legacy.diagnostic.isEmpty(),
+            "uncoded errors must retain their source and diagnostic");
+}
 
 void activity_log_contract(QWidget& host, const QString& root) {
     QString path;
@@ -124,7 +150,7 @@ void execution_failure_contract(studio::ProjectManager& project, studio::NodeWor
             execution.start_training(0);
         }
     };
-    execution.log = [&](const QString& text) { failed = failed || text.startsWith("Inference failed:"); };
+    execution.log = [&](const QString& text) { failed = failed || text.startsWith("Inference failed: [Core] "); };
     execution.status = [](const QString&, int) {};
     execution.show_log = [] {};
     execution.runtime_status = [&](const QString&, const char* state) { runtime_state = state; };
@@ -161,6 +187,7 @@ int main(int argc, char** argv) try {
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, temporary.path());
     QWidget host;
+    error_identity_contract();
     activity_log_contract(host, temporary.path());
     QMenu menu;
     QToolBar toolbar;

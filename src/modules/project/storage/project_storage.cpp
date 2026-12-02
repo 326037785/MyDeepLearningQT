@@ -1,4 +1,5 @@
 #include "modules/project/storage/project_storage.h"
+#include "common/diagnostics/exception.h"
 
 #include <QDir>
 #include <QFile>
@@ -45,8 +46,10 @@ QByteArray ProjectStorage::read(const QString& path) {
 void ProjectStorage::write_atomic(const QString& path, const QByteArray& data) {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() ||
-        !file.commit())
-        throw std::runtime_error(("cannot atomically write " + path).toStdString());
+        !file.commit()) {
+        throw Exception(ErrorCode::ProjectWriteFailed,
+            QStringLiteral("cannot atomically write %1: %2").arg(path, file.errorString()));
+    }
 }
 
 void ProjectStorage::copy_directory(const QString& source, const QString& destination) {

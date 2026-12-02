@@ -757,6 +757,7 @@ Cancel keeps Project data unchanged; unavailable weights cannot be used for trai
   </context>
   <context>
     <name>QWidget</name>
+    <message><source>Inference failed. See Activity Log for details.</source><translation>推理失败。详情请查看活动日志。</translation></message>
     <message><source>Square training image size</source><translation>训练图像尺寸</translation></message>
     <message><source>TP / FP / FN</source><translation>TP / FP / FN</translation></message>
     <message><source>Top confidence</source><translation>最高置信度</translation></message>

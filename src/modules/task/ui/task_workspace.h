@@ -49,10 +49,10 @@ public:
     void training_started();
     void update_training_progress(const jocelin::train::TrainingProgress& progress);
     void finish_training(const jocelin::training::TrainingResult& result,
-                         const QString& error);
+                         bool failed);
     void inference_started();
     void update_inference_progress(size_t done, size_t total, const QString& image);
-    void finish_inference(const QString& error);
+    void finish_inference(bool failed);
 
     std::function<void()> back_requested;
     std::function<void()> changed;

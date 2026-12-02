@@ -1,6 +1,4 @@
 #include "modules/execution/integration/inference_job.h"
-#include <common/exception/pipeline_exception.h>
-
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <stdexcept>
@@ -19,11 +17,13 @@ void InferenceJob::start(const jocelin::inference::InferenceRequest& request) {
     if (watcher_.isRunning()) throw std::runtime_error("inference job is already running");
     watcher_.setFuture(QtConcurrent::run([this, request] {
         InferenceOutcome outcome;
+        ErrorDomain legacy_domain = ErrorDomain::Core;
         try {
             auto response = jocelin::inference::infer(request, [this](size_t done, size_t total, const std::string& path) {
                 const QString image = QString::fromStdString(path);
                 QMetaObject::invokeMethod(this, [this, done, total, image] { if (progress) progress(done, total, image); }, Qt::QueuedConnection);
             });
+            legacy_domain = ErrorDomain::Studio;
             outcome.report = std::move(response.report);
             outcome.fallback = std::move(response.fallback);
             std::visit([&outcome](const auto& report) {
@@ -46,8 +46,7 @@ void InferenceJob::start(const jocelin::inference::InferenceRequest& request) {
                 }
             }, outcome.report);
         } catch (...) {
-            outcome.error = QString::fromStdString(jocelin::exception::message(
-                std::current_exception(), QObject::tr("Unknown inference error").toStdString()));
+            outcome.error = describe_current_error(legacy_domain, QObject::tr("Unknown inference error"));
         }
         return outcome;
     }));

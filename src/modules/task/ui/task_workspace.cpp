@@ -785,10 +785,10 @@ void TaskWorkspace::update_training_progress(
 
 void TaskWorkspace::finish_training(
     const jocelin::training::TrainingResult& result,
-    const QString& error)
+    bool failed)
 {
     set_runtime_busy(false);
-    training_->finish(result, error);
+    training_->finish(result, failed);
     results_->refresh();
     if (changed) changed();
 }
@@ -806,13 +806,15 @@ void TaskWorkspace::update_inference_progress(
     inference_->update_progress(done, total, image);
 }
 
-void TaskWorkspace::finish_inference(const QString& error)
+void TaskWorkspace::finish_inference(bool failed)
 {
     set_runtime_busy(false);
-    inference_->finish(error);
+    inference_->finish(failed);
     refresh_annotation();
     results_->refresh();
-    if (error.isEmpty()) activate_step(Step::Annotation);
+    if (!failed) {
+        activate_step(Step::Annotation);
+    }
     if (changed) changed();
 }
 

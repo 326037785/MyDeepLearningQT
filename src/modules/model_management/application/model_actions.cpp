@@ -1,4 +1,5 @@
 #include "modules/model_management/application/model_actions.h"
+#include "common/diagnostics/exception.h"
 #include "modules/task/integration/storage/model_list_storage.h"
 #include "modules/task/integration/storage/model_weight_assets.h"
 #include "common/io/json_file_writer.h"
@@ -84,6 +85,7 @@ void ModelActions::import_model(int node_id) {
     if (manifest_path.isEmpty()) return;
     QString imported_asset_directory;
     bool import_added = false;
+    ErrorDomain legacy_domain = ErrorDomain::Unknown;
     try {
         const std::filesystem::path ir_weights = jocelin::Ov::ir_weights_path(
             std::filesystem::u8path(manifest_path.toStdString()));
@@ -407,9 +409,11 @@ void ModelActions::import_model(int node_id) {
                 (native ? ".pt" : (source_info.suffix().isEmpty() ? QString{} : "." + source_info.suffix()));
             const QString destination = QDir(asset_directory).filePath(filename);
             if (native) {
+                legacy_domain = ErrorDomain::Core;
                 const auto report = jocelin::model::import_model_weights(
                     config, weight.source_path.toStdString(), destination.toStdString(),
                     detection ? model.classes : std::vector<jocelin::model::ModelClass>{});
+                legacy_domain = ErrorDomain::Unknown;
                 QFile report_file(QDir(asset_directory).filePath(QString::fromStdString(weight.id) + "-load-report.txt"));
                 if (!report_file.open(QIODevice::WriteOnly | QIODevice::Text))
                     throw std::runtime_error("cannot save model import report");
@@ -451,10 +455,15 @@ void ModelActions::import_model(int node_id) {
         status(
             tr("%1 imported into Task Model List").arg(QString::fromStdString(added.name)), 5000);
     } catch (const std::exception& error) {
-        if (!import_added && !imported_asset_directory.isEmpty())
+        if (!import_added && !imported_asset_directory.isEmpty()) {
             QDir(imported_asset_directory).removeRecursively();
+        }
+        const ErrorInfo failure = describe_error(error, legacy_domain);
+        if (log) {
+            log(tr("Cannot import model") + ": " + failure.log_text());
+        }
         QMessageBox::warning(
-            dialog_parent_, tr("Cannot import model"), QString::fromUtf8(error.what()));
+            dialog_parent_, tr("Cannot import model"), failure.diagnostic);
     }
 }
 

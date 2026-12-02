@@ -1,5 +1,7 @@
 #pragma once
 
+#include "common/diagnostics/exception.h"
+
 #include <training/training_service.h>
 
 #include <QFutureWatcher>
@@ -8,12 +10,13 @@
 
 #include <atomic>
 #include <functional>
+#include <optional>
 
 namespace studio {
 
 struct TrainingOutcome {
     jocelin::training::TrainingResult result;
-    QString error;
+    std::optional<ErrorInfo> error;
 };
 
 // Runs the currently supported training service off the Qt UI thread and
@@ -32,7 +35,7 @@ public:
     std::function<void(const QString&)> warning;
     std::function<void(
         const jocelin::training::TrainingResult&,
-        const QString&)> completed;
+        const std::optional<ErrorInfo>&)> completed;
 
 private:
     QFutureWatcher<TrainingOutcome> watcher_;

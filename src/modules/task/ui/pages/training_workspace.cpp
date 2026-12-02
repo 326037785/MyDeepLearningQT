@@ -1107,11 +1107,11 @@ void TrainingWorkspace::update_progress(const jocelin::train::TrainingProgress& 
 
 void TrainingWorkspace::finish(
     const jocelin::training::TrainingResult& result,
-    const QString& error)
+    bool failed)
 {
     set_busy(false);
     set_runtime_state(
-        state_, !error.isEmpty() ? QStringLiteral("error") :
+        state_, failed ? QStringLiteral("error") :
                 result.end_state == jocelin::training::TrainingEndState::Paused
                     ? QStringLiteral("paused") :
                 result.end_state == jocelin::training::TrainingEndState::Stopped

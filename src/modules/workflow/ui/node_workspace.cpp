@@ -369,10 +369,11 @@ void NodeWorkspace::update_training_progress(
 void NodeWorkspace::finish_training(
     int node_id,
     const jocelin::training::TrainingResult& result,
-    const QString& error)
+    bool failed)
 {
-    if (node_id == node_id_ && task_workspace_)
-        task_workspace_->finish_training(result, error);
+    if (node_id == node_id_ && task_workspace_) {
+        task_workspace_->finish_training(result, failed);
+    }
 }
 
 void NodeWorkspace::inference_started(int node_id) {
@@ -390,10 +391,11 @@ void NodeWorkspace::update_inference_progress(
         task_workspace_->update_inference_progress(done, total, image);
 }
 
-void NodeWorkspace::finish_inference(int node_id, const QString& error)
+void NodeWorkspace::finish_inference(int node_id, bool failed)
 {
-    if (node_id == node_id_ && task_workspace_)
-        task_workspace_->finish_inference(error);
+    if (node_id == node_id_ && task_workspace_) {
+        task_workspace_->finish_inference(failed);
+    }
 }
 
 } // namespace studio

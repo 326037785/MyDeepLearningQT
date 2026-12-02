@@ -6,7 +6,7 @@
 #include <QCoreApplication>
 #include <QFutureWatcher>
 #include <functional>
-#include <utility>
+#include <optional>
 namespace studio {
 class ExecutionModule final : public QObject {
     Q_DECLARE_TR_FUNCTIONS(studio::ExecutionModule)
@@ -27,12 +27,17 @@ public:
     std::function<void(const QString&, const char*)> runtime_status;
     std::function<void()> changed;
 private:
+    struct ConversionOutcome {
+        jocelin::model::ModelWeight weight;
+        std::optional<ErrorInfo> error;
+    };
+
     WorkflowGraph& graph();
     void message(const QString& text, int timeout = 0);
     void training_progress(const jocelin::train::TrainingProgress& progress);
     void training_log(const QString& message);
     void training_warning(const QString& message);
-    void training_completed(const jocelin::training::TrainingResult& result, const QString& error);
+    void training_completed(const jocelin::training::TrainingResult& result, const std::optional<ErrorInfo>& error);
     void inference_progress(size_t done, size_t total, const QString& image);
     void inference_completed(const InferenceOutcome& outcome);
     void weight_conversion_completed();
@@ -41,7 +46,7 @@ private:
     QWidget* dialog_parent_;
     TrainingJob training_job_;
     InferenceJob inference_job_;
-    QFutureWatcher<std::pair<jocelin::model::ModelWeight, QString>> conversion_job_;
+    QFutureWatcher<ConversionOutcome> conversion_job_;
     int active_conversion_node_id_ = 0;
     QString active_conversion_model_id_;
     int active_training_node_id_ = 0;

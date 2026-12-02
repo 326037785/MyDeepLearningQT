@@ -1,3 +1,4 @@
+#include "common/diagnostics/exception.h"
 #include "modules/project/application/project_manager.h"
 #include "modules/project/application/project_path_validator.h"
 #include "modules/project/storage/recent_project_store.h"
@@ -290,12 +291,32 @@ void inference_persistence_roundtrip(const studio::ProjectModel& prototype) {
         studio::ProjectStorage::read(QDir(first_dir).filePath("sample_mask.png")) == old_mask,
         "failed inference changed the previous committed branch");
     pending = make_pending();
+    const QString pending_metadata = QDir(pending.first).filePath("sample_meta.json");
+    studio::ProjectStorage::write_atomic(pending_metadata, "{broken");
+    bool invalid_metadata = false;
+    try {
+        project.commit_inference_result(first, "model_1", "libtorch_fp32", pending.second, pending.first);
+    } catch (const studio::Exception& error) {
+        invalid_metadata = error.code() == studio::ErrorCode::InvalidStagedInferenceMetadata &&
+            QString::fromUtf8(error.what()).contains(pending_metadata);
+    }
+    project.discard_inference_directory(first, "model_1", "libtorch_fp32", pending.first);
+    require(invalid_metadata && studio::ProjectStorage::read(QDir(first_dir).filePath("result.json")) == old_json,
+        "invalid staged metadata must report its Studio code and preserve the previous result");
+
+    pending = make_pending();
     const auto workflow_file = QDir(project.root_directory()).filePath("workflows/" + project.active_workflow().id + ".json");
     const auto saved_workflow = workflow_file + ".test-backup";
     require(QFile::rename(workflow_file, saved_workflow) && QDir().mkpath(workflow_file), "cannot inject reference commit failure");
     bool commit_failed = false;
-    try { project.commit_inference_result(first, "model_1", "libtorch_fp32", pending.second, pending.first); }
-    catch (const std::runtime_error&) { commit_failed = true; }
+    try {
+        project.commit_inference_result(first, "model_1", "libtorch_fp32", pending.second, pending.first);
+    } catch (const std::exception& error) {
+        const studio::ErrorInfo failure = studio::describe_error(error);
+        commit_failed = failure.domain == studio::ErrorDomain::Studio &&
+            failure.code == static_cast<std::int32_t>(studio::ErrorCode::ProjectWriteFailed) &&
+            failure.diagnostic.contains(workflow_file);
+    }
     require(QDir().rmdir(workflow_file) && QFile::rename(saved_workflow, workflow_file), "cannot restore Workflow test fixture");
     project.discard_inference_directory(first, "model_1", "libtorch_fp32", pending.first);
     require(commit_failed && studio::ProjectStorage::read(QDir(first_dir).filePath("result.json")) == old_json &&

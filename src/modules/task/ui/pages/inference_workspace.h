@@ -41,7 +41,7 @@ public:
     void set_busy(bool busy);
     void begin();
     void update_progress(size_t done, size_t total, const QString& image);
-    void finish(const QString& error);
+    void finish(bool failed);
     std::function<void(const InferenceLaunchRequest&)> start_requested;
     std::function<void(const QString&, const QString&, jocelin::config::WeightType)> convert_weight_requested;
     std::function<void()> import_model_requested;

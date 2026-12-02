@@ -42,14 +42,14 @@ public:
     void finish_training(
         int node_id,
         const jocelin::training::TrainingResult& result,
-        const QString& error);
+        bool failed);
     void inference_started(int node_id);
     void update_inference_progress(
         int node_id,
         size_t done,
         size_t total,
         const QString& image);
-    void finish_inference(int node_id, const QString& error);
+    void finish_inference(int node_id, bool failed);
 
     std::function<void()> back_requested;
     std::function<void()> changed;

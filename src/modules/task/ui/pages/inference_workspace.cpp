@@ -915,15 +915,14 @@ void InferenceWorkspace::update_progress(
     current_image_->setToolTip(image);
 }
 
-void InferenceWorkspace::finish(const QString& error) {
+void InferenceWorkspace::finish(bool failed) {
     set_busy(false);
-    set_runtime_state(
-        state_, error.isEmpty() ? QStringLiteral("completed")
-                                : QStringLiteral("error"));
-    current_image_->setText(error.isEmpty()
-        ? tr("Completed · review in Annotation or Results")
-        : error);
-    if (error.isEmpty()) progress_->setValue(100);
+    set_runtime_state(state_, failed ? QStringLiteral("error") : QStringLiteral("completed"));
+    current_image_->setText(failed ? tr("Inference failed. See Activity Log for details.")
+                                   : tr("Completed · review in Annotation or Results"));
+    if (!failed) {
+        progress_->setValue(100);
+    }
     refresh();
 }
 

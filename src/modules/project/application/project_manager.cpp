@@ -1,4 +1,5 @@
 #include "modules/project/application/project_manager.h"
+#include "common/diagnostics/exception.h"
 #include "modules/task/integration/storage/model_weight_assets.h"
 #include "modules/task/integration/storage/model_list_storage.h"
 #include "modules/project/application/project_path_validator.h"
@@ -677,9 +678,10 @@ void ProjectManager::commit_inference_result(int node_id, const QString& model_i
                 QJsonParseError error;
                 const auto document = QJsonDocument::fromJson(ProjectStorage::read(file), &error);
                 if (error.error != QJsonParseError::NoError || !document.isObject()) {
-                    throw std::runtime_error(QStringLiteral("invalid staged inference metadata: %1\n%2")
+                    throw Exception(ErrorCode::InvalidStagedInferenceMetadata,
+                        QStringLiteral("invalid staged inference metadata: %1\n%2")
                         .arg(file, error.error != QJsonParseError::NoError
-                            ? error.errorString() : QStringLiteral("JSON root must be an object")).toStdString());
+                            ? error.errorString() : QStringLiteral("JSON root must be an object")));
                 }
                 auto metadata = document.object();
                 for (auto it = metadata.begin(); it != metadata.end(); ++it) {
@@ -714,9 +716,12 @@ void ProjectManager::commit_inference_result(int node_id, const QString& model_i
         [&relative](const auto& value) { return value.first == relative; });
     if (asset == serialized.inference_assets.end()) throw std::runtime_error("inference result was not serialized");
     ProjectStorage::write_atomic(QDir(staging).filePath("result.json"), asset->second);
-    QSaveFile workflow_file(QDir(root_directory_).filePath("workflows/" + active_workflow().id + ".json"));
-    if (!workflow_file.open(QIODevice::WriteOnly) || workflow_file.write(serialized.json) != serialized.json.size())
-        throw std::runtime_error("cannot prepare inference Workflow reference");
+    const QString workflow_path = QDir(root_directory_).filePath("workflows/" + active_workflow().id + ".json");
+    QSaveFile workflow_file(workflow_path);
+    if (!workflow_file.open(QIODevice::WriteOnly) || workflow_file.write(serialized.json) != serialized.json.size()) {
+        throw Exception(ErrorCode::ProjectWriteFailed,
+            QStringLiteral("cannot prepare inference Workflow reference %1: %2").arg(workflow_path, workflow_file.errorString()));
+    }
     QDir parent(QFileInfo(final).absolutePath());
     const auto backup = staging + ".previous";
     const bool had_result = QDir(final).exists();
@@ -730,7 +735,9 @@ void ProjectManager::commit_inference_result(int node_id, const QString& model_i
         const bool undone = parent.rename(final, staging);
         if (!undone || (had_result && !parent.rename(backup, final)))
             throw std::runtime_error(("cannot restore previous inference branch at " + backup).toStdString());
-        throw std::runtime_error("cannot commit inference Workflow reference; previous branch restored");
+        throw Exception(ErrorCode::ProjectWriteFailed,
+            QStringLiteral("cannot commit inference Workflow reference %1; previous branch restored: %2")
+                .arg(workflow_path, workflow_file.errorString()));
     }
     active_workflow().document.graph = std::move(candidate);
     active_workflow().dirty = false;

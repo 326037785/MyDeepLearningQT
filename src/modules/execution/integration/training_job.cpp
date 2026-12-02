@@ -1,6 +1,4 @@
 #include "modules/execution/integration/training_job.h"
-#include <common/exception/pipeline_exception.h>
-
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <stdexcept>
@@ -14,8 +12,9 @@ TrainingJob::TrainingJob(QObject* parent) : QObject(parent) {
         this,
         [this] {
             const auto outcome = watcher_.result();
-            if (completed)
+            if (completed) {
                 completed(outcome.result, outcome.error);
+            }
         });
 }
 
@@ -29,6 +28,7 @@ void TrainingJob::start(
     pause_requested_.store(false);
     watcher_.setFuture(QtConcurrent::run([this, request] {
         TrainingOutcome outcome;
+        ErrorDomain legacy_domain = ErrorDomain::Studio;
         try {
             jocelin::training::TrainingCallbacks callbacks;
             callbacks.progress =
@@ -66,11 +66,11 @@ void TrainingJob::start(
             callbacks.pause_requested = [this] {
                 return pause_requested_.load();
             };
+            legacy_domain = ErrorDomain::Core;
             outcome.result =
                 jocelin::training::train(request, callbacks);
         } catch (...) {
-            outcome.error = QString::fromStdString(jocelin::exception::message(
-                std::current_exception(), QObject::tr("Unknown training error").toStdString()));
+            outcome.error = describe_current_error(legacy_domain, QObject::tr("Unknown training error"));
         }
         return outcome;
     }));

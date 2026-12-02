@@ -1,4 +1,5 @@
 #include "modules/project/ui/project_module.h"
+#include "common/diagnostics/exception.h"
 #include "app/main_window.h"
 #include "modules/project/ui/project_home.h"
 #include "modules/project/storage/recent_project_store.h"
@@ -201,7 +202,11 @@ bool ProjectModule::saveProject() {
         shell_.show_message(tr("Project saved"), 4000);
         return true;
     } catch (const std::exception& error) {
-        QMessageBox::critical(&shell_, tr("Save failed"), QString::fromUtf8(error.what()));
+        const ErrorInfo failure = describe_error(error, ErrorDomain::Studio);
+        if (log) {
+            log(tr("Save failed") + ": " + failure.log_text());
+        }
+        QMessageBox::critical(&shell_, tr("Save failed"), failure.diagnostic);
         return false;
     }
 }
@@ -228,7 +233,11 @@ bool ProjectModule::saveProjectAs() {
         shell_.show_message(tr("Project saved as an independent copy"), 4000);
         return true;
     } catch (const std::exception& error) {
-        QMessageBox::critical(&shell_, tr("Save Project As failed"), QString::fromUtf8(error.what()));
+        const ErrorInfo failure = describe_error(error, ErrorDomain::Studio);
+        if (log) {
+            log(tr("Save Project As failed") + ": " + failure.log_text());
+        }
+        QMessageBox::critical(&shell_, tr("Save Project As failed"), failure.diagnostic);
         return false;
     }
 }
@@ -265,7 +274,11 @@ void ProjectModule::newProjectFromTemplate(const QString& template_task) {
         shell_.show_message(template_task.isEmpty() ? tr("Project created") : tr("Project created from template"), 4000);
     } catch (const std::exception& error) {
         after_switch();
-        QMessageBox::critical(&shell_, tr("Create project failed"), QString::fromUtf8(error.what()));
+        const ErrorInfo failure = describe_error(error, ErrorDomain::Studio);
+        if (log) {
+            log(tr("Create project failed") + ": " + failure.log_text());
+        }
+        QMessageBox::critical(&shell_, tr("Create project failed"), failure.diagnostic);
     }
 }
 

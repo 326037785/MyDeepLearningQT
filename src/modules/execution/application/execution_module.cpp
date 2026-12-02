@@ -9,7 +9,6 @@
 #include "modules/model_management/application/weight_conversion.h"
 #include <checkpoint/checkpoint_catalog.h>
 #include <common/model/model_weight_matcher.h>
-#include <common/exception/pipeline_exception.h>
 #include <infer_network/conversion/onnx/native_export.h>
 #include <infer_network/ov/cls/cls_native_export.h>
 #include <infer_network/ov/od/od_native_export.h>
@@ -29,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace studio {
 namespace {
@@ -112,10 +112,12 @@ ExecutionModule::ExecutionModule(ProjectManager& project, NodeWorkspace& workspa
     training_job_.progress = [this](const jocelin::train::TrainingProgress& progress) { training_progress(progress); };
     training_job_.log = [this](const QString& message) { training_log(message); };
     training_job_.warning = [this](const QString& message) { training_warning(message); };
-    training_job_.completed = [this](const jocelin::training::TrainingResult& result, const QString& error) { training_completed(result, error); };
+    training_job_.completed = [this](const jocelin::training::TrainingResult& result, const std::optional<ErrorInfo>& error) {
+        training_completed(result, error);
+    };
     inference_job_.progress = [this](size_t done, size_t total, const QString& image) { inference_progress(done, total, image); };
     inference_job_.completed = [this](const InferenceOutcome& outcome) { inference_completed(outcome); };
-    connect(&conversion_job_, &QFutureWatcher<std::pair<jocelin::model::ModelWeight, QString>>::finished,
+    connect(&conversion_job_, &QFutureWatcher<ConversionOutcome>::finished,
             this, [this] { weight_conversion_completed(); });
 }
 
@@ -163,29 +165,30 @@ void ExecutionModule::training_warning(const QString& message) {
     warning->open();
 }
 
-void ExecutionModule::training_completed(const jocelin::training::TrainingResult& result, const QString& job_error) {
-    QString error = job_error;
+void ExecutionModule::training_completed(const jocelin::training::TrainingResult& result,
+                                         const std::optional<ErrorInfo>& job_error) {
+    std::optional<ErrorInfo> error = job_error;
     auto* model = TaskWorkspaceService(graph(), active_training_node_id_).find_model(active_training_model_id_);
     if (model) {
-        if (job_error.isEmpty()) {
+        if (!job_error) {
             model->completed_epochs = result.completed_epochs;
             model->best_epoch = result.best_epoch;
             model->metric_name = result.best_epoch > 0 ? result.metric_name : std::string{};
             model->metric = result.best_metric;
         }
 
-        const bool paused = error.isEmpty() &&
+        const bool paused = !error &&
             result.end_state == jocelin::training::TrainingEndState::Paused;
-        const bool completed = error.isEmpty() &&
+        const bool completed = !error &&
             result.end_state == jocelin::training::TrainingEndState::Completed;
-        const bool stopped = error.isEmpty() &&
+        const bool stopped = !error &&
             result.end_state == jocelin::training::TrainingEndState::Stopped;
         const std::string weight_path = paused
             ? result.last_model_path
             : (completed || stopped) ? result.best_model_path : std::string{};
         if ((paused || completed) && !QFileInfo(QString::fromStdString(weight_path)).isFile()) {
-            error = tr("Training ended without an available checkpoint: %1")
-                .arg(QString::fromStdString(weight_path));
+            error = ErrorInfo{ErrorDomain::Studio, static_cast<std::int32_t>(ErrorCode::TrainingCheckpointUnavailable),
+                tr("Training ended without an available checkpoint: %1").arg(QString::fromStdString(weight_path))};
         }
         const bool has_weight = (paused || completed || stopped) && !weight_path.empty() &&
             QFileInfo(QString::fromStdString(weight_path)).isFile();
@@ -196,10 +199,10 @@ void ExecutionModule::training_completed(const jocelin::training::TrainingResult
                 model->image_width = checkpoint.image_width;
                 model->image_height = checkpoint.image_height;
             } catch (const std::exception& failure) {
-                error = QString::fromUtf8(failure.what());
+                error = describe_error(failure, ErrorDomain::Core);
             }
         }
-        if (has_weight && error.isEmpty()) {
+        if (has_weight && !error) {
             const auto created_at =
                 QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
             if (auto* weight = jocelin::model::find_training_weight(*model)) {
@@ -224,7 +227,7 @@ void ExecutionModule::training_completed(const jocelin::training::TrainingResult
                 model->weights.push_back(std::move(created_weight));
             }
         }
-        model->training_status = !error.isEmpty()
+        model->training_status = error
             ? jocelin::model::ModelTrainingStatus::Failed
             : result.end_state == jocelin::training::TrainingEndState::Paused
                 ? jocelin::model::ModelTrainingStatus::Paused
@@ -241,7 +244,7 @@ void ExecutionModule::training_completed(const jocelin::training::TrainingResult
     if (active_training_node_id_ != 0 &&
         graph().nodes().count(active_training_node_id_) != 0) {
         workspace_.finish_training(
-            active_training_node_id_, result, error);
+            active_training_node_id_, result, error.has_value());
     }
     if (!active_training_run_directory_.isEmpty()) {
         QJsonObject run{
@@ -258,12 +261,12 @@ void ExecutionModule::training_completed(const jocelin::training::TrainingResult
             {"metric_name", QString::fromStdString(result.metric_name)},
             {"best_model", QString::fromStdString(result.best_model_path)},
             {"last_model", QString::fromStdString(result.last_model_path)},
-            {"status", !error.isEmpty() ? "error" :
+            {"status", error ? "error" :
                 result.end_state == jocelin::training::TrainingEndState::Paused
                     ? "paused" :
                 result.end_state == jocelin::training::TrainingEndState::Stopped
                     ? "stopped" : "completed"},
-            {"error", error},
+            {"error", error ? error->diagnostic : QString{}},
             {"started_at", active_training_started_at_},
             {"completed_at", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
         if (active_training_node_id_ != 0 &&
@@ -274,12 +277,12 @@ void ExecutionModule::training_completed(const jocelin::training::TrainingResult
             run["task"] = QString::fromStdString(task.task);
             run["capacity"] = QString::fromStdString(task.model_scale);
             run["model_index"] = task.model_index;
-            run["requested_epochs"] = error.isEmpty() ? result.effective_config.num_epochs : task.training.epochs;
+            run["requested_epochs"] = error ? task.training.epochs : result.effective_config.num_epochs;
         }
         write_json_file(
             QDir(active_training_run_directory_).filePath("run.json"), run);
     }
-    if (error.isEmpty()) {
+    if (!error) {
         const QString completion =
             result.end_state == jocelin::training::TrainingEndState::Paused
                 ? tr("Training paused") :
@@ -290,23 +293,22 @@ void ExecutionModule::training_completed(const jocelin::training::TrainingResult
         append_log_file(active_training_log_path_, completion);
     }
     else {
-        log(tr("Training failed: %1").arg(error));
-        append_log_file(
-            active_training_log_path_,
-            tr("Training failed: %1").arg(error));
+        const QString message = tr("Training failed: %1").arg(error->log_text());
+        log(message);
+        append_log_file(active_training_log_path_, message);
     }
     try {
         if (project_.has_storage()) project_.save_project();
     } catch (const std::exception& catalog_error) {
         const QString message =
             tr("ModelList could not be persisted: %1")
-                .arg(QString::fromUtf8(catalog_error.what()));
+                .arg(describe_error(catalog_error, ErrorDomain::Studio).log_text());
         log(message);
         append_log_file(active_training_log_path_, message);
         show_log();
     }
     workspace_.refresh_models();
-    if (!error.isEmpty()) { show_log(); }
+    if (error) { show_log(); }
     active_training_node_id_ = 0;
     active_training_model_id_.clear();
     active_training_source_mode_.clear();
@@ -318,7 +320,9 @@ void ExecutionModule::training_completed(const jocelin::training::TrainingResult
     active_training_started_at_.clear();
     active_training_log_path_.clear();
     editing_changed(true);
-    if (!error.isEmpty()) runtime_status(tr("Error"), "error");
+    if (error) {
+        runtime_status(tr("Error"), "error");
+    }
     changed();
 }
 
@@ -365,16 +369,16 @@ void ExecutionModule::inference_completed(const InferenceOutcome& outcome) {
         warning->setAttribute(Qt::WA_DeleteOnClose);
         warning->open();
     }
-    QString error = outcome.error;
-    if (error.isEmpty()) {
+    std::optional<ErrorInfo> error = outcome.error;
+    if (!error) {
         try {
             project_.commit_inference_result(active_inference_node_id_, active_inference_model_id_,
                 active_inference_weight_id_, outcome.report, active_inference_staging_);
         } catch (const std::exception& failure) {
-            error = QString::fromUtf8(failure.what());
+            error = describe_error(failure, ErrorDomain::Studio);
         }
     }
-    if (!error.isEmpty() && graph().nodes().count(active_inference_node_id_)) {
+    if (error && graph().nodes().count(active_inference_node_id_)) {
         TaskWorkspaceService(graph(), active_inference_node_id_).task().runtime.inference_status = active_inference_previous_status_;
         project_.active_workflow().dirty = false;
     }
@@ -382,16 +386,16 @@ void ExecutionModule::inference_completed(const InferenceOutcome& outcome) {
         project_.discard_inference_directory(active_inference_node_id_, active_inference_model_id_,
             active_inference_weight_id_, active_inference_staging_);
     } catch (const std::exception& failure) {
-        log(QString::fromUtf8(failure.what()));
+        log(describe_error(failure, ErrorDomain::Studio).log_text());
     }
-    workspace_.finish_inference(active_inference_node_id_, error);
+    workspace_.finish_inference(active_inference_node_id_, error.has_value());
     workspace_.set_runtime_busy(false);
-    if (error.isEmpty()) {
+    if (!error) {
         log(outcome.summary);
         message(tr("Inference completed"));
     }
     else {
-        log(tr("Inference failed: %1").arg(error));
+        log(tr("Inference failed: %1").arg(error->log_text()));
         show_log();
     }
     active_inference_node_id_ = 0;
@@ -400,7 +404,9 @@ void ExecutionModule::inference_completed(const InferenceOutcome& outcome) {
     active_inference_staging_.clear();
     active_inference_previous_status_.clear();
     editing_changed(true);
-    if (!error.isEmpty()) runtime_status(tr("Error"), "error");
+    if (error) {
+        runtime_status(tr("Error"), "error");
+    }
     changed();
 }
 
@@ -464,30 +470,31 @@ void ExecutionModule::start_weight_conversion(
         log(tr("Converting %1 to %2").arg(QString::fromStdString(model->name), format_name));
         conversion_job_.setFuture(QtConcurrent::run([config, openvino, checkpoint = source->path,
             parent_id = source->id, id = target_id.toStdString(), path = output_path.toStdString()] {
-            std::pair<jocelin::model::ModelWeight, QString> outcome;
+            ConversionOutcome outcome;
             try {
                 if (openvino) {
                     const jocelin::Ov::NativeExportRequest request{config, checkpoint, path, id, parent_id};
                     switch (config.tool_type) {
                     case jocelin::config::ToolType::Sg:
-                        outcome.first = jocelin::Ov::export_sg_model(request);
+                        outcome.weight = jocelin::Ov::export_sg_model(request);
                         break;
                     case jocelin::config::ToolType::Cls:
-                        outcome.first = jocelin::Ov::export_cls_model(request);
+                        outcome.weight = jocelin::Ov::export_cls_model(request);
                         break;
                     case jocelin::config::ToolType::Od:
-                        outcome.first = jocelin::Ov::export_od_model(request);
+                        outcome.weight = jocelin::Ov::export_od_model(request);
                         break;
                     default:
-                        throw std::runtime_error("OpenVINO conversion is unavailable for this Task");
+                        outcome.error = ErrorInfo{ErrorDomain::Studio, std::nullopt,
+                            QStringLiteral("OpenVINO conversion is unavailable for this Task")};
+                        break;
                     }
                 } else {
-                    outcome.first = jocelin::infer_network::conversion::onnx::export_task_model(
+                    outcome.weight = jocelin::infer_network::conversion::onnx::export_task_model(
                         {config, checkpoint, path, id, parent_id});
                 }
             } catch (...) {
-                outcome.second = QString::fromStdString(jocelin::exception::message(
-                    std::current_exception(), "Unknown weight conversion error"));
+                outcome.error = describe_current_error(ErrorDomain::Core, QStringLiteral("Unknown weight conversion error"));
             }
             return outcome;
         }));
@@ -497,35 +504,43 @@ void ExecutionModule::start_weight_conversion(
         if (locked) {
             editing_changed(true);
         }
-        QMessageBox::critical(dialog_parent_, tr("Cannot convert weight"), QString::fromUtf8(error.what()));
+        const ErrorInfo failure = describe_error(error);
+        if (log) {
+            log(tr("Cannot convert weight") + ": " + failure.log_text());
+        }
+        QMessageBox::critical(dialog_parent_, tr("Cannot convert weight"), failure.diagnostic);
     }
 }
 
 void ExecutionModule::weight_conversion_completed() {
-    const std::pair<jocelin::model::ModelWeight, QString> outcome = conversion_job_.result();
-    QString error = outcome.second;
+    const ConversionOutcome outcome = conversion_job_.result();
+    std::optional<ErrorInfo> error = outcome.error;
+    QString detail = error ? error->diagnostic : QString{};
     bool registered = false;
-    if (error.isEmpty()) {
+    if (!error) {
         try {
-            const QStringList missing = ModelWeightAssets::missing(outcome.first);
+            const QStringList missing = ModelWeightAssets::missing(outcome.weight);
             if (!missing.isEmpty()) {
                 throw std::runtime_error(("converted weight assets are missing: " + missing.join(", ")).toStdString());
             }
             TaskWorkspaceService service(graph(), active_conversion_node_id_);
-            service.task().model_list.add_weight(active_conversion_model_id_.toStdString(), outcome.first);
+            service.task().model_list.add_weight(active_conversion_model_id_.toStdString(), outcome.weight);
             registered = true;
             project_.mark_active_dirty();
             project_.save_project();
         } catch (const std::exception& failure) {
-            error = registered
-                ? tr("The weight was converted but the project could not be saved: %1").arg(QString::fromUtf8(failure.what()))
-                : QString::fromUtf8(failure.what());
+            error = describe_error(failure, ErrorDomain::Studio);
+            detail = registered
+                ? tr("The weight was converted but the project could not be saved: %1").arg(error->diagnostic)
+                : error->diagnostic;
         }
     }
-    if (outcome.second.isEmpty() && !registered) {
-        for (const QString& asset : ModelWeightAssets::files(outcome.first)) {
+    if (!outcome.error && !registered) {
+        for (const QString& asset : ModelWeightAssets::files(outcome.weight)) {
             if (QFileInfo::exists(asset) && !QFile::remove(asset)) {
-                error += tr("\nCould not remove the incomplete asset: %1").arg(asset);
+                const QString cleanup = tr("Could not remove the incomplete asset: %1").arg(asset);
+                log(ErrorInfo{ErrorDomain::Studio, std::nullopt, cleanup}.log_text());
+                detail += '\n' + cleanup;
             }
         }
     }
@@ -533,18 +548,18 @@ void ExecutionModule::weight_conversion_completed() {
     active_conversion_model_id_.clear();
     editing_changed(true);
     workspace_.refresh_models();
-    if (error.isEmpty()) {
-        const QString format_name = outcome.first.format == jocelin::config::WeightType::OpenVino
+    if (!error) {
+        const QString format_name = outcome.weight.format == jocelin::config::WeightType::OpenVino
             ? QStringLiteral("OpenVINO") : QStringLiteral("ONNX");
         const QString success = tr("Weight converted to %1").arg(format_name);
         message(success, 5000);
         log(success);
     } else {
-        log(tr("Weight conversion failed: %1").arg(error));
+        log(tr("Weight conversion failed: %1").arg(error->log_text()));
         show_log();
         runtime_status(tr("Error"), "error");
         QMessageBox* warning = new QMessageBox(QMessageBox::Warning, tr("Weight conversion"),
-                                               error, QMessageBox::Ok, dialog_parent_);
+                                               detail, QMessageBox::Ok, dialog_parent_);
         warning->setAttribute(Qt::WA_DeleteOnClose);
         warning->open();
     }
@@ -557,6 +572,7 @@ void ExecutionModule::start_training(
     if (is_running()) return;
     bool created_model_row = false;
     bool resumed_model_row = false;
+    ErrorDomain legacy_domain = ErrorDomain::Unknown;
     try {
         if (graph().nodes().count(node_id) == 0 || graph().node(node_id).kind != NodeKind::TaskConfig)
             throw std::runtime_error("training must start from a Task Config node");
@@ -605,9 +621,11 @@ void ExecutionModule::start_training(
                 expected.tool_type = tool_type;
                 expected.model_index = task.model_index;
                 expected.model_scale = model_scale;
+                legacy_domain = ErrorDomain::Core;
                 const auto metadata = jocelin::checkpoint::inspect_checkpoint(
                     parent_training_weight->path);
                 jocelin::checkpoint::require_matching_spec(metadata, expected);
+                legacy_domain = ErrorDomain::Unknown;
             }
         }
         jocelin::checkpoint::CheckpointMetadata resume_metadata;
@@ -620,8 +638,10 @@ void ExecutionModule::start_training(
             if (!resume_weight ||
                 !QFileInfo::exists(QString::fromStdString(resume_weight->path)))
                 throw std::runtime_error("paused training checkpoint is unavailable");
+            legacy_domain = ErrorDomain::Core;
             resume_metadata = jocelin::checkpoint::inspect_checkpoint(
                 resume_weight->path);
+            legacy_domain = ErrorDomain::Unknown;
             if (!resume_metadata.resumable())
                 throw std::runtime_error("paused checkpoint is not resumable");
             if (resume_metadata.tool_type != tool_type ||
@@ -788,7 +808,11 @@ void ExecutionModule::start_training(
             editing_changed(true);
             workspace_.set_runtime_busy(false);
         }
-        QMessageBox::critical(dialog_parent_, tr("Cannot start training"), QString::fromUtf8(error.what()));
+        const ErrorInfo failure = describe_error(error, legacy_domain);
+        if (log) {
+            log(tr("Cannot start training") + ": " + failure.log_text());
+        }
+        QMessageBox::critical(dialog_parent_, tr("Cannot start training"), failure.diagnostic);
     }
 }
 
@@ -849,7 +873,7 @@ void ExecutionModule::start_inference(
                 try {
                     project_.discard_inference_directory(node_id, active_inference_model_id_, active_inference_weight_id_, active_inference_staging_);
                 } catch (const std::exception& cleanup_error) {
-                    log(QString::fromUtf8(cleanup_error.what()));
+                    log(describe_error(cleanup_error, ErrorDomain::Studio).log_text());
                 }
                 TaskWorkspaceService(graph(), node_id).task().runtime.inference_status = active_inference_previous_status_;
                 project_.active_workflow().dirty = false;
@@ -862,7 +886,11 @@ void ExecutionModule::start_inference(
             editing_changed(true);
             workspace_.set_runtime_busy(false);
         }
-        QMessageBox::critical(dialog_parent_, tr("Cannot start inference"), QString::fromUtf8(error.what()));
+        const ErrorInfo failure = describe_error(error);
+        if (log) {
+            log(tr("Cannot start inference") + ": " + failure.log_text());
+        }
+        QMessageBox::critical(dialog_parent_, tr("Cannot start inference"), failure.diagnostic);
     }
 }
 

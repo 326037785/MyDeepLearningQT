@@ -168,7 +168,7 @@ Qt sends task filtering inputs through InferenceRequest::config. Core produces t
 
 Training history and inference consume the evaluation criteria and metric values defined by the owning Core Task. Qt displays the metric names and values supplied by Core; it does not select, define, or recalculate task evaluation criteria. Label-dependent metrics require valid supervision, and unavailable metrics remain unavailable.
 
-Core's pipeline exceptions carry execution errors to Qt. Pause, Stop and Completed are training lifecycle outcomes. Extension rules are in [adding-modules.md](adding-modules.md).
+Studio preserves the original error domain, code and diagnostic across the Core boundary. Studio's own error codes and integration rules are in [error_inventory.md](error_inventory.md). Pause, Stop and Completed remain training lifecycle outcomes. Extension rules are in [adding-modules.md](adding-modules.md).
 
 **Checkpoint availability**: Qt registers an existing checkpoint from TrainingResult.
 Paused and Completed require their selected checkpoint; an unavailable checkpoint

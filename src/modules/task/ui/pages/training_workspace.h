@@ -46,7 +46,7 @@ public:
     void set_busy(bool busy);
     void begin();
     void update_progress(const jocelin::train::TrainingProgress& progress);
-    void finish(const jocelin::training::TrainingResult& result, const QString& error);
+    void finish(const jocelin::training::TrainingResult& result, bool failed);
     std::function<void(const TrainingLaunchRequest&)> start_requested;
     std::function<void()> stop_requested;
     std::function<void()> pause_requested;

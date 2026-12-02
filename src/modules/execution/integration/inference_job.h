@@ -1,5 +1,7 @@
 #pragma once
 
+#include "common/diagnostics/exception.h"
+
 #include <inference/inference_service.h>
 
 #include <QFutureWatcher>
@@ -7,12 +9,13 @@
 #include <QString>
 
 #include <functional>
+#include <optional>
 
 namespace studio {
 
 struct InferenceOutcome {
     QString summary;
-    QString error;
+    std::optional<ErrorInfo> error;
     jocelin::inference::InferenceReport report;
     jocelin::runtime::FallbackNotice fallback;
 };
