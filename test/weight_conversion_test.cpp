@@ -54,9 +54,7 @@ void require(bool condition, const char* message) {
 
 jocelin::inference::InferenceReport predict(const studio::InferenceInputs& inputs) {
     jocelin::inference::Inference job(inputs.request);
-    auto report = job.infer(inputs.samples);
-    job.evaluate(report);
-    return report;
+    return job.infer(inputs.samples);
 }
 
 void require_same_result(const jocelin::inference::InferenceReport& expected,
@@ -437,7 +435,6 @@ int main(int argc, char** argv) try {
                 temporary.filePath(folder).toStdString());
             jocelin::inference::Inference job(request.request);
             auto report = job.infer(request.samples);
-            job.evaluate(report);
             require(!job.fallback().occurred && job.device() == device,
                     "converted inference did not use the selected device");
             return report;

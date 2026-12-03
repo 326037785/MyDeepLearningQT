@@ -67,8 +67,18 @@ void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::
                 }, Qt::QueuedConnection);
                 start = end;
             }
-            job.evaluate(outcome.report);
+            // Core returns the metrics of the whole job separately; this job keeps them on the
+            // report it hands to the Project.
+            const auto metrics = job.metric_result();
             legacy_domain = ErrorDomain::Studio;
+            std::visit([&metrics](auto& report) {
+                using Report = std::decay_t<decltype(report)>;
+                if constexpr (std::is_same_v<Report, jocelin::result::cls::ClsInferenceResult>) {
+                    report.metrics = std::get<jocelin::metric::cls::ClsScopeMetrics>(metrics);
+                } else if constexpr (std::is_same_v<Report, jocelin::result::od::OdInferenceResult>) {
+                    report.metrics = std::get<std::optional<jocelin::metric::MetricResult>>(metrics);
+                }
+            }, outcome.report);
             std::visit([&outcome](const auto& report) {
                 using Report = std::decay_t<decltype(report)>;
                 outcome.summary = QObject::tr("Inference completed for %1 image(s).").arg(report.samples.size());
