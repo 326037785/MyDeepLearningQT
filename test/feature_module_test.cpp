@@ -1,6 +1,7 @@
 #include "common/diagnostics/exception.h"
 #include "modules/diagnostics/activity_log.h"
 #include "modules/execution/application/execution_module.h"
+#include "modules/execution/integration/training_job.h"
 #include "modules/model_management/application/model_actions.h"
 #include "modules/task/ui/models/project_model_browser.h"
 #include "modules/workflow/ui/node_workspace.h"
@@ -39,6 +40,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
+#include <QStringList>
 #include <QStyle>
 #include <QStyleOptionViewItem>
 #include <QTemporaryDir>
@@ -114,6 +116,39 @@ void activity_log_contract(QWidget& host, const QString& root) {
     }
     require(QFile::exists(path), "closing the popup deleted the persistent log");
     require(QFile::remove(path), "cannot clean up the test session log");
+}
+
+void training_device_fallback_contract(const studio::TaskWorkspaceService& service, const QString& directory) {
+    const jocelin::config::Device unavailable_gpu{jocelin::config::DeviceType::Gpu, 999, "cuda:999"};
+    auto request = service.build_training_request(
+        unavailable_gpu, {jocelin::config::WeightMode::RandomInitialization, {}});
+    request.config.model_save_dir = directory.toStdString();
+    request.config.num_epochs = 1;
+    request.config.batch_size = 8;
+
+    QEventLoop finished;
+    QStringList warnings;
+    QStringList messages;
+    bool completed = false;
+    studio::TrainingJob job;
+    job.warning = [&](const QString& warning) { warnings.push_back(warning); };
+    job.log = [&](const QString& message) { messages.push_back(message); };
+    job.completed = [&](const jocelin::training::TrainingResult& result,
+                        const std::optional<studio::ErrorInfo>& error) {
+        completed = !error && result.end_state == jocelin::training::TrainingEndState::Completed &&
+            jocelin::config::is_cpu(result.effective_config.device);
+        finished.quit();
+    };
+
+    job.start(request);
+    finished.exec();
+
+    require(completed, "Qt training job did not complete with CPU fallback");
+    require(warnings.size() == 1 && warnings.front().contains("cuda:999 -> cpu"),
+            "Qt training job must warn only for the device adjustment");
+    require(messages.filter("adjusted device: cuda:999 -> cpu").size() == 1 &&
+            messages.filter("adjusted batch_size: ").size() == 1,
+            "Qt training job did not deliver the device and batch adjustment logs");
 }
 
 void execution_failure_contract(studio::ProjectManager& project, studio::NodeWorkspace& workspace,
@@ -643,6 +678,7 @@ int main(int argc, char** argv) try {
                 "Stopped checkpoint lost its inheritance or transfer lineage");
     }
     training_dialogs.stop();
+    training_device_fallback_contract(service, QDir(temporary.path()).filePath("device-fallback"));
     // Delete through the real browser -> ModelActions -> ProjectManager path.
     // Include an empty model and verify every workspace and persisted owner.
     studio::ProjectModel empty = added;

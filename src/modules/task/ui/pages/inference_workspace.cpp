@@ -16,7 +16,6 @@
 #include "modules/task/ui/filters/inference_filter_panel.h"
 #include "modules/task/ui/filters/task_inference_filter.h"
 #include "modules/task/ui/filters/od_inference_filter.h"
-#include <detection/od_model_factory.h>
 #include "modules/task/ui/pages/task_page_ui.h"
 
 #include <runtime/inference_route.h>
@@ -809,7 +808,7 @@ void InferenceWorkspace::update_command_presentation() {
     const jocelin::model::ModelEntry* checked_model = weight ? service_->find_model(checked.front().first) : nullptr;
     if (od_filter_) {
         const jocelin::model::ModelEntry* model = checked_model ? checked_model : model_browser_->current_model();
-        od_filter_->set_nms_available(model && model->model_index == jocelin::od_net::yolov8n_model_index,
+        od_filter_->set_nms_available(model && model->model_index == 0,
                                       service_->task().inference_config.od_nms_iou_threshold);
     }
     const bool show_batch_size = !od_filter_ || !weight || weight->format == jocelin::config::WeightType::LibTorch;

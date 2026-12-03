@@ -54,7 +54,7 @@ void TrainingJob::start(
                 return stop_requested_.load();
             };
             callbacks.adjustment = [this](const jocelin::train::ConfigAdjustment& value) {
-                if (value.field != "device") return;
+                if (value.field != jocelin::train::ConfigField::Device) return;
                 const QString message = QObject::tr("Training device fallback: %1 -> %2. %3")
                     .arg(QString::fromStdString(value.requested),
                          QString::fromStdString(value.effective),
