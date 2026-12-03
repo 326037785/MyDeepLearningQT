@@ -375,9 +375,10 @@ int main(int argc, char** argv) try {
         "OD model package import did not preserve channel order or create a new row");
     const jocelin::model::ModelWeight* imported_weight = jocelin::model::find_training_weight(imported);
     require(imported_weight != nullptr, "OD model package import lost the LibTorch branch");
-    const auto imported_response = jocelin::inference::infer(recovered.build_inference_request(
-        jocelin::config::cpu_device(), imported, *imported_weight, {}));
-    const auto& imported_report = std::get<jocelin::result::od::OdInferenceResult>(imported_response.report);
+    const auto inputs = recovered.build_inference_request(jocelin::config::cpu_device(), imported, *imported_weight);
+    jocelin::inference::Inference imported_job(inputs.request);
+    const auto report = imported_job.infer(inputs.samples);
+    const auto& imported_report = std::get<jocelin::result::od::OdInferenceResult>(report);
     require(imported_report.classes[0].id == box_class && imported_report.classes[1].id == other_class,
         "OD model package inference did not use the ModelList class order");
     return 0;

@@ -86,14 +86,20 @@ and permits an empty model row.
 model assets, inference records and inference/ directory. ProjectManager saves the
 ModelList and Workflow references; Qt refreshes selection. Other Nodes retain their assets.
 
-**Paused**: Qt registers last.pt for Resume and Infer. Resume requires a valid
-LibTorch training checkpoint in the Paused model.
+**Training lifecycle**
 
-**Completed**: Qt registers best.pt for Infer.
+Studio keeps the job and its settings locked while it
+runs or pauses. Pause takes effect after the current Epoch returns. Resume
+continues on the same runtime. Stop lets the current Epoch finish and saves
+its state before releasing the job.
 
-**Stopped**: Core ends the run at a batch boundary and retains checkpoints from
-complete epochs. Qt registers an available best.pt for Infer and keeps the Stopped
-status. Stopping before the first completed epoch leaves the weight collection empty.
+Studio requests Best and Last at the configured save interval and on Stop.
+The Training page exposes the interval in Advanced. Older projects default to
+one Epoch per save. Best selects the highest validation metric among successfully saved weights.
+The history includes every completed Epoch. Last holds the complete state for
+disk Resume. Studio registers an available Best for inference. A Stop before
+the first Epoch leaves the weight collection empty. A historical Paused model
+with a saved Last remains resumable.
 
 ## Inference and result selection
 
@@ -168,12 +174,13 @@ Qt sends task filtering inputs through InferenceRequest::config. Core produces t
 
 Training history and inference consume the evaluation criteria and metric values defined by the owning Core Task. Qt displays the metric names and values supplied by Core; it does not select, define, or recalculate task evaluation criteria. Label-dependent metrics require valid supervision, and unavailable metrics remain unavailable.
 
-Studio preserves the original error domain, code and diagnostic across the Core boundary. Studio's own error codes and integration rules are in [error_inventory.md](error_inventory.md). Pause, Stop and Completed remain training lifecycle outcomes. Extension rules are in [adding-modules.md](adding-modules.md).
+Studio preserves the original error domain, code and diagnostic across the Core boundary. Studio's own error codes and integration rules are in [error_inventory.md](error_inventory.md). Studio owns the training lifecycle states. Extension rules are in [adding-modules.md](adding-modules.md).
 
-**Checkpoint availability**: Qt registers an existing checkpoint from TrainingResult.
-Paused and Completed require their selected checkpoint; an unavailable checkpoint
-produces one failure diagnostic for the model state, training run and activity log.
-Stopped keeps its completed-epoch weight availability rules.
+**Checkpoint availability**
+
+Studio handles checkpoint save failures separately
+from the Epoch result. If completed training has no checkpoint to register,
+Studio records one diagnostic for the model, run and activity log.
 
 ## Sample scope at the Core boundary
 

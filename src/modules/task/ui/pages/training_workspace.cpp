@@ -2,6 +2,8 @@
 
 #include "common/ui/icon_provider.h"
 #include "common/ui/ui_metrics.h"
+#include "modules/execution/integration/training_job.h"
+#include "modules/task/integration/storage/model_weight_assets.h"
 #include "modules/task/application/annotation/classification_annotation_state.h"
 #include "modules/task/application/catalog/model_spec_catalog.h"
 #include "modules/task/application/task_workspace_service.h"
@@ -46,6 +48,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 
@@ -60,7 +63,8 @@ public:
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
 
-    void reset(const jocelin::model::ModelEntry* model = nullptr) {
+    void reset(const jocelin::model::ModelEntry* model = nullptr,
+               int through_epoch = std::numeric_limits<int>::max()) {
         points_.clear();
         if (model && !model->asset_directory.empty()) {
             QFile file(QDir(QString::fromStdString(model->asset_directory)).filePath(
@@ -89,16 +93,19 @@ public:
                     }
                     bool valid_epoch = false;
                     bool valid_loss = false;
-                    jocelin::train::TrainingProgress point;
-                    point.completed_epochs = fields[0].toInt(&valid_epoch);
-                    point.loss = fields[1].toDouble(&valid_loss);
-                    point.validation_metric_name = fields[3].toStdString();
-                    if (!valid_epoch || point.completed_epochs < 1 ||
-                        (!points_.empty() && point.completed_epochs <= points_.back().completed_epochs) ||
-                        !valid_loss || !std::isfinite(point.loss) ||
-                        !read_optional(fields[2], point.validation_loss) ||
-                        !read_optional(fields[4], point.training_metric) ||
-                        !read_optional(fields[5], point.validation_metric)) {
+                    TrainingProgress point;
+                    point.epoch = fields[0].toInt(&valid_epoch);
+                    point.result.loss = fields[1].toDouble(&valid_loss);
+                    point.result.validation_metric_name = fields[3].toStdString();
+                    if (valid_epoch && point.epoch > through_epoch) {
+                        break;
+                    }
+                    if (!valid_epoch || point.epoch < 1 ||
+                        (!points_.empty() && point.epoch <= points_.back().epoch) ||
+                        !valid_loss || !std::isfinite(point.result.loss) ||
+                        !read_optional(fields[2], point.result.validation_loss) ||
+                        !read_optional(fields[4], point.result.training_metric) ||
+                        !read_optional(fields[5], point.result.validation_metric)) {
                         continue;
                     }
                     points_.push_back(std::move(point));
@@ -108,8 +115,8 @@ public:
         update();
     }
 
-    void add_point(const jocelin::train::TrainingProgress& point) {
-        if (points_.empty() || point.completed_epochs > points_.back().completed_epochs) {
+    void add_point(const TrainingProgress& point) {
+        if (points_.empty() || point.epoch > points_.back().epoch) {
             points_.push_back(point);
             update();
         }
@@ -140,12 +147,12 @@ protected:
             return;
         }
 
-        double minimum_loss = points_.front().loss;
+        double minimum_loss = points_.front().result.loss;
         double maximum_loss = minimum_loss;
-        for (const jocelin::train::TrainingProgress& point : points_) {
-            const double validation_loss = point.validation_loss.value_or(point.loss);
-            minimum_loss = std::min({minimum_loss, point.loss, validation_loss});
-            maximum_loss = std::max({maximum_loss, point.loss, validation_loss});
+        for (const TrainingProgress& point : points_) {
+            const double validation_loss = point.result.validation_loss.value_or(point.result.loss);
+            minimum_loss = std::min({minimum_loss, point.result.loss, validation_loss});
+            maximum_loss = std::max({maximum_loss, point.result.loss, validation_loss});
         }
         if (maximum_loss - minimum_loss < 1e-12) {
             const double pad = std::max(1e-6, std::abs(maximum_loss) * 0.1);
@@ -154,8 +161,8 @@ protected:
         }
         const jocelin::geo::Interval loss_range{minimum_loss, maximum_loss};
         const jocelin::geo::Interval metric_range{0.0, 1.0};
-        const int first_epoch = points_.front().completed_epochs;
-        const int last_epoch = points_.back().completed_epochs;
+        const int first_epoch = points_.front().epoch;
+        const int last_epoch = points_.back().epoch;
         const QColor loss_color("#27879B");
         const QColor metric_color("#A74720");
         const auto draw_series = [&](const auto& value_at,
@@ -165,34 +172,34 @@ protected:
             QPainterPath path;
             QPolygonF samples;
             int previous_epoch = 0;
-            for (const jocelin::train::TrainingProgress& point : points_) {
+            for (const TrainingProgress& point : points_) {
                 const std::optional<double> value = value_at(point);
                 if (!value || !std::isfinite(*value)) {
                     continue;
                 }
                 const qreal x = first_epoch == last_epoch
                     ? plot.center().x()
-                    : plot.left() + plot.width() * (point.completed_epochs - first_epoch) / (last_epoch - first_epoch);
+                    : plot.left() + plot.width() * (point.epoch - first_epoch) / (last_epoch - first_epoch);
                 const qreal normalized = std::clamp(
                     (*value - range.low) / span, 0.0, 1.0);
                 const QPointF sample(x, plot.bottom() - plot.height() * normalized);
-                if (previous_epoch != 0 && point.completed_epochs - previous_epoch == 1) {
+                if (previous_epoch != 0 && point.epoch - previous_epoch == 1) {
                     path.lineTo(sample);
                 } else {
                     path.moveTo(sample);
                 }
                 samples.append(sample);
-                previous_epoch = point.completed_epochs;
+                previous_epoch = point.epoch;
             }
             painter.setPen(pen);
             painter.drawPath(path);
             painter.drawPoints(samples);
         };
 
-        draw_series([](const auto& point) { return point.loss; }, loss_range, QPen(loss_color, 2));
-        draw_series([](const auto& point) { return point.validation_loss; }, loss_range, QPen(loss_color, 2, Qt::DashLine));
-        draw_series([](const auto& point) { return point.training_metric; }, metric_range, QPen(metric_color, 2));
-        draw_series([](const auto& point) { return point.validation_metric; },
+        draw_series([](const auto& point) { return point.result.loss; }, loss_range, QPen(loss_color, 2));
+        draw_series([](const auto& point) { return point.result.validation_loss; }, loss_range, QPen(loss_color, 2, Qt::DashLine));
+        draw_series([](const auto& point) { return point.result.training_metric; }, metric_range, QPen(metric_color, 2));
+        draw_series([](const auto& point) { return point.result.validation_metric; },
                     metric_range, QPen(metric_color, 2, Qt::DashLine));
 
         painter.setPen(QColor("#718386"));
@@ -216,11 +223,11 @@ protected:
         painter.drawText(QRectF(plot.left(), 21, plot.width(), 16), Qt::AlignLeft, tr("Loss"));
         painter.setPen(metric_color);
         painter.drawText(QRectF(plot.left(), 21, plot.width(), 16), Qt::AlignRight,
-                         QString::fromStdString(points_.back().validation_metric_name));
+                         QString::fromStdString(points_.back().result.validation_metric_name));
     }
 
 private:
-    std::vector<jocelin::train::TrainingProgress> points_;
+    std::vector<TrainingProgress> points_;
 };
 
 namespace {
@@ -437,6 +444,14 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     advanced_form->setVerticalSpacing(ThemeTokens::Space1);
     advanced_form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     advanced_form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    save_interval_ = new QSpinBox(advanced_panel_);
+    save_interval_->setObjectName("trainingSaveInterval");
+    save_interval_->setRange(1, 100000);
+    save_interval_->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    save_interval_->setToolTip(tr("Save weights after this many epochs. Stop also saves the most recent completed epoch."));
+    compact_control(save_interval_);
+    advanced_form->addRow(tr("Save every (epochs)"), save_interval_);
+
     workers_ = new QSpinBox(advanced_panel_);
     workers_->setRange(0, 64);
     workers_->setButtonSymbols(QAbstractSpinBox::NoButtons);
@@ -501,21 +516,21 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     stop_->setObjectName("trainingStopButton");
     stop_->setProperty("destructive", true);
     stop_->setProperty("compact", true);
-    stop_->setToolTip(tr("End this training at the next batch boundary."));
+    stop_->setToolTip(tr("End training after the current epoch and save the latest completed epoch."));
     stop_->setEnabled(false);
     stop_->hide();
     monitor_header->addWidget(stop_);
     pause_ = new QPushButton(tr("Pause"), monitor);
     pause_->setObjectName("trainingPauseButton");
     pause_->setProperty("compact", true);
-    pause_->setToolTip(tr("Pause after the current epoch and save a resumable checkpoint."));
+    pause_->setToolTip(tr("Pause after the current epoch and keep the training state in memory."));
     pause_->setEnabled(false);
     pause_->hide();
     monitor_header->addWidget(pause_);
     resume_ = new QPushButton(tr("Resume"), monitor);
     resume_->setObjectName("trainingResumeButton");
     resume_->setProperty("compact", true);
-    resume_->setToolTip(tr("Continue this training from its paused checkpoint."));
+    resume_->setToolTip(tr("Continue training from the latest completed epoch."));
     resume_->setEnabled(false);
     resume_->hide();
     monitor_header->addWidget(resume_);
@@ -661,6 +676,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
         value.image_height = image_height_->value();
         value.batch_size = batch_size_->value();
         value.epochs = epochs_->value();
+        value.save_interval = save_interval_->value();
         value.learning_rate = static_cast<float>(learning_rate_->value());
         value.workers = workers_->value();
         value.weight_decay = static_cast<float>(weight_decay_->value());
@@ -688,6 +704,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     });
     connect(batch_size_, qOverload<int>(&QSpinBox::valueChanged), this, [commit_settings](int) { commit_settings(); });
     connect(epochs_, qOverload<int>(&QSpinBox::valueChanged), this, [commit_settings](int) { commit_settings(); });
+    connect(save_interval_, qOverload<int>(&QSpinBox::valueChanged), this, [commit_settings](int) { commit_settings(); });
     connect(learning_rate_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [commit_settings](double) { commit_settings(); });
     connect(workers_, qOverload<int>(&QSpinBox::valueChanged), this, [commit_settings](int) { commit_settings(); });
     connect(weight_decay_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [commit_settings](double) { commit_settings(); });
@@ -695,18 +712,26 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     connect(scheduler_, qOverload<int>(&QComboBox::currentIndexChanged), this, [commit_settings](int) { commit_settings(); });
     connect(use_gpu_, &QCheckBox::toggled, this, [commit_settings](bool) { commit_settings(); });
     connect(start_, &QPushButton::clicked, this, [this] { request_start(); });
-    connect(stop_, &QPushButton::clicked, this, [this] { if (stop_requested) stop_requested(); });
+    connect(stop_, &QPushButton::clicked, this, [this] {
+        if (stop_requested) {
+            stop_requested();
+        }
+    });
     connect(pause_, &QPushButton::clicked, this, [this] {
         pause_->setEnabled(false);
         set_runtime_state(state_, QStringLiteral("pausing"));
-        if (pause_requested) pause_requested();
+        if (pause_requested) {
+            pause_requested();
+        }
     });
     connect(resume_, &QPushButton::clicked, this, [this] {
-        if (!service_ || !start_requested) return;
-        const auto* model = controlled_model();
-        if (!model ||
-            model->training_status != jocelin::model::ModelTrainingStatus::Paused)
+        if (!service_ || !start_requested || !resume_->isEnabled()) {
             return;
+        }
+        const auto* model = controlled_model();
+        if (!model || (!training_busy_ && ModelWeightAssets::training_resume_path(*model).isEmpty())) {
+            return;
+        }
         TrainingLaunchRequest request;
         request.mode = "resume";
         request.model_id = QString::fromStdString(model->id);
@@ -980,6 +1005,7 @@ void TrainingWorkspace::refresh() {
         task.training.image_width == task.training.image_height ? task.training.image_width : 0));
     batch_size_->setValue(task.training.batch_size);
     epochs_->setValue(task.training.epochs);
+    save_interval_->setValue(task.training.save_interval);
     learning_rate_->setValue(task.training.learning_rate);
     workers_->setValue(task.training.workers);
     weight_decay_->setValue(task.training.weight_decay);
@@ -988,23 +1014,25 @@ void TrainingWorkspace::refresh() {
     use_gpu_->setChecked(task.device.type == jocelin::config::DeviceType::Gpu);
     output_directory_->setText(QString::fromStdString(task.training.output_directory));
     populate_models();
-    const auto* model = controlled_model();
-    const QString status = model
-        ? QString::fromStdString(jocelin::model::to_string(model->training_status))
-        : QStringLiteral("idle");
-    const int completed_epochs = model ? model->completed_epochs : 0;
-    set_runtime_state(state_, status);
-    epoch_->setText(tr("Epoch %1 / %2").arg(completed_epochs).arg(task.training.epochs));
-    loss_->setText(model
-        ? tr("Loss %1").arg(model->training_loss, 0, 'g', 5)
-        : tr("Loss —"));
-    metric_->setText(
-        !model || model->metric_name.empty()
-            ? tr("Metric —")
-            : tr("%1 %2").arg(QString::fromStdString(model->metric_name))
-                             .arg(model->metric, 0, 'g', 5));
-    progress_->setValue(task.training.epochs > 0
-        ? qBound(0, completed_epochs * 100 / task.training.epochs, 100) : 0);
+    if (!training_busy_) {
+        const auto* model = controlled_model();
+        const QString status = model
+            ? QString::fromStdString(jocelin::model::to_string(model->training_status))
+            : QStringLiteral("idle");
+        const int completed_epochs = model ? model->completed_epochs : 0;
+        set_runtime_state(state_, status);
+        epoch_->setText(tr("Epoch %1 / %2").arg(completed_epochs).arg(task.training.epochs));
+        loss_->setText(model
+            ? tr("Loss %1").arg(model->training_loss, 0, 'g', 5)
+            : tr("Loss —"));
+        metric_->setText(
+            !model || model->metric_name.empty()
+                ? tr("Metric —")
+                : tr("%1 %2").arg(QString::fromStdString(model->metric_name))
+                                 .arg(model->metric, 0, 'g', 5));
+        progress_->setValue(task.training.epochs > 0
+            ? qBound(0, completed_epochs * 100 / task.training.epochs, 100) : 0);
+    }
     rebuilding_ = false;
     update_advanced_presentation();
     QTimer::singleShot(
@@ -1047,10 +1075,13 @@ void TrainingWorkspace::set_busy(bool busy) {
     start_->setVisible(!busy);
     stop_->setEnabled(busy);
     stop_->setVisible(busy);
-    pause_->setEnabled(busy);
-    pause_->setVisible(busy);
-    resume_->setEnabled(false);
-    resume_->setVisible(false);
+    const QString status = state_->property("runtimeState").toString();
+    const bool can_pause = busy && status != "pausing" && status != "paused";
+    const bool can_resume = busy ? status == "paused" : model && !ModelWeightAssets::training_resume_path(*model).isEmpty();
+    pause_->setEnabled(can_pause);
+    pause_->setVisible(busy && status != "paused");
+    resume_->setVisible(can_resume);
+    resume_->setEnabled(can_resume);
     model_browser_->setEnabled(!busy);
     model_index_->setEnabled(!settings_locked && model_index_->count() > 1);
     for (auto* widget : {
@@ -1067,13 +1098,6 @@ void TrainingWorkspace::set_busy(bool busy) {
     }
     if (!busy) {
         update_model_compatibility();
-        const auto* training_weight = model
-            ? jocelin::model::find_training_weight(*model)
-            : nullptr;
-        const bool resumable = paused && training_weight &&
-            QFileInfo::exists(QString::fromStdString(training_weight->path));
-        resume_->setVisible(resumable);
-        resume_->setEnabled(resumable);
     }
 }
 
@@ -1083,8 +1107,8 @@ void TrainingWorkspace::begin() {
         set_models(service_->models());
         model_browser_->set_current_model_id(QString::fromStdString(model->id));
     }
-    chart_->reset(model);
     const int completed_epochs = model ? model->completed_epochs : 0;
+    chart_->reset(model, completed_epochs);
     progress_->setValue(qBound(0, completed_epochs * 100 / epochs_->value(), 100));
     epoch_->setText(tr("Epoch %1 / %2").arg(completed_epochs).arg(epochs_->value()));
     loss_->setText(tr("Loss —"));
@@ -1092,31 +1116,27 @@ void TrainingWorkspace::begin() {
     set_runtime_state(state_, QStringLiteral("running"));
 }
 
-void TrainingWorkspace::update_progress(const jocelin::train::TrainingProgress& value) {
-    set_runtime_state(state_, QStringLiteral("running"));
-    epoch_->setText(tr("Epoch %1 / %2").arg(value.completed_epochs).arg(value.total_epochs));
-    loss_->setText(tr("Loss %1").arg(value.loss, 0, 'g', 5));
-    const QString metric_value = value.validation_metric && std::isfinite(*value.validation_metric)
-        ? QString::number(*value.validation_metric, 'g', 5) : QStringLiteral("—");
+void TrainingWorkspace::update_progress(const TrainingProgress& value) {
+    epoch_->setText(tr("Epoch %1 / %2").arg(value.epoch).arg(value.total_epochs));
+    loss_->setText(tr("Loss %1").arg(value.result.loss, 0, 'g', 5));
+    const QString metric_value = value.result.validation_metric && std::isfinite(*value.result.validation_metric)
+        ? QString::number(*value.result.validation_metric, 'g', 5) : QStringLiteral("—");
     metric_->setText(tr("%1 %2")
-        .arg(QString::fromStdString(value.validation_metric_name), metric_value));
+        .arg(QString::fromStdString(value.result.validation_metric_name), metric_value));
     progress_->setValue(value.total_epochs > 0
-        ? qBound(0, value.completed_epochs * 100 / value.total_epochs, 100) : 0);
+        ? qBound(0, value.epoch * 100 / value.total_epochs, 100) : 0);
     chart_->add_point(value);
 }
 
-void TrainingWorkspace::finish(
-    const jocelin::training::TrainingResult& result,
-    bool failed)
-{
+void TrainingWorkspace::set_paused(bool paused) {
+    set_runtime_state(state_, paused ? QStringLiteral("paused") : QStringLiteral("running"));
+    set_busy(training_busy_);
+}
+
+void TrainingWorkspace::finish(bool stopped, bool failed) {
+    set_runtime_state(state_, failed ? QStringLiteral("error") :
+        stopped ? QStringLiteral("stopped") : QStringLiteral("completed"));
     set_busy(false);
-    set_runtime_state(
-        state_, failed ? QStringLiteral("error") :
-                result.end_state == jocelin::training::TrainingEndState::Paused
-                    ? QStringLiteral("paused") :
-                result.end_state == jocelin::training::TrainingEndState::Stopped
-                    ? QStringLiteral("stopped")
-                    : QStringLiteral("completed"));
     refresh();
 }
 

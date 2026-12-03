@@ -17,7 +17,7 @@ Studio 的错误码由 `studio::ErrorCode` 定义。错误的唯一标识是 `(�
 | --- | --- | --- | --- |
 | 2000 | `ErrorCode::ProjectWriteFailed` | Project 和 Workflow | Studio 无法将项目资产原子写入指定路径。诊断包含目标路径和系统错误。 |
 | 2001 | `ErrorCode::InvalidStagedInferenceMetadata` | Project 和 Workflow | Studio 准备发布推理结果时，暂存的样本元数据无法解析为 JSON 对象。诊断包含文件名和解析原因。 |
-| 3000 | `ErrorCode::TrainingCheckpointUnavailable` | 执行编排 | Studio 处理已完成或已暂停的训练结果时，找不到该状态要求登记的 checkpoint。诊断包含预期路径。 |
+| 3000 | `ErrorCode::TrainingCheckpointUnavailable` | 执行编排 | Studio 处理已完成的训练结果时，找不到可登记的 checkpoint。诊断包含预期路径。 |
 
 ## 接入规则
 

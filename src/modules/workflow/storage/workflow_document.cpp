@@ -1010,6 +1010,7 @@ QJsonObject config_to_json(const Node& node, std::vector<std::pair<QString, QByt
             {"training", QJsonObject{
                 {"batch_size", training.batch_size},
                 {"epochs", training.epochs},
+                {"save_interval", training.save_interval},
                 {"learning_rate", training.learning_rate},
                 {"weight_decay", training.weight_decay},
                 {"image_width", training.image_width},
@@ -1104,8 +1105,10 @@ void config_from_json(Node& node, const QJsonObject& object, const QString& node
             context);
         const auto training =
             required_object(object, "training", context);
+        QJsonObject training_fields = training;
+        training_fields.remove("save_interval");
         require_exact_fields(
-            training,
+            training_fields,
             {"batch_size", "epochs", "learning_rate",
              "weight_decay", "image_width",
              "image_height", "workers", "optimizer",
@@ -1173,6 +1176,9 @@ void config_from_json(Node& node, const QJsonObject& object, const QString& node
         config.training.epochs =
             required_integer(
                 training, "epochs", "Task training");
+        if (training.contains("save_interval")) {
+            config.training.save_interval = required_integer(training, "save_interval", "Task training");
+        }
         const double learning_rate =
             required_number(
                 training, "learning_rate",

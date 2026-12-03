@@ -11,6 +11,7 @@
 - At the end of every task, remove non-persistent intermediate files left by the work, such as orphaned `_CL_*` compiler files, temporary validation output, test artifacts, and one-off cleanup scripts. Preserve canonical incremental-build caches and documented deliverables; verify that every deletion target is confined to the repository's build or designated temporary directories, and report what was removed.
 
 - Propose new functions and obtain the project owner's confirmation before implementing them.
+- Qt schedules Training one Epoch at a time and Inference one batch at a time. Pause retains the training runtime and keeps its settings locked. Qt requests Checkpoints at the configured interval and on Stop.
 - Training is LibTorch-only. Qt selects CPU or a concrete GPU and shows Core device-fallback warnings. Inference filters unsupported weight/device combinations before execution; do not add cross-format or TensorRT-to-CPU fallback.
 - External LibTorch/PyTorch import uses Core `model::import_model_weights()`. Missing task/capacity/index is specified by the user. Match registered names and shapes; unmatched values retain initialization and zero matches is valid. Each import owns one ModelList row; acceleration adds inference weights within that row.
 

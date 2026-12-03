@@ -23,7 +23,8 @@ struct InferenceOutcome {
 class InferenceJob final : public QObject {
 public:
     explicit InferenceJob(QObject* parent = nullptr);
-    void start(const jocelin::inference::InferenceRequest& request);
+    ~InferenceJob() override;
+    void start(jocelin::inference::InferenceRequest request, jocelin::inference::InferenceBatch samples);
     bool is_running() const { return watcher_.isRunning(); }
     std::function<void(size_t, size_t, const QString&)> progress;
     std::function<void(const InferenceOutcome&)> completed;

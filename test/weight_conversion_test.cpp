@@ -52,6 +52,13 @@ void require(bool condition, const char* message) {
     }
 }
 
+jocelin::inference::InferenceReport predict(const studio::InferenceInputs& inputs) {
+    jocelin::inference::Inference job(inputs.request);
+    auto report = job.infer(inputs.samples);
+    job.evaluate(report);
+    return report;
+}
+
 void require_same_result(const jocelin::inference::InferenceReport& expected,
                          const jocelin::inference::InferenceReport& actual) {
     require(expected.index() == actual.index(), "conversion changed the task result type");
@@ -332,7 +339,7 @@ int main(int argc, char** argv) try {
         const jocelin::model::ModelWeight* training_weight = jocelin::model::find_training_weight(*current);
         const auto source_request = service.build_inference_request(jocelin::config::cpu_device(), *current,
             *training_weight, temporary.filePath("libtorch_inference").toStdString());
-        const auto source_response = jocelin::inference::infer(source_request);
+        const auto source_report = predict(source_request);
 
         const QString orphan_bin = QDir(model_directory).filePath("openvino_fp32_2.bin");
         if (scenario.project_actions) {
@@ -428,13 +435,15 @@ int main(int argc, char** argv) try {
         const auto infer_restored = [&](const jocelin::config::Device& device, const QString& folder) {
             const auto request = restored.build_inference_request(device, *saved, *saved_weight,
                 temporary.filePath(folder).toStdString());
-            const auto response = jocelin::inference::infer(request);
-            require(!response.fallback.occurred && response.fallback.effective_device == device,
+            jocelin::inference::Inference job(request.request);
+            auto report = job.infer(request.samples);
+            job.evaluate(report);
+            require(!job.fallback().occurred && job.device() == device,
                     "converted inference did not use the selected device");
-            return response.report;
+            return report;
         };
         const auto cpu_report = infer_restored(jocelin::config::cpu_device(), "converted_cpu");
-        require_same_result(source_response.report, cpu_report);
+        require_same_result(source_report, cpu_report);
         if (cuda_available && !openvino) {
             require_same_result(cpu_report, infer_restored(*gpu, "onnx_cuda"));
             std::cout << "CUDA inference passed for " << config.model_spec() << '\n';
@@ -513,8 +522,8 @@ int main(int argc, char** argv) try {
                 "model bundle lost converted weight normalization");
         const auto imported_request = service.build_inference_request(jocelin::config::cpu_device(), imported,
             *imported_weight, temporary.filePath("imported_inference").toStdString());
-        const auto imported_response = jocelin::inference::infer(imported_request);
-        require_same_result(source_response.report, imported_response.report);
+        const auto imported_report = predict(imported_request);
+        require_same_result(source_report, imported_report);
         QFile bundle_file(selected_path);
         require(bundle_file.open(QIODevice::ReadOnly), "cannot read exported model bundle");
         const QJsonObject bundle = QJsonDocument::fromJson(bundle_file.readAll()).object();
@@ -573,8 +582,8 @@ int main(int argc, char** argv) try {
         require(independent_weight, "independent converted branch is missing");
         const auto independent_request = independent_service.build_inference_request(jocelin::config::cpu_device(),
             *independent_model, *independent_weight, temporary.filePath("independent_inference").toStdString());
-        const auto independent_response = jocelin::inference::infer(independent_request);
-        require_same_result(source_response.report, independent_response.report);
+        const auto independent_report = predict(independent_request);
+        require_same_result(source_report, independent_report);
         if (openvino) {
             const QStringList original_assets = studio::ModelWeightAssets::files(*independent_weight);
             require(original_assets.size() == 2, "independent IR pair is incomplete");
@@ -610,7 +619,8 @@ int main(int argc, char** argv) try {
             const QStringList copy_assets = studio::ModelWeightAssets::files(*copy_weight);
             const auto copied_request = copy_service.build_inference_request(jocelin::config::cpu_device(),
                 *copy_model, *copy_weight, temporary.filePath("save_as_inference").toStdString());
-            require_same_result(source_response.report, jocelin::inference::infer(copied_request).report);
+            const auto copied_report = predict(copied_request);
+            require_same_result(source_report, copied_report);
             copied.remove_models(node, {model_id}, QString::fromStdString(base_weight_id));
             const studio::ProjectModel* remaining = copy_service.find_model(model_id);
             const jocelin::model::ModelWeight* retained = remaining ? jocelin::model::find_weight(*remaining, repeated_id) : nullptr;
@@ -632,7 +642,8 @@ int main(int argc, char** argv) try {
                     studio::ModelWeightAssets::missing(*imported_ir_weight).isEmpty(), "IR-only model package lost its assets");
             const auto imported_ir_request = independent_service.build_inference_request(jocelin::config::cpu_device(),
                 imported_ir, *imported_ir_weight, temporary.filePath("imported_ir_inference").toStdString());
-            require_same_result(source_response.report, jocelin::inference::infer(imported_ir_request).report);
+            const auto imported_ir_report = predict(imported_ir_request);
+            require_same_result(source_report, imported_ir_report);
             continue;
         }
         const QString catalog_path = QDir(independent.node_models_directory(node)).filePath("model_list.json");

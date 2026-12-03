@@ -1,6 +1,7 @@
 #include "modules/task/integration/storage/model_weight_assets.h"
 
 #include <infer_network/ov/common/openvino_runtime.h>
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <filesystem>
@@ -37,6 +38,28 @@ QStringList missing(const jocelin::model::ModelWeight& weight) {
         }
     }
     return result;
+}
+
+QString training_resume_path(const jocelin::model::ModelEntry& model) {
+    using jocelin::model::ModelTrainingStatus;
+    const auto* weight = jocelin::model::find_training_weight(model);
+    if (!weight) {
+        return {};
+    }
+    const QFileInfo primary(QString::fromStdString(weight->path));
+    if (model.training_status == ModelTrainingStatus::Paused) {
+        // Earlier Studio versions registered Last as the branch for a disk pause.
+        return primary.isFile() ? primary.filePath() : QString{};
+    }
+    if (model.training_status != ModelTrainingStatus::Stopped) {
+        return {};
+    }
+    const QString sibling = QDir(primary.absolutePath()).filePath("last.pt");
+    if (QFileInfo(sibling).isFile()) {
+        return sibling;
+    }
+    const QString last = QDir(QString::fromStdString(model.asset_directory)).filePath("last.pt");
+    return QFileInfo(last).isFile() ? last : QString{};
 }
 
 QJsonValue associated_files(WeightType format, const QString& primary) {

@@ -8,39 +8,55 @@
 #include <QObject>
 #include <QString>
 
-#include <atomic>
+#include <condition_variable>
 #include <functional>
+#include <mutex>
 #include <optional>
 
 namespace studio {
 
+struct TrainingProgress {
+    int epoch = 0;
+    int total_epochs = 0;
+    jocelin::train::EpochResult result;
+};
+
 struct TrainingOutcome {
-    jocelin::training::TrainingResult result;
+    int epoch = 0;
+    int total_epochs = 0;
+    std::optional<jocelin::training::EpochMetric> best_record;
+    std::string best_model_path;
+    std::string last_model_path;
+    bool stopped = false;
     std::optional<ErrorInfo> error;
 };
 
-// Runs the currently supported training service off the Qt UI thread and
-// marshals callbacks back to the owning thread.
 class TrainingJob final : public QObject {
 public:
     explicit TrainingJob(QObject* parent = nullptr);
+    ~TrainingJob() override;
 
-    void start(const jocelin::training::TrainingRequest& request);
+    void start(jocelin::training::TrainingRequest request);
     void request_stop();
     void request_pause();
+    bool request_resume();
     bool is_running() const { return watcher_.isRunning(); }
 
-    std::function<void(const jocelin::train::TrainingProgress&)> progress;
+    std::function<void(const TrainingProgress&)> progress;
+    std::function<void()> paused;
     std::function<void(const QString&)> log;
     std::function<void(const QString&)> warning;
-    std::function<void(
-        const jocelin::training::TrainingResult&,
-        const std::optional<ErrorInfo>&)> completed;
+    std::function<void(const TrainingOutcome&)> completed;
 
 private:
+    enum class Command { Run, Pausing, Paused, Stop };
+
+    TrainingOutcome run(const jocelin::training::TrainingRequest& request);
+
     QFutureWatcher<TrainingOutcome> watcher_;
-    std::atomic_bool stop_requested_{false};
-    std::atomic_bool pause_requested_{false};
+    std::mutex command_mutex_;
+    std::condition_variable command_changed_;
+    Command command_ = Command::Run;
 };
 
 } // namespace studio

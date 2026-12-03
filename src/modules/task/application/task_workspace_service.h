@@ -39,6 +39,11 @@ struct TaskSplitStats {
 
 // Application service for the single-Task product flow. Views consume this
 // typed API instead of traversing edges or reading std::variant values.
+struct InferenceInputs {
+    jocelin::inference::InferenceRequest request;
+    jocelin::inference::InferenceBatch samples;
+};
+
 class TaskWorkspaceService final {
 public:
     TaskWorkspaceService(WorkflowGraph& graph, int node_id, const QString& node_directory = {});
@@ -102,7 +107,7 @@ public:
         const jocelin::config::Device& device,
         jocelin::config::WeightSource weight_source = {},
         const jocelin::model::ModelEntry* resume_model = nullptr) const;
-    jocelin::inference::InferenceRequest build_inference_request(
+    InferenceInputs build_inference_request(
         const jocelin::config::Device& device,
         const jocelin::model::ModelEntry& model,
         const jocelin::model::ModelWeight& weight,

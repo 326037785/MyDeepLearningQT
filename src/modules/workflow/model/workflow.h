@@ -116,6 +116,7 @@ struct TrainingSettings {
     // Runtime hyperparameter owned by the Task node, not the Dataset node.
     int batch_size = 8;
     int epochs = 100;
+    int save_interval = 1;
     float learning_rate = 0.001f;
     float weight_decay = 0.0001f;
     int image_width = 512;

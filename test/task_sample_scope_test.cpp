@@ -67,9 +67,9 @@ void check_task(const std::string& kind, const QString& path, const QString& out
     weight.id = "test-weight";
     weight.path = "fixture.pt";
     model.weights.push_back(weight);
-    const jocelin::inference::InferenceRequest inference =
+    const studio::InferenceInputs inference =
         service.build_inference_request(jocelin::config::cpu_device(), model, weight);
-    require(inference.image_paths.size() == 4,
+    require(inference.samples.image_paths.size() == 4,
         "test or default-test data became unavailable for inference");
 
     studio::InferenceWorkspace workspace;

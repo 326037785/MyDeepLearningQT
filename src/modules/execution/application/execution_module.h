@@ -34,10 +34,10 @@ private:
 
     WorkflowGraph& graph();
     void message(const QString& text, int timeout = 0);
-    void training_progress(const jocelin::train::TrainingProgress& progress);
+    void training_progress(const TrainingProgress& progress);
     void training_log(const QString& message);
     void training_warning(const QString& message);
-    void training_completed(const jocelin::training::TrainingResult& result, const std::optional<ErrorInfo>& error);
+    void training_completed(const TrainingOutcome& result);
     void inference_progress(size_t done, size_t total, const QString& image);
     void inference_completed(const InferenceOutcome& outcome);
     void weight_conversion_completed();

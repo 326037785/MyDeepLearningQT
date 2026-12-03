@@ -201,22 +201,22 @@ int main(int argc, char** argv) try {
     const auto inference_request =
         service.build_inference_request(
             jocelin::config::cpu_device(), inference_model, inference_weight);
-    if (inference_request.config.model_index != 1 ||
-        inference_request.config.model_scale != jocelin::config::ModelScale::M ||
-        inference_request.config.image_width != 640 ||
-        inference_request.config.image_height != 480 ||
-        inference_request.config.num_classes != 4 ||
-        inference_request.config.confidence_threshold != 0.625f ||
-        inference_request.config.min_component_confidence != 0.875 ||
-        inference_request.config.min_region_area != 37 ||
-        inference_request.config.max_region_area != 9007199254740993LL ||
-        inference_request.config.aspect_ratio_range.low != 0.125 ||
-        inference_request.config.aspect_ratio_range.high != 3.25 ||
-        inference_request.config.morphological_refine ||
-        inference_request.config.morph_iterations != 7 ||
-        inference_request.weight_path != "same-task-medium.pt" ||
-        inference_request.image_paths.empty() ||
-        std::count_if(inference_request.targets.begin(), inference_request.targets.end(),
+    if (inference_request.request.config.model_index != 1 ||
+        inference_request.request.config.model_scale != jocelin::config::ModelScale::M ||
+        inference_request.request.config.image_width != 640 ||
+        inference_request.request.config.image_height != 480 ||
+        inference_request.request.config.num_classes != 4 ||
+        inference_request.request.config.confidence_threshold != 0.625f ||
+        inference_request.request.config.min_component_confidence != 0.875 ||
+        inference_request.request.config.min_region_area != 37 ||
+        inference_request.request.config.max_region_area != 9007199254740993LL ||
+        inference_request.request.config.aspect_ratio_range.low != 0.125 ||
+        inference_request.request.config.aspect_ratio_range.high != 3.25 ||
+        inference_request.request.config.morphological_refine ||
+        inference_request.request.config.morph_iterations != 7 ||
+        inference_request.request.weight_path != "same-task-medium.pt" ||
+        inference_request.samples.image_paths.empty() ||
+        std::count_if(inference_request.samples.targets.begin(), inference_request.samples.targets.end(),
             [](const jocelin::inference::InferenceTarget& target) { return target.available; }) != 10) {
         return 33;
     }
@@ -286,7 +286,7 @@ int main(int argc, char** argv) try {
     prior_model.classes.push_back({road_id, "drivable", road_mask});
     const auto prior_inference = reopened_sg.build_inference_request(
         jocelin::config::cpu_device(), prior_model, inference_weight);
-    if (prior_inference.targets.front().available) {
+    if (prior_inference.samples.targets.front().available) {
         return 76;
     }
 
@@ -456,9 +456,9 @@ int main(int argc, char** argv) try {
             return 42;
         const auto inference = cls_service.build_inference_request(
             jocelin::config::cpu_device(), cls_model, inference_weight);
-        if (!inference.targets.front().available ||
-            inference.targets.front().class_label != (id == dog ? 1 : 2) ||
-            inference.config.num_classes != 2) return 43;
+        if (!inference.samples.targets.front().available ||
+            inference.samples.targets.front().class_label != (id == dog ? 1 : 2) ||
+            inference.request.config.num_classes != 2) return 43;
         const auto resumed = cls_service.build_training_request(jocelin::config::cpu_device(),
             {jocelin::config::WeightMode::Resume, inference_weight.path}, &cls_model);
         if (resumed.class_names != std::vector<std::string>{"dog", "cat"} ||

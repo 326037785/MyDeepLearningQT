@@ -274,8 +274,12 @@ std::vector<ValidationIssue> WorkflowGraph::validate_for_execution() const {
                 issues.push_back({node_id, -1, "model spec is not registered for the selected task"});
             }
             if (config.training.batch_size <= 0 || config.training.epochs <= 0 ||
-                config.training.learning_rate <= 0.0f || config.training.weight_decay < 0.0f)
+                config.training.learning_rate <= 0.0f || config.training.weight_decay < 0.0f) {
                 issues.push_back({node_id, -1, "training batch size, epochs, and learning rate must be positive"});
+            }
+            if (config.training.save_interval <= 0) {
+                issues.push_back({node_id, -1, "training save interval must be positive"});
+            }
             if (config.inference_batch_size <= 0)
                 issues.push_back({node_id, -1, "inference batch size must be positive"});
             if (config.training.image_width <= 0 || config.training.image_height <= 0 ||

@@ -58,17 +58,17 @@ Project 的 ONNX 权重说明要求 `normalization`。OpenVINO 推理和 Studio 
 
 Core 的 `pipeline_contract` 覆盖来源设置恢复、缺失信息报错和显式请求参数。Qt 的 `weight_conversion_contract` 用分类和分割 checkpoint 验证 ONNX 与 OpenVINO 导出、登记和重开，并在 CUDA 可用时对照 ONNX 的 CPU 和 GPU 结果。OpenVINO 用例还覆盖 BIN 占名、缺失诊断、Save As、模型包往返和成对删除。项目存储与模型包共用归一化读写规则，推理启动时从选中的权重恢复设置。
 
-**Paused**：Core 在完整 epoch 结束并保存 checkpoint 后返回。Qt 登记 last.pt，用户可以 Resume 和 Infer。
+处于 **Paused** 时，Qt 等当前完整 Epoch 返回后保留作业，继续锁定训练配置。Resume 在同一对象上执行下一轮。正常保存间隔仍然生效。
 
-**Completed**：Core 完成训练。Qt 登记 best.pt，用户可以 Infer。
+达到生效的总 Epoch 后，Qt 将作业标记为 **Completed**，登记已保存的 Best 供 Infer。
 
-**Stopped**：Core 在 batch boundary 终止本次训练，以完整 epoch 为 checkpoint 边界。完成过完整 epoch 时，Core 整理 best.pt 和 last.pt，Qt 登记有效 best.pt 供 Infer 使用；首个 epoch 完成前停止时，模型保持 Stopped，权重集合保持为空。
+进入 **Stopped** 前，Qt 等当前完整 Epoch 返回，保存最近完成轮次的 Last，并按已保存轮次的验证指标登记 Best。同一轮按间隔已成功保存的产物直接复用。首轮开始前 Stop 时，模型保持 Stopped，权重集合为空。
 
 **继承与迁移来源**：Training 行内勾选支持 Completed、Imported，以及持有有效 LibTorch training weight 的 Stopped 模型。无可用训练权重的行不能作为训练来源。
 
-**Resume**：用户选择 Paused 模型及其有效 LibTorch training checkpoint。Qt 按存档中的原始总 Epoch 和已完成 Epoch 检查剩余轮次。Core 恢复训练状态，从下一个 epoch 继续到原定的最后一轮。Stopped 表示本次训练终止，后续操作使用已有权重执行 Infer。
+执行 **Resume** 时，当前内存中已暂停的作业从下一轮继续。停止后可通过 Last 恢复同一模型行。历史项目已登记 Last 的暂停行仍可恢复。Core 读取 Checkpoint 的原始总 Epoch 和保存位置，并从下一轮恢复训练。
 
-**训练历史**：模型资产目录下的 `training_history.csv` 每个已完成 epoch 保存一行，包含训练和验证 loss、由 Core 对应 Task 提供的主指标名称及两组指标值。Qt 按记录中的指标名称和数值显示趋势，不在 Qt 中定义或选择各 Task 的评价标准。没有验证集时，验证字段为空。Resume 延续同一模型的 CSV，新的 checkpoint 和执行日志保存在模型目录下本次执行的子目录。Training 页选中模型行时读取 CSV 并显示趋势。缺少 CSV 的模型显示空曲线。
+**训练历史**：模型资产目录下的 `training_history.csv` 每个已完成 epoch 保存一行，包含训练和验证 loss、由 Core 对应 Task 提供的主指标名称及两组指标值。Qt 按记录中的指标名称和数值显示趋势，不在 Qt 中定义或选择各 Task 的评价标准。没有验证集时，验证字段为空。磁盘 Resume 按 Checkpoint 位置延续同一模型的 CSV。Checkpoint 沿用恢复权重所在目录。执行日志写入本次运行目录。Training 页选中模型行时读取 CSV 并显示趋势。缺少 CSV 的模型显示空曲线。
 
 TaskNode 的任务类型决定清单范围。各行可以有不同的 model_index、model_scale、输入尺寸和类别 schema。具体操作检查所选模型的兼容性。
 

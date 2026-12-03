@@ -1,6 +1,8 @@
 #include "modules/execution/integration/inference_job.h"
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
+#include <iterator>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -9,23 +11,64 @@ namespace studio {
 
 InferenceJob::InferenceJob(QObject* parent) : QObject(parent) {
     connect(&watcher_, &QFutureWatcher<InferenceOutcome>::finished, this, [this] {
-        if (completed) completed(watcher_.result());
+        if (completed) {
+            completed(watcher_.result());
+        }
     });
 }
 
-void InferenceJob::start(const jocelin::inference::InferenceRequest& request) {
-    if (watcher_.isRunning()) throw std::runtime_error("inference job is already running");
-    watcher_.setFuture(QtConcurrent::run([this, request] {
+InferenceJob::~InferenceJob() {
+    watcher_.waitForFinished();
+}
+
+void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::inference::InferenceBatch samples) {
+    if (watcher_.isRunning()) {
+        throw std::runtime_error("inference job is already running");
+    }
+    const size_t total = samples.image_paths.size();
+    if (request.config.batch_size <= 0 || total == 0 ||
+        (!samples.targets.empty() && samples.targets.size() != total)) {
+        throw std::invalid_argument("inference requires a positive batch size and aligned samples");
+    }
+    watcher_.setFuture(QtConcurrent::run([this, request = std::move(request), samples = std::move(samples), total] {
         InferenceOutcome outcome;
         ErrorDomain legacy_domain = ErrorDomain::Core;
         try {
-            auto response = jocelin::inference::infer(request, [this](size_t done, size_t total, const std::string& path) {
-                const QString image = QString::fromStdString(path);
-                QMetaObject::invokeMethod(this, [this, done, total, image] { if (progress) progress(done, total, image); }, Qt::QueuedConnection);
-            });
+            jocelin::inference::Inference job(request);
+            outcome.fallback = job.fallback();
+            const size_t batch_size = static_cast<size_t>(request.config.batch_size);
+            for (size_t start = 0; start < total;) {
+                const size_t count = std::min(batch_size, total - start);
+                const size_t end = start + count;
+                jocelin::inference::InferenceBatch batch;
+                batch.first_sample = start;
+                batch.total_samples = total;
+                batch.image_paths.assign(samples.image_paths.begin() + start, samples.image_paths.begin() + end);
+                if (!samples.targets.empty()) {
+                    batch.targets.assign(samples.targets.begin() + start, samples.targets.begin() + end);
+                }
+                auto report = job.infer(batch);
+                if (start == 0) {
+                    outcome.report = std::move(report);
+                } else {
+                    std::visit([&outcome](auto& value) {
+                        using Report = std::decay_t<decltype(value)>;
+                        auto& combined = std::get<Report>(outcome.report).samples;
+                        combined.insert(combined.end(), std::make_move_iterator(value.samples.begin()),
+                                        std::make_move_iterator(value.samples.end()));
+                    }, report);
+                }
+
+                const QString image = QString::fromStdString(samples.image_paths[end - 1]);
+                QMetaObject::invokeMethod(this, [this, end, total, image] {
+                    if (progress) {
+                        progress(end, total, image);
+                    }
+                }, Qt::QueuedConnection);
+                start = end;
+            }
+            job.evaluate(outcome.report);
             legacy_domain = ErrorDomain::Studio;
-            outcome.report = std::move(response.report);
-            outcome.fallback = std::move(response.fallback);
             std::visit([&outcome](const auto& report) {
                 using Report = std::decay_t<decltype(report)>;
                 outcome.summary = QObject::tr("Inference completed for %1 image(s).").arg(report.samples.size());

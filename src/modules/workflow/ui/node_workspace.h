@@ -16,6 +16,8 @@ class QVBoxLayout;
 
 namespace studio {
 
+struct TrainingProgress;
+
 class TaskWorkspace;
 struct TrainingLaunchRequest;
 struct InferenceLaunchRequest;
@@ -38,10 +40,11 @@ public:
     void training_started(int node_id);
     void update_training_progress(
         int node_id,
-        const jocelin::train::TrainingProgress& progress);
+        const TrainingProgress& progress);
+    void set_training_paused(int node_id, bool paused);
     void finish_training(
         int node_id,
-        const jocelin::training::TrainingResult& result,
+        bool stopped,
         bool failed);
     void inference_started(int node_id);
     void update_inference_progress(

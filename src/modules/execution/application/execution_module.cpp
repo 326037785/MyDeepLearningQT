@@ -109,11 +109,17 @@ ExecutionModule::ExecutionModule(ProjectManager& project, NodeWorkspace& workspa
     };
     workspace_.stop_requested = [this] { stop(); };
     workspace_.pause_requested = [this] { pause(); };
-    training_job_.progress = [this](const jocelin::train::TrainingProgress& progress) { training_progress(progress); };
+    training_job_.progress = [this](const TrainingProgress& progress) { training_progress(progress); };
     training_job_.log = [this](const QString& message) { training_log(message); };
     training_job_.warning = [this](const QString& message) { training_warning(message); };
-    training_job_.completed = [this](const jocelin::training::TrainingResult& result, const std::optional<ErrorInfo>& error) {
-        training_completed(result, error);
+    training_job_.paused = [this] {
+        workspace_.set_training_paused(active_training_node_id_, true);
+        const QString text = tr("Training paused");
+        training_log(text);
+        message(text);
+    };
+    training_job_.completed = [this](const TrainingOutcome& result) {
+        training_completed(result);
     };
     inference_job_.progress = [this](size_t done, size_t total, const QString& image) { inference_progress(done, total, image); };
     inference_job_.completed = [this](const InferenceOutcome& outcome) { inference_completed(outcome); };
@@ -137,20 +143,21 @@ void ExecutionModule::stop() { training_job_.request_stop(); }
 void ExecutionModule::pause() { training_job_.request_pause(); }
 void ExecutionModule::message(const QString& text, int timeout) { status(text, timeout); }
 
-void ExecutionModule::training_progress(const jocelin::train::TrainingProgress& progress) {
+void ExecutionModule::training_progress(const TrainingProgress& progress) {
     if (auto* model = TaskWorkspaceService(graph(), active_training_node_id_).find_model(active_training_model_id_)) {
-        model->completed_epochs = progress.completed_epochs;
-        model->training_loss = progress.loss;
-        if (progress.validation_metric && std::isfinite(*progress.validation_metric)) {
-            model->metric_name = progress.validation_metric_name;
-            model->metric = *progress.validation_metric;
+        model->completed_epochs = progress.epoch;
+        model->training_loss = progress.result.loss;
+        if (progress.result.validation_metric && std::isfinite(*progress.result.validation_metric)) {
+            model->metric_name = progress.result.validation_metric_name;
+            model->metric = *progress.result.validation_metric;
         }
         project_.mark_active_dirty();
     }
     if (active_training_node_id_ != 0 &&
-        graph().nodes().count(active_training_node_id_) != 0)
+        graph().nodes().count(active_training_node_id_) != 0) {
         workspace_.update_training_progress(active_training_node_id_, progress);
-    message(tr("Training epoch %1 / %2").arg(progress.completed_epochs).arg(progress.total_epochs));
+    }
+    message(tr("Training epoch %1 / %2").arg(progress.epoch).arg(progress.total_epochs));
 }
 
 void ExecutionModule::training_log(const QString& message) {
@@ -165,34 +172,28 @@ void ExecutionModule::training_warning(const QString& message) {
     warning->open();
 }
 
-void ExecutionModule::training_completed(const jocelin::training::TrainingResult& result,
-                                         const std::optional<ErrorInfo>& job_error) {
-    std::optional<ErrorInfo> error = job_error;
+void ExecutionModule::training_completed(const TrainingOutcome& result) {
+    std::optional<ErrorInfo> error = result.error;
+    const int best_epoch = result.best_record ? result.best_record->epoch : 0;
+    const double best_metric = result.best_record ? result.best_record->value : 0.0;
+    const std::string metric_name = result.best_record ? result.best_record->name : std::string{};
     auto* model = TaskWorkspaceService(graph(), active_training_node_id_).find_model(active_training_model_id_);
     if (model) {
-        if (!job_error) {
-            model->completed_epochs = result.completed_epochs;
-            model->best_epoch = result.best_epoch;
-            model->metric_name = result.best_epoch > 0 ? result.metric_name : std::string{};
-            model->metric = result.best_metric;
+        if (result.total_epochs > 0) {
+            model->completed_epochs = result.epoch;
+            model->best_epoch = best_epoch;
+            model->metric_name = metric_name;
+            model->metric = best_metric;
         }
 
-        const bool paused = !error &&
-            result.end_state == jocelin::training::TrainingEndState::Paused;
-        const bool completed = !error &&
-            result.end_state == jocelin::training::TrainingEndState::Completed;
-        const bool stopped = !error &&
-            result.end_state == jocelin::training::TrainingEndState::Stopped;
-        const std::string weight_path = paused
-            ? result.last_model_path
-            : (completed || stopped) ? result.best_model_path : std::string{};
-        if ((paused || completed) && !QFileInfo(QString::fromStdString(weight_path)).isFile()) {
+        const std::string weight_path = !result.best_model_path.empty()
+            ? result.best_model_path : result.last_model_path;
+        const bool has_weight = QFileInfo(QString::fromStdString(weight_path)).isFile();
+        if (!error && !result.stopped && !has_weight) {
             error = ErrorInfo{ErrorDomain::Studio, static_cast<std::int32_t>(ErrorCode::TrainingCheckpointUnavailable),
                 tr("Training ended without an available checkpoint: %1").arg(QString::fromStdString(weight_path))};
         }
-        const bool has_weight = (paused || completed || stopped) && !weight_path.empty() &&
-            QFileInfo(QString::fromStdString(weight_path)).isFile();
-        if (has_weight && model->task == jocelin::config::ToolType::Od) {
+        if (!error && has_weight && model->task == jocelin::config::ToolType::Od) {
             try {
                 const auto checkpoint = jocelin::checkpoint::inspect_checkpoint(weight_path);
                 model->classes = checkpoint.classes;
@@ -229,22 +230,15 @@ void ExecutionModule::training_completed(const jocelin::training::TrainingResult
         }
         model->training_status = error
             ? jocelin::model::ModelTrainingStatus::Failed
-            : result.end_state == jocelin::training::TrainingEndState::Paused
-                ? jocelin::model::ModelTrainingStatus::Paused
-            : result.end_state == jocelin::training::TrainingEndState::Stopped
-                ? jocelin::model::ModelTrainingStatus::Stopped
-                : jocelin::model::ModelTrainingStatus::Completed;
-        if ((model->training_status == jocelin::model::ModelTrainingStatus::Paused ||
-             model->training_status == jocelin::model::ModelTrainingStatus::Completed) &&
-            !jocelin::model::find_training_weight(*model))
-            model->training_status = jocelin::model::ModelTrainingStatus::Failed;
+            : result.stopped ? jocelin::model::ModelTrainingStatus::Stopped
+                             : jocelin::model::ModelTrainingStatus::Completed;
         project_.mark_active_dirty();
     }
     workspace_.set_runtime_busy(false);
     if (active_training_node_id_ != 0 &&
         graph().nodes().count(active_training_node_id_) != 0) {
         workspace_.finish_training(
-            active_training_node_id_, result, error.has_value());
+            active_training_node_id_, result.stopped, error.has_value());
     }
     if (!active_training_run_directory_.isEmpty()) {
         QJsonObject run{
@@ -255,17 +249,13 @@ void ExecutionModule::training_completed(const jocelin::training::TrainingResult
             {"source_mode", active_training_source_mode_},
             {"source_model_id", active_training_parent_model_id_},
             {"source_weight_id", active_training_source_weight_id_},
-            {"completed_epochs", result.completed_epochs},
-            {"best_epoch", result.best_epoch},
-            {"best_metric", result.best_metric},
-            {"metric_name", QString::fromStdString(result.metric_name)},
+            {"completed_epochs", result.epoch},
+            {"best_epoch", best_epoch},
+            {"best_metric", best_metric},
+            {"metric_name", QString::fromStdString(metric_name)},
             {"best_model", QString::fromStdString(result.best_model_path)},
             {"last_model", QString::fromStdString(result.last_model_path)},
-            {"status", error ? "error" :
-                result.end_state == jocelin::training::TrainingEndState::Paused
-                    ? "paused" :
-                result.end_state == jocelin::training::TrainingEndState::Stopped
-                    ? "stopped" : "completed"},
+            {"status", error ? "error" : (result.stopped ? "stopped" : "completed")},
             {"error", error ? error->diagnostic : QString{}},
             {"started_at", active_training_started_at_},
             {"completed_at", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
@@ -277,18 +267,13 @@ void ExecutionModule::training_completed(const jocelin::training::TrainingResult
             run["task"] = QString::fromStdString(task.task);
             run["capacity"] = QString::fromStdString(task.model_scale);
             run["model_index"] = task.model_index;
-            run["requested_epochs"] = error ? task.training.epochs : result.effective_config.num_epochs;
+            run["requested_epochs"] = result.total_epochs > 0 ? result.total_epochs : task.training.epochs;
         }
         write_json_file(
             QDir(active_training_run_directory_).filePath("run.json"), run);
     }
     if (!error) {
-        const QString completion =
-            result.end_state == jocelin::training::TrainingEndState::Paused
-                ? tr("Training paused") :
-            result.end_state == jocelin::training::TrainingEndState::Stopped
-                ? tr("Training stopped")
-                : tr("Training completed");
+        const QString completion = result.stopped ? tr("Training stopped") : tr("Training completed");
         log(completion);
         append_log_file(active_training_log_path_, completion);
     }
@@ -569,9 +554,18 @@ void ExecutionModule::weight_conversion_completed() {
 void ExecutionModule::start_training(
     int node_id, const TrainingLaunchRequest& launch)
 {
-    if (is_running()) return;
+    if (is_running()) {
+        if (launch.mode == "resume" && node_id == active_training_node_id_ &&
+            launch.model_id == active_training_model_id_ && training_job_.request_resume()) {
+            workspace_.set_training_paused(node_id, false);
+            const QString text = tr("Training resumed");
+            training_log(text);
+            message(text);
+        }
+        return;
+    }
     bool created_model_row = false;
-    bool resumed_model_row = false;
+    std::optional<jocelin::model::ModelTrainingStatus> previous_training_status;
     ErrorDomain legacy_domain = ErrorDomain::Unknown;
     try {
         if (graph().nodes().count(node_id) == 0 || graph().node(node_id).kind != NodeKind::TaskConfig)
@@ -629,29 +623,29 @@ void ExecutionModule::start_training(
             }
         }
         jocelin::checkpoint::CheckpointMetadata resume_metadata;
+        std::string resume_path;
         if (launch.mode == "resume") {
             resume_model = service.find_model(launch.model_id);
-            if (!resume_model ||
-                resume_model->training_status != jocelin::model::ModelTrainingStatus::Paused)
-                throw std::runtime_error("selected ModelList row is not paused");
-            const auto* resume_weight = jocelin::model::find_training_weight(*resume_model);
-            if (!resume_weight ||
-                !QFileInfo::exists(QString::fromStdString(resume_weight->path)))
-                throw std::runtime_error("paused training checkpoint is unavailable");
+            if (!resume_model) {
+                throw std::runtime_error("selected ModelList row no longer exists");
+            }
+            resume_path = ModelWeightAssets::training_resume_path(*resume_model).toStdString();
+            if (resume_path.empty()) {
+                throw std::runtime_error("training resume checkpoint is unavailable");
+            }
             legacy_domain = ErrorDomain::Core;
-            resume_metadata = jocelin::checkpoint::inspect_checkpoint(
-                resume_weight->path);
+            resume_metadata = jocelin::checkpoint::inspect_checkpoint(resume_path);
             legacy_domain = ErrorDomain::Unknown;
-            if (!resume_metadata.resumable())
-                throw std::runtime_error("paused checkpoint is not resumable");
+            if (!resume_metadata.resumable()) {
+                throw std::runtime_error("training checkpoint is not resumable");
+            }
             if (resume_metadata.tool_type != tool_type ||
                 resume_metadata.model_index != task.model_index ||
-                resume_metadata.model_scale != model_scale)
-                throw std::runtime_error(
-                    "paused checkpoint task or architecture does not match the current task");
+                resume_metadata.model_scale != model_scale) {
+                throw std::runtime_error("resume checkpoint task or architecture does not match the current task");
+            }
             if (resume_metadata.completed_epochs >= resume_metadata.num_epochs) {
-                throw std::runtime_error(
-                    "paused checkpoint has already reached its saved total epoch count");
+                throw std::runtime_error("resume checkpoint has already reached its saved total epoch count");
             }
         }
         jocelin::runtime::ComputeDevice device;
@@ -695,10 +689,11 @@ void ExecutionModule::start_training(
                 ? jocelin::config::WeightMode::RandomInitialization
                 : jocelin::config::WeightMode::DefaultPretrained;
         }
-        if (launch.mode == "resume")
-            weight_source.path = jocelin::model::find_training_weight(*resume_model)->path;
-        else if (parent_training_weight)
+        if (launch.mode == "resume") {
+            weight_source.path = resume_path;
+        } else if (parent_training_weight) {
             weight_source.path = parent_training_weight->path;
+        }
         std::optional<ProjectModel> od_resume_schema;
         if (resume_model && tool_type == jocelin::config::ToolType::Od) {
             od_resume_schema = *resume_model;
@@ -710,12 +705,14 @@ void ExecutionModule::start_training(
         if (launch.mode == "resume" &&
             resume_metadata.num_classes != request.config.num_classes) {
             throw std::runtime_error(
-                "paused checkpoint class schema does not match the current task");
+                "resume checkpoint class schema does not match the current task");
         }
-        request.config.model_save_dir = run_directory.toStdString();
         if (resume_model) {
+            request.config.model_save_dir = QFileInfo(QString::fromStdString(resume_path)).absolutePath().toStdString();
             request.history_path = QDir(run_parent)
                 .filePath(QString::fromLatin1(jocelin::training::training_history_filename)).toStdString();
+        } else {
+            request.config.model_save_dir = run_directory.toStdString();
         }
         const QString parent_model_id = parent
             ? QString::fromStdString(parent->id)
@@ -726,10 +723,10 @@ void ExecutionModule::start_training(
 
         if (launch.mode == "resume") {
             auto* row = service.find_model(launch.model_id);
+            previous_training_status = row->training_status;
             row->training_status = jocelin::model::ModelTrainingStatus::Running;
             project_.mark_active_dirty();
             active_training_model_id_ = launch.model_id;
-            resumed_model_row = true;
         } else {
             ProjectModel model;
             model.training_run_id = run_id.toStdString();
@@ -779,7 +776,7 @@ void ExecutionModule::start_training(
                      launch.mode);
         log(start_message);
         append_log_file(active_training_log_path_, start_message);
-        training_job_.start(request);
+        training_job_.start(std::move(request));
     } catch (const std::exception& error) {
         if (!training_job_.is_running()) {
             if (created_model_row && !active_training_model_id_.isEmpty()) {
@@ -789,9 +786,9 @@ void ExecutionModule::start_training(
                     service.task().runtime.training_model_id.clear();
                     project_.mark_active_dirty();
                 }
-            } else if (resumed_model_row) {
+            } else if (previous_training_status) {
                 if (auto* row = TaskWorkspaceService(graph(), node_id).find_model(active_training_model_id_)) {
-                    row->training_status = jocelin::model::ModelTrainingStatus::Paused;
+                    row->training_status = *previous_training_status;
                     project_.mark_active_dirty();
                 }
             }
@@ -866,7 +863,7 @@ void ExecutionModule::start_inference(
             tr("Inference started with %1 on %2")
                 .arg(QString::fromStdString(model->name),
                      QString::fromStdString(launch.device.id)));
-        inference_job_.start(request);
+        inference_job_.start(std::move(request.request), std::move(request.samples));
     } catch (const std::exception& error) {
         if (!inference_job_.is_running()) {
             if (!active_inference_staging_.isEmpty()) {

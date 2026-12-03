@@ -22,15 +22,9 @@ class QScrollArea;
 class QSpinBox;
 class QSplitter;
 
-namespace jocelin::train {
-struct TrainingProgress;
-}
-
-namespace jocelin::training {
-struct TrainingResult;
-}
-
 namespace studio {
+
+struct TrainingProgress;
 
 class LossChart;
 class ProjectModelBrowser;
@@ -45,8 +39,9 @@ public:
     void request_start();
     void set_busy(bool busy);
     void begin();
-    void update_progress(const jocelin::train::TrainingProgress& progress);
-    void finish(const jocelin::training::TrainingResult& result, bool failed);
+    void update_progress(const TrainingProgress& progress);
+    void set_paused(bool paused);
+    void finish(bool stopped, bool failed);
     std::function<void(const TrainingLaunchRequest&)> start_requested;
     std::function<void()> stop_requested;
     std::function<void()> pause_requested;
@@ -78,6 +73,7 @@ private:
     QComboBox* image_size_preset_ = nullptr;
     QSpinBox* batch_size_ = nullptr;
     QSpinBox* epochs_ = nullptr;
+    QSpinBox* save_interval_ = nullptr;
     QDoubleSpinBox* learning_rate_ = nullptr;
     QCheckBox* use_gpu_ = nullptr;
     QLineEdit* output_directory_ = nullptr;

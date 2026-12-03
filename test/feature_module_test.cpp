@@ -37,6 +37,9 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QSpinBox>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
@@ -133,10 +136,8 @@ void training_device_fallback_contract(const studio::TaskWorkspaceService& servi
     studio::TrainingJob job;
     job.warning = [&](const QString& warning) { warnings.push_back(warning); };
     job.log = [&](const QString& message) { messages.push_back(message); };
-    job.completed = [&](const jocelin::training::TrainingResult& result,
-                        const std::optional<studio::ErrorInfo>& error) {
-        completed = !error && result.end_state == jocelin::training::TrainingEndState::Completed &&
-            jocelin::config::is_cpu(result.effective_config.device);
+    job.completed = [&](const studio::TrainingOutcome& result) {
+        completed = !result.error && !result.stopped && result.epoch == result.total_epochs;
         finished.quit();
     };
 
@@ -149,6 +150,27 @@ void training_device_fallback_contract(const studio::TaskWorkspaceService& servi
     require(messages.filter("adjusted device: cuda:999 -> cpu").size() == 1 &&
             messages.filter("adjusted batch_size: ").size() == 1,
             "Qt training job did not deliver the device and batch adjustment logs");
+
+    const QDir blocked(QDir(directory).filePath("save-failure"));
+    require(QDir().mkpath(blocked.filePath("last.pt")), "cannot make the checkpoint destination unavailable");
+    request.config.model_save_dir = blocked.path().toStdString();
+    request.config.device = jocelin::config::cpu_device();
+    int epoch = 0;
+    bool save_failure_reported = false;
+    job.progress = [&](const studio::TrainingProgress& progress) {
+        epoch = progress.epoch;
+    };
+    job.completed = [&](const studio::TrainingOutcome& result) {
+        save_failure_reported = result.error && result.error->domain == studio::ErrorDomain::Core &&
+            result.epoch == 1 && result.last_model_path.empty() && !result.best_model_path.empty();
+        finished.quit();
+    };
+    job.start(request);
+    finished.exec();
+    require(epoch == 1 && save_failure_reported && messages.filter("Saving last.pt at epoch 1 failed").size() == 1 &&
+                blocked.exists(QString::fromLatin1(jocelin::training::training_history_filename)) &&
+                !blocked.exists("last.pt.tmp"),
+            "Qt did not deliver epoch results independently of a failed checkpoint save");
 }
 
 void execution_failure_contract(studio::ProjectManager& project, studio::NodeWorkspace& workspace,
@@ -576,82 +598,121 @@ int main(int argc, char** argv) try {
             message->accept();
         }
     });
+    workspace.edit_node(&project.active_workflow().document.graph, node, {});
     training_dialogs.start(5);
-    QString paused_model;
     QString stopped_model;
-    for (int scenario = 0; scenario < 5; ++scenario) {
-        service.task().training.epochs = scenario == 2 || scenario == 4 ? 1 : 100;
+    QString resumed_model;
+    int paused_epoch = 0;
+    for (int scenario = 0; scenario < 7; ++scenario) {
+        service.task().training.epochs = scenario == 2 ? 3 : (scenario == 4 ? 1 : 100);
+        service.task().training.save_interval = scenario == 2 ? 2 : (scenario == 3 || scenario == 4 || scenario == 6 ? 50 : 1);
         if (scenario == 3) {
             service.task().training.scheduler = "adaptive";
         }
         QString resume_progress;
+        bool pause_verified = false;
+        QStringList training_messages;
+        execution.log = [&](const QString& text) { training_messages.push_back(text); };
         QEventLoop finished;
         execution.changed = [&] { finished.quit(); };
         execution.status = [&](const QString& text, int) {
-            if ((scenario == 1 || scenario == 4) && text.startsWith("Training epoch ")) {
-                if (scenario == 4) {
-                    resume_progress = text;
+            if ((scenario == 3 || scenario == 5 || scenario == 6) && text == "Training paused") {
+                const auto* active = service.find_model(QString::fromStdString(service.task().runtime.training_model_id));
+                QPushButton* resume = workspace.findChild<QPushButton*>("trainingResumeButton");
+                QPushButton* stop = workspace.findChild<QPushButton*>("trainingStopButton");
+                QSpinBox* epochs = workspace.findChild<QSpinBox*>("trainingEpochs");
+                QSpinBox* interval = workspace.findChild<QSpinBox*>("trainingSaveInterval");
+                QLabel* phase = workspace.findChild<QLabel*>("trainingRuntimeState");
+                QProgressBar* progress = workspace.findChild<QProgressBar*>("trainingProgress");
+                if (active) {
+                    paused_epoch = active->completed_epochs;
+                    resumed_model = QString::fromStdString(active->id);
+                    const QDir assets(QString::fromStdString(active->asset_directory));
+                    const size_t rows = service.models().size();
+                    execution.start_training(node);
+                    pause_verified = execution.is_running() && service.models().size() == rows &&
+                        paused_epoch > 0 && paused_epoch < 50 &&
+                        resume && resume->isEnabled() && stop && stop->isEnabled() &&
+                        epochs && !epochs->isEnabled() && interval && !interval->isEnabled() &&
+                        phase && phase->property("runtimeState").toString() == "paused" &&
+                        progress && progress->value() == paused_epoch &&
+                        assets.exists("best.pt") == (scenario == 5) &&
+                        assets.exists("last.pt") == (scenario == 5);
                 }
+                if (pause_verified && scenario == 3) {
+                    resume->click();
+                } else if (stop && stop->isEnabled()) {
+                    stop->click();
+                } else {
+                    execution.stop();
+                }
+            }
+            if ((scenario == 1 || scenario == 4 || (scenario == 3 && pause_verified)) &&
+                text.startsWith("Training epoch ")) {
+                resume_progress = text;
                 execution.stop();
             }
         };
         studio::TrainingLaunchRequest request;
         if (scenario == 4) {
             request.mode = "resume";
-            request.model_id = paused_model;
+            request.model_id = resumed_model;
         }
         execution.start_training(node, request);
         require(training_error.isEmpty() && execution.is_running(), "CPU training did not start");
         if (scenario == 0) {
             execution.stop();
-        } else if (scenario == 3) {
+        } else if (scenario == 3 || scenario == 5 || scenario == 6) {
             execution.pause();
         }
+        // The start notification may be synchronous, before this event loop runs.
         finished.exec();
         const auto* row = service.find_model(QString::fromStdString(service.task().runtime.training_model_id));
         require(row, "training completion lost its ModelEntry");
         const auto* checkpoint = jocelin::model::find_training_weight(*row);
-        if (scenario < 2) {
-            require(row->training_status == jocelin::model::ModelTrainingStatus::Stopped,
-                "Stop changed the model lifecycle state");
-            if (scenario == 0) {
-                require(row->completed_epochs == 0 && !checkpoint, "early Stop fabricated a checkpoint");
-            } else {
-                require(row->completed_epochs >= 1 && checkpoint && QFileInfo(QString::fromStdString(checkpoint->path)).isFile() &&
-                    QFileInfo(QString::fromStdString(checkpoint->path)).fileName() == "best.pt",
-                    "Stop after an epoch failed to register best.pt");
-                stopped_model = QString::fromStdString(row->id);
-            }
+        const auto expected = scenario == 2 ? jocelin::model::ModelTrainingStatus::Completed
+                                           : jocelin::model::ModelTrainingStatus::Stopped;
+        require(row->training_status == expected, "Qt stored the wrong training lifecycle state");
+        if (scenario == 0) {
+            require(row->completed_epochs == 0 && !checkpoint, "early Stop fabricated a checkpoint");
         } else {
-            const bool paused = scenario == 3;
-            const auto expected_status = paused ? jocelin::model::ModelTrainingStatus::Paused :
-                scenario == 4 ? jocelin::model::ModelTrainingStatus::Stopped :
-                jocelin::model::ModelTrainingStatus::Completed;
-            require(row->training_status == expected_status && checkpoint &&
-                QFileInfo(QString::fromStdString(checkpoint->path)).fileName() == (paused ? "last.pt" : "best.pt"),
-                "Training selected the wrong checkpoint for its final status");
-            if (scenario == 3) {
-                paused_model = QString::fromStdString(row->id);
-                const jocelin::checkpoint::CheckpointMetadata saved =
-                    jocelin::checkpoint::inspect_checkpoint(checkpoint->path);
-                require(saved.num_epochs == 100 && saved.scheduler_type == "cosine",
-                    "Qt Adaptive training saved the wrong total epochs or scheduler");
+            require(row->completed_epochs >= 1 && checkpoint &&
+                        QFileInfo(QString::fromStdString(checkpoint->path)).fileName() == "best.pt",
+                    "Qt did not register Best from a successful save");
+            const QDir assets(QString::fromStdString(row->asset_directory));
+            const auto last = jocelin::checkpoint::inspect_checkpoint(assets.filePath("last.pt").toStdString());
+            const int saved_epoch = scenario == 2 ? 2 : row->completed_epochs;
+            require(last.completed_epochs == saved_epoch && last.resumable(),
+                    "Last does not contain the last saved full epoch");
+            if (scenario == 2) {
+                require(row->completed_epochs == 3, "a final epoch outside the save interval did not complete");
+            }
+            if (scenario == 1) {
+                stopped_model = QString::fromStdString(row->id);
+            } else if (scenario == 3) {
+                require(pause_verified && row->completed_epochs > paused_epoch &&
+                            QString::fromStdString(row->id) == resumed_model &&
+                            last.num_epochs == 100 && last.scheduler_type == "cosine",
+                        "in-memory Resume did not continue the paused runtime");
             } else if (scenario == 4) {
-                require(QString::fromStdString(row->id) == paused_model && row->completed_epochs >= 2,
-                    "Resume did not continue the paused ModelEntry");
-                require(resume_progress.endsWith(" / 100") && service.task().training.epochs == 1,
-                    "Resume did not use the checkpoint epoch total for the current run");
+                require(QString::fromStdString(row->id) == resumed_model &&
+                            resume_progress.endsWith(" / 100") && service.task().training.epochs == 1,
+                        "disk Resume did not use the saved model and total epoch count");
+            } else if (scenario == 5 || scenario == 6) {
+                require(pause_verified && row->completed_epochs == paused_epoch &&
+                            training_messages.filter("Saved last.pt at epoch").size() == 1 &&
+                            training_messages.filter("Saved best.pt at epoch").size() == 1,
+                        "Stop while paused did not save the current epoch exactly once per artifact");
             }
         }
         studio::ProjectManager verified;
         verified.open_project(project.project_file());
+        const studio::TaskWorkspaceService loaded(verified.active_workflow().document.graph, node);
+        require(loaded.task().training.save_interval == service.task().training.save_interval,
+                "the training save interval did not survive reopening");
     }
-    studio::TrainingLaunchRequest resume_stopped;
-    resume_stopped.mode = "resume";
-    resume_stopped.model_id = stopped_model;
-    execution.start_training(node, resume_stopped);
-    require(!execution.is_running() && !training_error.isEmpty(), "Stopped model accepted Resume");
-    training_error.clear();
+    execution.status = [](const QString&, int) {};
+    execution.log = [](const QString&) {};
     QEventLoop inferred;
     execution.changed = [&] { inferred.quit(); };
     execution.start_inference(node, {stopped_model, "libtorch_fp32", jocelin::config::cpu_device()});

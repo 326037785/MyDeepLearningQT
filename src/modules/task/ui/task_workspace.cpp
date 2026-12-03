@@ -778,17 +778,21 @@ void TaskWorkspace::training_started() {
 }
 
 void TaskWorkspace::update_training_progress(
-    const jocelin::train::TrainingProgress& progress)
+    const TrainingProgress& progress)
 {
     training_->update_progress(progress);
 }
 
+void TaskWorkspace::set_training_paused(bool paused) {
+    training_->set_paused(paused);
+}
+
 void TaskWorkspace::finish_training(
-    const jocelin::training::TrainingResult& result,
+    bool stopped,
     bool failed)
 {
     set_runtime_busy(false);
-    training_->finish(result, failed);
+    training_->finish(stopped, failed);
     results_->refresh();
     if (changed) changed();
 }

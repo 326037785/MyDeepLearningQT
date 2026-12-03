@@ -360,19 +360,26 @@ void NodeWorkspace::training_started(int node_id) {
 
 void NodeWorkspace::update_training_progress(
     int node_id,
-    const jocelin::train::TrainingProgress& progress)
+    const TrainingProgress& progress)
 {
-    if (node_id == node_id_ && task_workspace_)
+    if (node_id == node_id_ && task_workspace_) {
         task_workspace_->update_training_progress(progress);
+    }
+}
+
+void NodeWorkspace::set_training_paused(int node_id, bool paused) {
+    if (node_id == node_id_ && task_workspace_) {
+        task_workspace_->set_training_paused(paused);
+    }
 }
 
 void NodeWorkspace::finish_training(
     int node_id,
-    const jocelin::training::TrainingResult& result,
+    bool stopped,
     bool failed)
 {
     if (node_id == node_id_ && task_workspace_) {
-        task_workspace_->finish_training(result, failed);
+        task_workspace_->finish_training(stopped, failed);
     }
 }
 

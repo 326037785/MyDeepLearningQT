@@ -1022,7 +1022,7 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     backend.scheduler_step_size = 30;
     backend.scheduler_gamma = 0.1f;
     backend.scheduler_t_max = config.training.epochs;
-    backend.save_interval = 1;
+    backend.save_interval = config.training.save_interval;
     backend.model_save_dir = config.training.output_directory;
     backend.weight_type = jocelin::config::WeightType::LibTorch;
     backend.device = device;
@@ -1051,7 +1051,7 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     return request;
 }
 
-jocelin::inference::InferenceRequest TaskWorkspaceService::build_inference_request(
+InferenceInputs TaskWorkspaceService::build_inference_request(
     const jocelin::config::Device& device,
     const jocelin::model::ModelEntry& model,
     const jocelin::model::ModelWeight& weight, const std::string& output_directory) const
@@ -1168,17 +1168,14 @@ jocelin::inference::InferenceRequest TaskWorkspaceService::build_inference_reque
     request.selected_weight_id = weight.id;
     request.available_weights = model.weights;
     if (detection) {
-        request.detection_batch_size = config.inference_batch_size;
         request.detection_classes = model.classes;
     }
-    request.image_paths = std::move(images);
-    request.targets = std::move(targets);
     request.segmentation_result.save_dir = output;
     request.segmentation_result.save_option =
         jocelin::result::sg::SaveOption::ResultWithHeatmap;
     request.segmentation_result.save_color_mask = true;
     request.classification_result.save_dir = output;
-    return request;
+    return {std::move(request), {std::move(images), std::move(targets)}};
 }
 
 void TaskWorkspaceService::record_training_started(const std::string& model_id) {
