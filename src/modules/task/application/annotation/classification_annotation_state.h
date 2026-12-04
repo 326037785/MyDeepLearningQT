@@ -9,7 +9,4 @@ void refresh_classification_annotation(
 
 // Current class collection in Classification backend order. UI ordering and
 // segmentation pixel values do not participate in this mapping.
-std::vector<const AnnotationClass*> classification_classes(
-    const std::vector<AnnotationClass>& classes);
-
 } // namespace studio

@@ -51,7 +51,7 @@ Core 提供实际后端能力，Qt 据此启用选项。TensorRT 转换记录构
 
 新训练、继承训练、迁移训练和外部导入按现有规则创建模型行。暂停与恢复沿用原训练行。停止训练保留该行，并登记已完成 epoch 产生的可用权重；首个 epoch 完成前停止时，权重集合可以为空。
 
-模型规格选择网络实现，`model_id + weight_id` 定位所属 TaskNode 内的具体分支。完整生命周期见 [ModelList 与 Inference 使用规则](inference-modelist-todo-guide.md)。
+模型规格选择网络实现，`model_id + weight_id` 定位所属 TaskNode 内的具体分支。完整生命周期见 [ModelList 与 Inference 使用规则](model-lifecycle-regulations.md)。
 
 ### 4.2 转换与删除
 
@@ -378,7 +378,7 @@ Qt 在分支登记、Project 重开、Save As、对外导出、缺失诊断和�
 ## 11. 相关定义
 
 - [Studio 项目概览](project-overview.md)
-- [ModelList 与 Inference 使用规则](inference-modelist-todo-guide.md)
+- [ModelList 与 Inference 使用规则](model-lifecycle-regulations.md)
 - [Core 推理网络说明](../../MyLibtorchLearning/infer_network/README.md)
 - [Core 模型与权重结构](../../MyLibtorchLearning/common/model/model_list.h)
 - [Core 训练构建与权重加载](../../MyLibtorchLearning/docs/trainer-build-and-weight-loading.md)

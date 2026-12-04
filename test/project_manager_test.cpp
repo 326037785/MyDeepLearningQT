@@ -43,7 +43,7 @@ void dataset_lifecycle_roundtrip(const studio::ProjectModel& prototype) {
     for (int id : {owner, peer, detached}) {
         graph.connect(source, 0, id, 0);
         studio::TaskWorkspaceService service(graph, id);
-        service.binding().classes = {{"foreground", 1, "foreground", "#112233", true, false}};
+        service.binding().classes.push_back({"foreground", "foreground", "#112233", true, false});
         service.binding().split_settings = {60, 30, 10, 17, "stratified"};
         service.binding().preprocessing = {false, false};
         auto& sample = service.binding().samples.front();
@@ -151,7 +151,7 @@ void dataset_lifecycle_roundtrip(const studio::ProjectModel& prototype) {
         const auto& task = std::get<studio::TaskNodeConfig>(deleting.node(id).config);
         const auto directory = root + "/nodes/workflow_1/" + QString::number(id);
         require(task.dataset_binding.samples.empty() && task.dataset_binding.bucket_capacity == 0 && task.runtime.results.empty() &&
-            task.dataset_binding.classes.front().id == "foreground" && task.dataset_binding.split_settings.seed == 17 &&
+            task.dataset_binding.classes[1].id == "foreground" && task.dataset_binding.split_settings.seed == 17 &&
             !task.dataset_binding.preprocessing.normalize && !task.dataset_binding.preprocessing.bgr_to_rgb &&
             task.training.batch_size == 19 && task.model_list.entries().size() == 1 &&
             !QDir(directory + "/annotations").exists() && !QDir(directory + "/inference").exists() &&
@@ -678,7 +678,7 @@ void annotation_persistence_roundtrip() {
     const QString workflow_path = QDir(root).filePath("workflows/workflow_1.json");
     const auto bytes = studio::ProjectStorage::read(workflow_path);
     require(!bytes.contains("quality_issues"), "workflow persisted derived diagnostics");
-    require(!bytes.contains("\"task_id\"") && !bytes.contains("class_label") && !bytes.contains("\"mask_path\""),
+    require(!bytes.contains("\"task_id\"") && !bytes.contains("\"mask_path\""),
         "workflow contains runtime identity or adapter target");
     const auto nodes = QJsonDocument::fromJson(bytes).object().value("nodes").toArray();
     for (const auto& value : nodes) {
@@ -686,7 +686,7 @@ void annotation_persistence_roundtrip() {
         if (node.value("id").toInt() != branch_node_id) continue;
         const auto binding = node.value("config").toObject().value("dataset_binding").toObject();
         const auto sample = binding.value("samples").toArray().at(0).toObject();
-        require(sample.contains("image_paths") && !sample.contains("class_id"), "SG bucket snapshot or target fields are incorrect");
+        require(sample.contains("image_paths") && !sample.contains("class_label"), "SG bucket snapshot or target fields are incorrect");
         require(QFileInfo(QDir(root).filePath("nodes/workflow_1/" + sample.value("region_file").toString())).isFile(),
             "Node region asset missing");
     }
@@ -701,7 +701,7 @@ void annotation_persistence_roundtrip() {
     require(restored_graph.connections().size() == 3 && restored_fg.source_node_id() == source_node_id,
         "shared DataNode relationship changed");
     require(restored_cls.binding().samples.front().sample_id == "shared" &&
-        restored_cls.binding().samples.front().class_id == cat &&
+        restored_cls.binding().samples.front().class_label == 0 &&
         restored_cls.binding().samples.front().annotation_state == "annotated", "Classification target changed");
     require(restored_fg.binding().samples.front().regions.front().vRun == expected_runs &&
         restored_fg.binding().samples.front().annotation_state == "annotated", "SG foreground target changed");
@@ -814,9 +814,7 @@ int main(int argc, char** argv) try {
         root.filePath("models").toStdString();
     task.inference_output_directory =
         root.filePath("results").toStdString();
-    task.dataset_binding.classes = {{
-        "foreground", 1, "foreground", "#1F8A9E",
-        true, false}};
+    task.dataset_binding.classes = {{"background", "background", "#000000", true, true}, {"foreground", "foreground", "#1F8A9E", true, false}};
     task.dataset_binding.samples.front().regions = {jocelin::geo::Region({{1, 1, 3, 1}})};
     task.dataset_binding.samples.front().split = "train";
     task.dataset_binding.samples.front().annotation_state =
@@ -834,7 +832,7 @@ int main(int argc, char** argv) try {
     model.task = jocelin::config::ToolType::Sg;
     model.model_index = 0;
     model.model_scale = jocelin::config::ModelScale::S;
-    model.classes = {{"foreground", "foreground", 1}};
+    model.classes = {{"background", "background"}, {"foreground", "foreground"}};
     model.image_width = 256;
     model.image_height = 256;
     model.asset_directory = root.filePath("nodes/workflow_1/2/models/train_contract").toStdString();
@@ -881,11 +879,11 @@ int main(int argc, char** argv) try {
         studio::TaskWorkspaceService service(document.graph, od_node);
         const std::string class_id = service.add_class("forklift", "#2073E4");
         const std::string sample_id = service.binding().samples.front().sample_id;
-        service.set_detection_boxes(sample_id, {{class_id, {0, 11, 13, 16, 12}, std::nullopt}});
+        service.set_detection_boxes(sample_id, {{0, {0, 11, 13, 16, 12}, std::nullopt}});
         studio::ProjectModel od_model = model;
         od_model.task = jocelin::config::ToolType::Od;
         od_model.model_scale = jocelin::config::ModelScale::N;
-        od_model.classes = {{class_id, "forklift", 0}};
+        od_model.classes = {{class_id, "forklift"}};
         od_model.asset_directory = QDir(od_project.node_models_directory(od_node)).filePath("owned").toStdString();
         od_model.weights.front().path = QDir(QString::fromStdString(od_model.asset_directory)).filePath("od.pt").toStdString();
         od_model = service.add_model(od_model);
@@ -894,11 +892,10 @@ int main(int argc, char** argv) try {
         const QString weight_id = QString::fromStdString(od_model.weights.front().id);
         const QString pending = od_project.prepare_inference_directory(od_node, model_id, weight_id);
         jocelin::result::od::OdInferenceResult report;
-        report.classes = od_model.classes;
-        jocelin::result::od::OdResult result;
+            jocelin::result::od::OdResult result;
         result.image_path = source_path.toStdString();
         result.source_size = {source_image.width(), source_image.height()};
-        result.detections = {{class_id, {0, 20, 24, 15, 18}, 0.94f}};
+        result.detections = {{0, {0, 20, 24, 15, 18}, 0.94f}};
         report.samples.push_back(result);
         od_project.commit_inference_result(od_node, model_id, weight_id, report, pending);
         studio::ProjectManager reopened;
@@ -912,7 +909,7 @@ int main(int argc, char** argv) try {
         const auto& od_result = std::get<jocelin::result::od::OdResult>(saved->samples.front().result);
         const auto& truth = restored.binding().samples.front().bbox_comps;
         if (od_result.source_size != result.source_size || od_result.detections.size() != 1 ||
-            od_result.detections.front().class_id != class_id || od_result.detections.front().score != 0.94f ||
+            od_result.detections.front().class_label != 0 || od_result.detections.front().score != 0.94f ||
             od_result.detections.front().box.cx() != 20 || truth.size() != 1 || truth.front().score ||
             truth.front().box.cx() != 11) {
             throw std::runtime_error("OD ground truth or predictions did not round-trip separately");
@@ -1017,7 +1014,7 @@ int main(int argc, char** argv) try {
         ? jocelin::model::find_training_weight(*loaded_model)
         : nullptr;
     if (!loaded_model || loaded_model->name != "Model 1" ||
-        loaded_model->classes.size() != 1 ||
+        loaded_model->classes.size() != 2 ||
         loaded_model->completed_epochs != 12 || loaded_model->best_epoch != 7 ||
         !loaded_training_weight ||
         loaded_training_weight->supported_device_types.size() != 2 ||
@@ -1066,7 +1063,7 @@ int main(int argc, char** argv) try {
                 root.filePath("datasets/images")) ||
         loaded_task.dataset_binding.samples.front().regions.front().vRun !=
             std::vector<jocelin::geo::Run>{{1, 1, 3, 1}} ||
-        loaded_task.dataset_binding.classes.front().id !=
+        loaded_task.dataset_binding.classes[1].id !=
             "foreground")
         return 7;
 
@@ -1276,14 +1273,13 @@ int main(int argc, char** argv) try {
     auto classification_model = model;
     classification_model.task = jocelin::config::ToolType::Cls;
     classification_model.model_index = 1;
-    classification_model.classes = {{"class-dog", "dog", 0}, {"class-cat", "cat", 0}};
+    classification_model.classes = {{"class-dog", "dog"}, {"class-cat", "cat"}};
     classification_models.add(classification_model);
     studio::ModelListStorage::save(
         studio::ModelListStorage::serialize(classification_models, root.path()), root.filePath("classification-node"));
     const auto restored_classification = studio::ModelListStorage::load(root.filePath("classification-node"), root.path());
     if (restored_classification.entries().front().classes[0].id != "class-dog" ||
-        restored_classification.entries().front().classes[1].id != "class-cat" ||
-        restored_classification.entries().front().classes[0].mask_value != 0) return 48;
+        restored_classification.entries().front().classes[1].id != "class-cat") return 48;
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

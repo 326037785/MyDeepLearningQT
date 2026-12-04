@@ -55,6 +55,8 @@ public:
 
     std::function<std::vector<AnnotationClass>(const QString&)> class_add_requested;
     std::function<void(const std::vector<std::string>&, int)> class_assigned;
+    std::function<void(const std::string&, int)> class_move_requested;
+    std::function<void(const std::string&)> class_remove_requested;
     std::function<void(const std::vector<std::string>&, const std::string&)>
         sample_split_requested;
 

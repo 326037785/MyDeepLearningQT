@@ -105,7 +105,7 @@ int DetectionCanvas::zoom_percent() const
 bool DetectionCanvas::selected_box() const
 {
     return show_annotations_ && selected_ >= 0 && selected_ < static_cast<int>(boxes_.size()) &&
-        visible(boxes_[static_cast<size_t>(selected_)].class_id);
+        visible(boxes_[static_cast<size_t>(selected_)].class_label);
 }
 
 void DetectionCanvas::remove_selected()
@@ -197,7 +197,7 @@ void DetectionCanvas::mouseDoubleClickEvent(QMouseEvent* event)
             const QPointF source = to_source(event->localPos());
             const auto prediction = std::find_if(predictions_.rbegin(), predictions_.rend(),
                 [this, &source](const Box& box) {
-                    return visible(box.class_id) && detection_box_rect(box).contains(source);
+                    return visible(box.class_label) && detection_box_rect(box).contains(source);
                 });
             if (prediction != predictions_.rend()) {
                 gesture_.reset();
@@ -320,17 +320,15 @@ void DetectionCanvas::update_cursor()
               move_mode_ ? Qt::SizeAllCursor : can_draw() ? Qt::CrossCursor : Qt::ArrowCursor);
 }
 
-const AnnotationClass* DetectionCanvas::find_class(const std::string& id) const
+const AnnotationClass* DetectionCanvas::find_class(int label) const
 {
-    const auto found = std::find_if(classes_.begin(), classes_.end(),
-        [&id](const AnnotationClass& value) { return value.id == id; });
-    return found == classes_.end() ? nullptr : &*found;
+    return label >= 0 && static_cast<size_t>(label) < classes_.size() ? &classes_[label] : nullptr;
 }
 
-bool DetectionCanvas::visible(const std::string& id) const
+bool DetectionCanvas::visible(int label) const
 {
-    const AnnotationClass* value = find_class(id);
-    return !value || value->visible;
+    const AnnotationClass* value = find_class(label);
+    return value && value->visible;
 }
 
 int DetectionCanvas::box_at(const QPointF& point) const
@@ -341,7 +339,7 @@ int DetectionCanvas::box_at(const QPointF& point) const
     const QPointF source = to_source(point);
     for (int index = static_cast<int>(boxes_.size()) - 1; index >= 0; --index) {
         const Box& box = boxes_[static_cast<size_t>(index)];
-        if (visible(box.class_id) && detection_box_rect(box).contains(source)) {
+        if (visible(box.class_label) && detection_box_rect(box).contains(source)) {
             return index;
         }
     }
@@ -351,22 +349,25 @@ int DetectionCanvas::box_at(const QPointF& point) const
 void DetectionCanvas::paint_box(QPainter& painter, const Box& box, const QRectF& outline,
                    bool prediction, bool selected) const
 {
-    if (!visible(box.class_id)) {
+    const AnnotationClass* value = nullptr;
+    QString name;
+    if (prediction && box.class_label >= 0 && static_cast<size_t>(box.class_label) < prediction_classes_.size()) {
+        const std::string& model_name = prediction_classes_[box.class_label].name;
+        const auto found = std::find_if(classes_.begin(), classes_.end(),
+            [&model_name](const AnnotationClass& item) { return item.name == model_name; });
+        value = found == classes_.end() ? nullptr : &*found;
+        name = QString::fromStdString(model_name);
+    } else if (!prediction) {
+        value = find_class(box.class_label);
+        if (value) {
+            name = QString::fromStdString(value->name);
+        }
+    }
+    if (value && !value->visible) {
         return;
     }
-    const AnnotationClass* value = find_class(box.class_id);
-    QString name;
-    QColor color("#458BF0");
-    if (value) {
-        name = QString::fromStdString(value->name);
-        const QColor configured(QString::fromStdString(value->color));
-        color = configured.isValid() ? configured : QColor("#0EA67A");
-    }
-    if (prediction || !value) {
-        const auto found = std::find_if(prediction_classes_.begin(), prediction_classes_.end(),
-            [&box](const jocelin::model::ModelClass& cls) { return cls.id == box.class_id; });
-        name = QString::fromStdString(found == prediction_classes_.end() ? box.class_id : found->name);
-    }
+    const QColor configured = value ? QColor(QString::fromStdString(value->color)) : QColor();
+    const QColor color = configured.isValid() ? configured : QColor("#458BF0");
     const QString score = prediction && box.score
         ? QStringLiteral(" %1").arg(QString::number(*box.score, 'f', 2)) : QString{};
     paint_labeled_box(painter, to_widget(outline), image_rect().intersected(rect()),
@@ -377,11 +378,11 @@ void DetectionCanvas::finish_box(const QRect& rect)
 {
     draft_ = rect;
     update();
-    const std::string class_id = request_class ? request_class() : std::string{};
+    const int class_label = request_class ? request_class() : -1;
     draft_ = {};
-    if (!class_id.empty()) {
+    if (class_label >= 0) {
         const QPointF center = QRectF(rect).center();
-        Box box{class_id,
+        Box box{class_label,
                 {0.0, center.x(), center.y(), double(rect.width()), double(rect.height())}, std::nullopt};
         history.push(new DetectionBoxEdit(boxes_, static_cast<int>(boxes_.size()), std::nullopt, box));
     }

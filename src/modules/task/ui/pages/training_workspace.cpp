@@ -860,25 +860,14 @@ QString TrainingWorkspace::training_source_mode() const {
         });
     if (found == models_.end()) return "new";
 
-    const std::vector<jocelin::model::ModelClass> current_classes = service_->training_classes();
-    const bool classification = service_->task().task == "cls";
-    const bool detection = service_->task().task == "od";
-    const bool same_classes =
-        found->classes.size() == current_classes.size() &&
-        std::equal(
-            found->classes.begin(), found->classes.end(),
-            current_classes.begin(), current_classes.end(),
-            [classification, detection](const auto& left, const auto& right) {
-                return left.id == right.id &&
-                    (detection || left.name == right.name) &&
-                    (classification || detection || left.mask_value == right.mask_value);
-            });
     const auto& task = service_->task();
     const bool same_model_spec =
         found->task == jocelin::config::tool_type_from_string(task.task) &&
         found->model_index == task.model_index &&
         found->model_scale == jocelin::config::model_scale_from_string(task.model_scale);
-    return same_classes && same_model_spec ? "inherit" : "transfer";
+    const bool trained_here = found->creation_mode != jocelin::model::ModelCreationMode::Import;
+    return trained_here && same_model_spec && service_->training_class_space_matches(*found)
+        ? "inherit" : "transfer";
 }
 
 void TrainingWorkspace::update_model_compatibility() {

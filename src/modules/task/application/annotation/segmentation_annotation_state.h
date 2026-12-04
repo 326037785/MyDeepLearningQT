@@ -10,7 +10,7 @@ void refresh_segmentation_annotation(
     const std::vector<AnnotationClass>& classes, TaskSampleBinding& sample);
 void import_segmentation_annotation(
     const std::vector<AnnotationClass>& classes, TaskSampleBinding& sample,
-    const QString& mask_path);
+    const QString& mask_path, const std::vector<int>& source_labels = {});
 bool commit_segmentation_mask(
     const std::vector<AnnotationClass>& classes, TaskSampleBinding& sample,
     const QImage& mask);

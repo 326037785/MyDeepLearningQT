@@ -78,8 +78,8 @@ void dataset_lifecycle_ui() {
     for (int id : {owner, peer, detached}) {
         graph.connect(source, 0, id, 0);
         auto& task = std::get<studio::TaskNodeConfig>(graph.node(id).config);
-        task.dataset_binding.classes = {{"cat", 1, "cat", "#112233", true, false}};
-        task.dataset_binding.samples.front().class_id = "cat";
+        task.dataset_binding.classes = {{"cat", "cat", "#112233", true, false}};
+        task.dataset_binding.samples.front().class_label = 0;
         task.dataset_binding.samples.front().annotation_state = "annotated";
         task.runtime.results.resize(1);
     }
@@ -123,7 +123,7 @@ void dataset_lifecycle_ui() {
     scene->delete_selected_items();
     require(error.isEmpty() && graph.nodes().count(source) == 0 && graph.connections().empty() &&
         std::get<studio::TaskNodeConfig>(graph.node(owner).config).dataset_binding.samples.empty() &&
-        std::get<studio::TaskNodeConfig>(graph.node(detached).config).dataset_binding.samples.front().class_id == "cat" &&
+        std::get<studio::TaskNodeConfig>(graph.node(detached).config).dataset_binding.samples.front().class_label == 0 &&
         std::get<studio::TaskNodeConfig>(graph.node(detached).config).runtime.results.size() == 1,
         "confirmed DataNode deletion damaged detached Task or retained connected annotations");
     dialogs.stop();
@@ -253,10 +253,7 @@ int main(int argc, char** argv) try {
     auto* data_page = dynamic_cast<studio::DatasetSelectionView*>(pages->widget(0));
     if (!data_page || !data_page->changed) return 70;
     auto& task_config = std::get<studio::TaskNodeConfig>(scene->model()->node(2).config);
-    task_config.dataset_binding.classes = {
-        studio::AnnotationClass{
-            "imported-class", 1, "imported", "#1F8A9E",
-            true, false}};
+    task_config.dataset_binding.classes.push_back({"imported-class", "imported", "#1F8A9E", true, false});
     data_page->changed();
     window.findChild<QPushButton*>("workspaceStep1Button")->click();
     window.findChild<QPushButton*>("workspaceStep2Button")->click();
@@ -264,7 +261,7 @@ int main(int argc, char** argv) try {
     if (classes->count() != 2 || classes->item(1)->text() != "imported" ||
         classes->currentRow() != 0)
         return 71;
-    task_config.dataset_binding.classes.clear();
+    task_config.dataset_binding.classes.resize(1);
     window.findChild<QPushButton*>("workspaceStep1Button")->click();
     data_page->changed();
     window.findChild<QPushButton*>("workspaceStep2Button")->click();
@@ -326,7 +323,7 @@ int main(int argc, char** argv) try {
                 cancelled = true;
             }
             board.reject();
-        }) || !cancelled || !binding.classes.empty() || canvas->mask_image() != empty_canvas ||
+        }) || !cancelled || binding.classes.size() != 1 || canvas->mask_image() != empty_canvas ||
         canvas->is_dirty() || canvas->can_undo() || !binding.samples.front().regions.empty()) {
         return 92;
     }
@@ -339,7 +336,7 @@ int main(int argc, char** argv) try {
             }
             name->setText("foreground");
             buttons->button(QDialogButtonBox::Ok)->click();
-        }) || binding.classes.size() != 1 || !canvas->is_dirty() || !canvas->can_undo() ||
+        }) || binding.classes.size() != 2 || !canvas->is_dirty() || !canvas->can_undo() ||
         !binding.samples.front().regions.empty() || classes->currentRow() != 0) {
         return 93;
     }
@@ -432,12 +429,12 @@ int main(int argc, char** argv) try {
     sg_inspector->setCurrentIndex(0);
     application.processEvents();
     const bool sg_color_opened = click_class_color(classes, 1, QColor("#6A52C8"), true);
-    const std::string sg_color_selected = binding.classes.front().color;
+    const std::string sg_color_selected = binding.classes[1].color;
     const bool sg_cancel_opened = click_class_color(classes, 1, QColor("#112233"), false);
     if (!sg_color_opened || sg_color_selected != "#6a52c8" || !sg_cancel_opened ||
-        binding.classes.front().color != "#6a52c8" || classes->currentRow() != 1) {
+        binding.classes[1].color != "#6a52c8" || classes->currentRow() != 1) {
         std::cerr << "color dialogs: " << sg_color_opened << ", " << sg_cancel_opened
-                  << "; colors: " << sg_color_selected << ", " << binding.classes.front().color << '\n';
+                  << "; colors: " << sg_color_selected << ", " << binding.classes[1].color << '\n';
         throw std::runtime_error("SG class color selection or cancellation failed");
     }
     classes->setCurrentRow(0);
@@ -460,11 +457,10 @@ int main(int argc, char** argv) try {
     if (binding.samples.front().annotation_state != "annotated" || canvas->is_dirty()) {
         return 96;
     }
-    const std::string foreground_id = binding.classes.front().id;
-    const int foreground_mask = binding.classes.front().mask_value;
+    const std::string foreground_id = binding.classes[1].id;
     enter_name("road");
     add_class->click();
-    if (binding.classes.size() != 2 || classes->currentRow() != 0) {
+    if (binding.classes.size() != 3 || classes->currentRow() != 0) {
         return 97;
     }
     if (!click_class_part(classes, 1, QStyle::SE_ItemViewItemText) || classes->currentRow() != 1 ||
@@ -488,18 +484,17 @@ int main(int argc, char** argv) try {
         throw std::runtime_error("class visibility click changed the selection");
     }
     const std::string road_id = binding.classes.back().id;
-    const int road_mask = binding.classes.back().mask_value;
     move_up->click();
     enter_name("lane");
     rename_class->click();
     lock_class->click();
-    if (!binding.classes.front().locked || !lock_class->isChecked() ||
-        binding.classes.front().id != road_id || binding.classes.front().name != "lane" ||
-        binding.classes.front().mask_value != road_mask) {
+    if (!binding.classes[1].locked || !lock_class->isChecked() ||
+        binding.classes[1].id != road_id || binding.classes[1].name != "lane" ||
+        binding.samples.front().regions.front().vRun.front().label != 2) {
         return 98;
     }
     classes->currentItem()->setCheckState(Qt::Unchecked);
-    if (binding.classes.front().visible) {
+    if (binding.classes[1].visible) {
         return 99;
     }
     lock_class->click();
@@ -543,7 +538,7 @@ int main(int argc, char** argv) try {
             }
             assigned_existing = true;
             confirm->click();
-        }) || !assigned_existing || binding.classes.size() != 2 || classes->currentRow() != 0) {
+        }) || !assigned_existing || binding.classes.size() != 3 || classes->currentRow() != 0) {
         return 101;
     }
     // Only the draft references lane. Its deletion is immediate and undo cannot restore it.
@@ -551,8 +546,8 @@ int main(int argc, char** argv) try {
     delete_class->click();
     canvas->undo();
     canvas->redo();
-    if (binding.classes.size() != 1 || binding.classes.front().id != foreground_id ||
-        binding.classes.front().mask_value != foreground_mask || canvas->mask_image() != painted ||
+    if (binding.classes.size() != 2 || binding.classes[1].id != foreground_id ||
+        canvas->mask_image() != painted ||
         canvas->is_dirty()) {
         throw std::runtime_error("unexpected canvas after deleting a draft-only class: count=" +
             std::to_string(binding.classes.size()) + " mask_equal=" +
@@ -569,11 +564,11 @@ int main(int argc, char** argv) try {
         delete_class->click();
     };
     confirm_delete(QMessageBox::Cancel);
-    if (binding.classes.size() != 1 || binding.samples.front().regions.empty()) {
+    if (binding.classes.size() != 2 || binding.samples.front().regions.empty()) {
         return 103;
     }
     confirm_delete(QMessageBox::Yes);
-    if (!binding.classes.empty() || !binding.samples.front().regions.empty() ||
+    if (binding.classes.size() != 1 || !binding.samples.front().regions.empty() ||
         binding.samples.front().annotation_state != "unannotated" ||
         canvas->mask_image() != empty_canvas || canvas->is_dirty() || classes->currentRow() != 0) {
         return 104;
@@ -688,6 +683,8 @@ int main(int argc, char** argv) try {
     add_route_weight("tensorrt_fp16", jocelin::config::WeightType::TensorRt,
                      root.filePath("route.engine"));
     studio::TaskWorkspaceService route_service(*scene->model(), 2);
+    route_service.add_class("foreground");
+    route_model.classes = route_service.training_classes();
     studio::InferenceWorkspace route_workspace;
     route_workspace.set_service(&route_service);
     route_service.task().model_list.restore({route_model}, 2);
@@ -740,9 +737,9 @@ int main(int argc, char** argv) try {
     model_graph.connect(1, 0, classification_node, 0);
     studio::TaskNodeConfig& color_classification =
         std::get<studio::TaskNodeConfig>(model_graph.node(classification_node).config);
-    color_classification.dataset_binding.classes = {{"color-class", 0, "cat", "#193c66", true, false}};
+    color_classification.dataset_binding.classes = {{"color-class", "cat", "#193c66", true, false}};
     color_classification.dataset_binding.samples = binding.samples;
-    color_classification.dataset_binding.samples.front().class_id = "color-class";
+    color_classification.dataset_binding.samples.front().class_label = 0;
     color_classification.dataset_binding.samples.front().annotation_state = "annotated";
     owned_workspace.resize(1200, 800);
     owned_workspace.move(0, 0);
@@ -764,12 +761,12 @@ int main(int argc, char** argv) try {
     }
     if (!click_class_part(classification_classes, 0, QStyle::SE_ItemViewItemText) ||
         classification_classes->currentRow() != -1 ||
-        color_classification.dataset_binding.samples.front().class_id != "color-class" ||
+        color_classification.dataset_binding.samples.front().class_label != 0 ||
         !click_class_part(classification_classes, 0, QStyle::SE_ItemViewItemText) ||
         classification_classes->currentRow() != 0 ||
         !click_class_part(classification_classes, 0, QStyle::SE_ItemViewItemText, true) ||
         classification_classes->currentRow() != -1 ||
-        color_classification.dataset_binding.samples.front().class_id != "color-class") {
+        color_classification.dataset_binding.samples.front().class_label != 0) {
         throw std::runtime_error("CL class selection did not toggle independently of the annotation");
     }
     owned_workspace.bind(&model_graph, classification_node);
@@ -1074,7 +1071,8 @@ int main(int argc, char** argv) try {
         const auto& imported_model = studio::TaskWorkspaceService(reopened.active_workflow().document.graph, import_node_id).models().back();
         if (imported_model.task != jocelin::config::ToolType::Cls || imported_model.model_index != 2 ||
             imported_model.model_scale != jocelin::config::ModelScale::N ||
-            imported_model.training_status != jocelin::model::ModelTrainingStatus::Imported || imported_model.classes.size() != 2 ||
+            imported_model.training_status != jocelin::model::ModelTrainingStatus::Imported ||
+            imported_model.imported_from_software_training || !imported_model.classes.empty() ||
             imported_model.weights.size() != 1 || imported_model.weights.front().format != jocelin::config::WeightType::LibTorch)
             throw std::runtime_error("imported model identity or weight branch changed: " +
                 jocelin::config::to_string(imported_model.task) + "/" + std::to_string(imported_model.model_index) +
@@ -1139,7 +1137,7 @@ int main(int argc, char** argv) try {
     old_result.result_directory = original_inference.toStdString();
     jocelin::result::cls::ClsResult old_value;
     old_value.image_path = old_input.toStdString(); old_value.save_dir = old_result.result_directory;
-    old_value.heatmap_path = old_heatmap.toStdString(); old_value.predicted_class = 1;
+    old_value.heatmap_path = old_heatmap.toStdString(); old_value.predicted_class = 0;
     old_value.confidence = 0.8; old_value.probabilities = {0.8, 0.2};
     old_result.samples.push_back({"old-sample", old_value});
     failed_task.runtime.results = {old_result}; failed_task.runtime.inference_status = "completed";
@@ -1292,7 +1290,7 @@ int main(int argc, char** argv) try {
     od_model.training_run_id = "od-preview-fixture";
     od_model.asset_directory = root.filePath("od-preview-fixture").toStdString();
     od_model.task = jocelin::config::ToolType::Od;
-    od_model.classes = {{forklift, "forklift", 0}};
+    od_model.classes = {{forklift, "forklift"}};
     od_model.image_width = 640;
     od_model.image_height = 640;
     jocelin::model::ModelWeight preview;
@@ -1307,11 +1305,10 @@ int main(int argc, char** argv) try {
     od_model.weights.push_back(preview);
     od_model = od_service.add_model(od_model);
     jocelin::result::od::OdInferenceResult prediction;
-    prediction.classes = od_model.classes;
     jocelin::result::od::OdResult predicted_sample;
     predicted_sample.image_path = sample_path.toStdString();
     predicted_sample.source_size = {sample.width(), sample.height()};
-    predicted_sample.detections = {{forklift, {0, 74, 41, 20, 36}, 0.94f}};
+    predicted_sample.detections = {{0, {0, 74, 41, 20, 36}, 0.94f}};
     prediction.samples.push_back(predicted_sample);
     od_service.record_inference_result(prediction, od_model.id, "preview",
         jocelin::config::WeightType::LibTorch, "fixture-result", {});
@@ -1388,10 +1385,9 @@ int main(int argc, char** argv) try {
         od_service.binding().classes.size() != 1 || od_service.binding().classes.front().name != "person") {
         throw std::runtime_error("OD Board could not create the first class and draft its box");
     }
-    const std::string person = od_service.binding().classes.front().id;
     od_save->click();
     if (od_target.bbox_comps.size() != 1 || od_target.bbox_comps.front().score ||
-        od_target.bbox_comps.front().class_id != person || od_target.annotation_state != "annotated") {
+        od_target.bbox_comps.front().class_label != 0 || od_target.annotation_state != "annotated") {
         throw std::runtime_error("OD save did not commit the chosen stable class to the sample");
     }
     const jocelin::geo::RotatedBBox before = od_target.bbox_comps.front().box;
@@ -1404,7 +1400,7 @@ int main(int argc, char** argv) try {
         throw std::runtime_error("OD opened the Board despite a selected class");
     }
     od_save->click();
-    if (od_target.bbox_comps.size() != 2 || od_target.bbox_comps.back().class_id != person) {
+    if (od_target.bbox_comps.size() != 2 || od_target.bbox_comps.back().class_label != 0) {
         throw std::runtime_error("OD box did not use the selected class");
     }
     detection_workspace->findChild<QToolButton*>("odUndo")->click();

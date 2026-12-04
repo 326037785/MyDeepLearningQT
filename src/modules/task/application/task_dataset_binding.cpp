@@ -86,13 +86,13 @@ std::string stable_sample_id(const std::vector<std::string>& image_paths) {
     return stream.str();
 }
 
-std::string default_class_color(int mask_value) {
+std::string default_class_color(int color_index) {
     static const char* colors[] = {
         "#1F8A9E", "#D18432", "#458C63", "#C34655",
         "#5B66AD", "#B55E96", "#76942D", "#2F78C4",
         "#9B6BD3", "#D45D91", "#7A8B8E", "#D27A3F"};
-    if (mask_value <= 0) return "#000000";
-    return colors[static_cast<size_t>(mask_value - 1) %
+    if (color_index <= 0) return "#000000";
+    return colors[static_cast<size_t>(color_index - 1) %
                   (sizeof(colors) / sizeof(colors[0]))];
 }
 
@@ -106,16 +106,14 @@ const AnnotationClass* find_annotation_class(
     return found == binding.classes.end() ? nullptr : &*found;
 }
 
-const AnnotationClass* find_annotation_class_by_mask(
-    const TaskDatasetBinding& binding,
-    int mask_value)
-{
-    const auto found = std::find_if(
-        binding.classes.begin(), binding.classes.end(),
-        [mask_value](const AnnotationClass& value) {
-            return value.mask_value == mask_value;
-        });
-    return found == binding.classes.end() ? nullptr : &*found;
+int annotation_class_label(const TaskDatasetBinding& binding, const std::string& class_id) {
+    const auto* found = find_annotation_class(binding, class_id);
+    return found ? static_cast<int>(found - binding.classes.data()) : -1;
+}
+
+const AnnotationClass* find_annotation_class_by_label(const TaskDatasetBinding& binding, int label) {
+    return label >= 0 && static_cast<size_t>(label) < binding.classes.size()
+        ? &binding.classes[static_cast<size_t>(label)] : nullptr;
 }
 
 void validate_task_dataset_rebind(const TaskDatasetBinding& binding,

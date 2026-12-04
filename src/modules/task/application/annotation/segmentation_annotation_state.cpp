@@ -17,14 +17,12 @@ bool valid_target(const std::vector<AnnotationClass>& classes, TaskSampleBinding
     }), issues.end());
     const QSize dimensions = sample.image_paths.empty() ? QSize{}
         : QImageReader(QString::fromStdString(sample.image_paths.front())).size();
-    std::set<int> defined;
-    for (const auto& value : classes) defined.insert(value.mask_value);
     bool bounds = true, labels = true;
     for (const auto& region : sample.regions)
         for (const auto& run : region.vRun) {
             bounds = bounds && run.row >= 0 && run.start >= 0 && run.end > run.start &&
                 (!dimensions.isValid() || (run.row < dimensions.height() && run.end <= dimensions.width()));
-            labels = labels && run.label > 0 && run.label <= 255 && defined.count(run.label) != 0;
+            labels = labels && run.label > 0 && run.label <= 255 && static_cast<size_t>(run.label) < classes.size();
         }
     if (!bounds) issues.push_back("segmentation target is outside image bounds");
     if (!labels) issues.push_back("segmentation target contains undefined class values");
@@ -82,14 +80,30 @@ bool commit_segmentation_mask(
 
 void import_segmentation_annotation(
     const std::vector<AnnotationClass>& classes, TaskSampleBinding& sample,
-    const QString& mask_path)
+    const QString& mask_path, const std::vector<int>& source_labels)
 {
     if (mask_path.isEmpty()) {
         sample.regions.clear();
         sample.annotation_state = "unannotated";
         return;
     }
-    const QImage mask(mask_path);
+    QImage mask(mask_path);
+    if (!mask.isNull() && !source_labels.empty()) {
+        mask = mask.convertToFormat(QImage::Format_Grayscale8);
+        for (int y = 0; y < mask.height(); ++y) {
+            uchar* row = mask.scanLine(y);
+            for (int x = 0; x < mask.width(); ++x) {
+                const int label = source_labels.at(row[x]);
+                if (label < 0) {
+                    sample.regions.clear();
+                    sample.annotation_state = "unannotated";
+                    sample.quality_issues.push_back("segmentation target contains undefined class values");
+                    return;
+                }
+                row[x] = static_cast<uchar>(label);
+            }
+        }
+    }
     if (commit_segmentation_mask(classes, sample, mask) && !has_foreground(sample)) {
         sample.annotation_state = "annotated";
     }

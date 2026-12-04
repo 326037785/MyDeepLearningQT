@@ -40,10 +40,10 @@ void check_task(const std::string& kind, const QString& path, const QString& out
             service.set_class_for_sample(sample.sample_id, class_id);
         } else if (kind == "sg") {
             QImage mask(32, 24, QImage::Format_Grayscale8);
-            mask.fill(studio::find_annotation_class(service.binding(), class_id)->mask_value);
+            mask.fill(studio::annotation_class_label(service.binding(), class_id));
             service.set_segmentation_mask(sample.sample_id, mask);
         } else {
-            service.set_detection_boxes(sample.sample_id, {{class_id, {0, 12, 10, 8, 6}, std::nullopt}});
+            service.set_detection_boxes(sample.sample_id, {{0, {0, 12, 10, 8, 6}, std::nullopt}});
         }
     }
     service.refresh_quality();
@@ -55,7 +55,7 @@ void check_task(const std::string& kind, const QString& path, const QString& out
 
     // Prediction is allowed for every split, including a sample with no supervision.
     service.binding().samples.back().annotation_state = "unannotated";
-    service.binding().samples.back().class_id.clear();
+    service.binding().samples.back().class_label = -1;
     jocelin::model::ModelEntry model;
     model.task = jocelin::config::tool_type_from_string(kind);
     model.model_index = service.task().model_index;

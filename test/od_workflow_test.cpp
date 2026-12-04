@@ -109,7 +109,7 @@ int main(int argc, char** argv) try {
     const std::string other_class = setup.add_class("a-other", "#EA9952");
     for (const studio::TaskSampleBinding& sample : setup.binding().samples) {
         if (sample.sample_id == "train-box" || sample.sample_id == "validation") {
-            setup.set_detection_boxes(sample.sample_id, {{box_class, {0, 40, 31, 32, 26}, std::nullopt}});
+            setup.set_detection_boxes(sample.sample_id, {{0, {0, 40, 31, 32, 26}, std::nullopt}});
         } else if (sample.sample_id == "train-empty") {
             setup.set_detection_boxes(sample.sample_id, {}, true);
         }
@@ -370,7 +370,8 @@ int main(int argc, char** argv) try {
     model_dialogs.stop();
     require(dialog_error.isEmpty(), qPrintable(dialog_error));
     const jocelin::model::ModelEntry& imported = recovered.models().back();
-    require(recovered.models().size() == 2 && imported.classes.size() == 2 &&
+    require(recovered.models().size() == 2 && imported.imported_from_software_training &&
+            imported.classes.size() == 2 &&
             imported.classes[0].id == box_class && imported.classes[1].id == other_class,
         "OD model package import did not preserve channel order or create a new row");
     const jocelin::model::ModelWeight* imported_weight = jocelin::model::find_training_weight(imported);
@@ -379,8 +380,14 @@ int main(int argc, char** argv) try {
     jocelin::inference::Inference imported_job(inputs.request);
     const auto report = imported_job.infer(inputs.samples);
     const auto& imported_report = std::get<jocelin::result::od::OdInferenceResult>(report);
-    require(imported_report.classes[0].id == box_class && imported_report.classes[1].id == other_class,
-        "OD model package inference did not use the ModelList class order");
+    require(!imported_report.samples.empty() && inputs.request.config.num_classes == 2,
+        "OD model package inference did not use the ModelList class count");
+    studio::ProjectManager roundtrip;
+    roundtrip.open_project(project_file);
+    const studio::TaskWorkspaceService persisted(roundtrip.active_workflow().document.graph, task_id);
+    require(persisted.models().back().imported_from_software_training &&
+                persisted.training_class_space_matches(persisted.models().back()),
+            "OD model source identity and Class Space did not survive reopening");
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

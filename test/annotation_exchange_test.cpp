@@ -62,8 +62,9 @@ int main(int argc, char** argv) {
     studio::TaskDatasetBinding binding;
     binding.split_settings = {
         75, 25, 0, 1234, "stratified"};
+    binding.classes.push_back({"background", "background", "#000000", true, true});
     binding.classes.push_back({
-        "vehicle", 1, "vehicle", "#1F8A9E",
+        "vehicle", "vehicle", "#1F8A9E",
         true, false});
 
     studio::TaskSampleBinding annotated;
@@ -95,8 +96,8 @@ int main(int argc, char** argv) {
         native.dataset.items.size() != 2 ||
         native.dataset.items.front().sample_id !=
             "sample-input" ||
-        native.binding.classes.size() != 1 ||
-        native.binding.classes.front().id != "vehicle" ||
+        native.binding.classes.size() != 2 ||
+        native.binding.classes[1].id != "vehicle" ||
         native.binding.samples.size() != 2 ||
         native.binding.split_settings.train_percent != 75 ||
         native.binding.split_settings.seed != 1234 ||
@@ -149,8 +150,8 @@ int main(int argc, char** argv) {
             ilabelled_dir);
     if (ilabelled.format_id != "ilabelled-segmentation" ||
         ilabelled.dataset.items.size() != 2 ||
-        ilabelled.binding.classes.size() != 1 ||
-        ilabelled.binding.classes.front().mask_value != 1 ||
+        ilabelled.binding.classes.size() != 2 ||
+        ilabelled.binding.classes.front().id != "background" ||
         ilabelled.binding.samples.size() != 2 ||
         std::count_if(ilabelled.binding.samples.begin(), ilabelled.binding.samples.end(),
             [](const auto& sample) { return !sample.regions.empty() && sample.annotation_state == "annotated"; }) != 1 ||
@@ -172,8 +173,7 @@ int main(int argc, char** argv) {
     if (detected.binding.samples.size() != 2) return 8;
 
     // Generic dense-mask data is imported only through the explicit
-    // annotation pipeline. Without class metadata, values 1..maximum become
-    // default foreground classes and zero remains implicit background.
+    // annotation pipeline. Only observed foreground values add class entries.
     const QString dense_root = temporary.filePath("dense-mask");
     if (!QDir().mkpath(QDir(dense_root).filePath("images")) ||
         !QDir().mkpath(QDir(dense_root).filePath("masks")))
@@ -198,15 +198,11 @@ int main(int argc, char** argv) {
     if (dense.format_id != "dense-mask-directory" ||
         dense.dataset.items.size() != 2 ||
         dense.binding.samples.size() != 2 ||
-        dense.binding.classes.size() != 4)
+        dense.binding.classes.size() != 2)
         return 11;
-    for (int index = 0; index < 4; ++index) {
-        const auto& category = dense.binding.classes[static_cast<size_t>(index)];
-        if (category.mask_value != index + 1 ||
-            category.id != "class-" + std::to_string(index + 1) ||
-            category.name != "Class " + std::to_string(index + 1))
-            return 12;
-    }
+    if (dense.binding.classes.front().id != "background" || dense.binding.classes[1].id != "class-4" ||
+        dense.binding.classes[1].name != "Class 4" ||
+        dense.binding.samples.front().regions.front().vRun.front().label != 1) return 12;
     const auto background_only = std::find_if(
         dense.binding.samples.begin(), dense.binding.samples.end(),
         [](const studio::TaskSampleBinding& sample) {
@@ -220,7 +216,7 @@ int main(int argc, char** argv) {
     if (dense_stats.image_count != 2 ||
         dense_stats.mask_count != 1 ||
         dense_stats.unannotated_count != 1 ||
-        dense_stats.class_count != 4 ||
+        dense_stats.class_count != 2 ||
         dense_stats.review_count != 0)
         return 14;
     return 0;

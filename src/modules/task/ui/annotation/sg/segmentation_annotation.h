@@ -50,7 +50,7 @@ public:
     void set_class_value(int value) { class_value_ = value; }
     void set_class_display(const QHash<int, QColor>& colors, const QSet<int>& hidden);
     void set_editing_enabled(bool enabled) { editing_enabled_ = enabled; }
-    void remove_class_pixels(int mask_value);
+    void remap_class_labels(const std::vector<int>& labels);
     void set_eraser(bool eraser) { set_tool(eraser ? AnnotationTool::Eraser : AnnotationTool::Brush); }
     void set_tool(AnnotationTool tool);
     void set_overlay_visible(bool visible) {

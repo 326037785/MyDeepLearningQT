@@ -16,12 +16,11 @@ inline ResultPresentationItem present_detection(
     const std::vector<jocelin::model::ModelClass>& model_classes,
     const std::vector<AnnotationClass>& task_classes)
 {
-    const auto model_class = std::find_if(model_classes.begin(), model_classes.end(),
-        [&detection](const auto& value) { return value.id == detection.class_id; });
+    const int label = detection.class_label;
+    const QString name = label >= 0 && static_cast<size_t>(label) < model_classes.size()
+        ? QString::fromStdString(model_classes[label].name) : QString::number(label);
     const auto task_class = std::find_if(task_classes.begin(), task_classes.end(),
-        [&detection](const AnnotationClass& value) { return value.id == detection.class_id; });
-    const QString name = QString::fromStdString(model_class == model_classes.end()
-        ? detection.class_id : model_class->name);
+        [&name](const AnnotationClass& value) { return QString::fromStdString(value.name) == name; });
     const QString confidence = detection.score ? QString::number(*detection.score, 'f', 2) : QString{};
     const QRectF outline = detection_box_rect(detection);
     const QColor color = task_class == task_classes.end()

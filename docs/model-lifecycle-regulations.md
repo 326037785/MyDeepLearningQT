@@ -1,4 +1,4 @@
-# ModelList、Inference 与 Dataset binding 使用规则
+# ModelList、推理与 Dataset 绑定规范
 
 ## 1. 定义与归属
 
@@ -52,7 +52,7 @@ Qt 创建推理请求时不覆盖模型的归一化设置。公共 preprocess �
 
 Project 的 ONNX 权重说明要求 `normalization`。OpenVINO 推理和 Studio 模型包导入也要求这份快照。模型包使用 `weights` 数组，各分支明确提供 `role`。直接调用 Core 的外部 ONNX 消费者可以使用 `use_checkpoint_config=false`，明确提供自己的预处理参数。
 
-外部 `.pt/.pth` 直接导入是独立的正式入口，用于接入经典网络的预训练权重。带 checkpoint metadata 时保留来源设置；普通 state dictionary 由用户指定模型规格，Core 按注册名称和形状匹配参数与 buffer，未匹配项保留初始化值，并生成项目内完整 LibTorch 权重。该入口不依赖模型包格式。
+外部 `.pt/.pth` 直接导入是独立的正式入口，用于接入经典网络的预训练权重。带 checkpoint metadata 时保留来源设置；普通 state dictionary 由用户指定模型规格，Core 按注册名称和形状匹配参数与 buffer，未匹配项保留初始化值，并生成项目内完整 LibTorch 权重。该入口不依赖模型包格式。没有可靠类别来源的权重只按外部迁移处理。指定网络规格和数值类别数不登记模型 Class Space。
 
 **Pipeline 与扩展边界**按训练或导入确定设置 → checkpoint 固化 → 转换复制到派生权重说明 → Project 或模型包保存 → 重开恢复 → 推理创建运行对象前读取一次 → preprocess 每图执行一次的顺序运行。64 对齐由公共 preprocess 处理。转换中的网络对象随该次工作结束，后续推理独立加载资产。ONNX 和 OpenVINO 共用权重说明、后台任务、保存、预处理和结果处理，各自用 Core 的原生实现构图和映射权重。
 
@@ -74,6 +74,46 @@ TaskNode 的任务类型决定清单范围。各行可以有不同的 model_inde
 
 浏览器中的 Capacity 表示 model_scale。Dataset 的 bucket_capacity 表示单个 sample 的输入图片数。
 
+### 继承学习与迁移学习
+
+新训练固定当时的 Node Class List，用同一份表解释本次监督数据并登记模型的 Class Space。模型和模型包保存这份有序表。Resume 与推理按模型保存的表解释已有通道，Node 的类别 CRUD 只更新当前 Node 的类表及标注。[Class List 与标注规则](annotation_spec.md#class-list-与类别编号)
+
+Qt 在训练请求发出前确认原始来源，并比较源模型和目标训练的有序 Class Space。跨项目的本软件权重按类别名称逐位比较，数量、名称和顺序一致才视为相同。UUID 仅在项目内使用。SG、CL、OD 以及后续实例分割、异常检测、OCR 共用这套规则。
+
+| 所选训练来源 | Qt 提交的加载决策 |
+| --- | --- |
+| 项目内训练模型，模型规格和 Class Space 一致 | Inheritance，严格加载兼容模型 |
+| 跨项目导入的本软件权重，Class Space 一致 | Transfer，加载所有兼容参数 |
+| 本软件权重，类别数量、语义或顺序有变化，包括同项目增类 | Transfer，完整重新初始化类别输出层，保留兼容的中间层和框回归输出层 |
+| 外部权重，或导入时无法确认来源或源 Class Space | Transfer，重新初始化类别和框回归输出层，只加载兼容的特征与中间层 |
+
+外部权重用于复用特征编码能力。即使外部框回归权重有迁移价值，也按这项策略初始化新的输出层。对本软件生成的权重，框回归输出不依赖类别顺序，类别变化时可继续使用兼容参数。
+
+ModelList 和导出包保留原始来源及模型的 Class Space。导入和重新打包沿用原始来源。软件完成训练并保存新模型时，新模型具有本软件生成权重的身份，保存本次训练的有序 Class Space。来源或源类别空间无法确认的旧导入直接归为外部权重。无法读取或使用的权重报错。权重来源识别沿用现有模型包流程，无额外版本管理或确认界面。
+
+Qt 将加载决策随训练请求提交。Core 执行策略、检查参数结构兼容性并报告加载结果，输出层的具体参数归属由模型实现维护。类别不一致时整层重新初始化，没有逐类别映射或重排。[Core 权重加载规范](../../MyLibtorchLearning/docs/trainer-build-and-weight-loading.md#23-迁移学习与继承学习的权重加载规范)
+
+### 跨项目模型的推理类别对齐
+
+**Internal First**。当前 Node 的 Class List 是唯一业务权威。Qt 依据该表准入模型，模型保留自身的训练通道顺序。
+
+| 源模型 Class Space | 当前 Node 的推理与评估 | 训练 Transfer 的类别输出层 |
+| --- | --- | --- |
+| 类别及顺序完全一致 | 直接使用相同编号 | 加载兼容参数 |
+| 类别完全一致，顺序不同 | 按类别名称进行完整双向编号置换 | 完整重新初始化 |
+| 类别数量或语义不同 | Qt 拒绝发出请求 | 完整重新初始化 |
+| 缺少可靠来源或源 Class Space | 仅作为外部迁移来源 | 完整重新初始化，同时重新初始化框回归输出层（如有） |
+
+预测展示时用模型编号映射到 Node 编号。若 Core 在模型类别空间中计算指标，Qt 在交付真值前将 Node 编号映射到模型编号。原始预测及权重仍按其模型类别表解释。例子见下表。
+
+| 编号 | 源模型 | 目标 Node | 源模型编号 → Node 编号 |
+| --- | --- | --- | --- |
+| 0 | 猫 | 狗 | `0 → 2` |
+| 1 | 狗 | 猪 | `1 → 0` |
+| 2 | 猪 | 猫 | `2 → 1` |
+
+编号对齐用于解释结果和准备指标输入。用该模型发起新训练时，仍按上一节的 Transfer 规则判断。若以后需要把权重的输出层重排到目标顺序，应单独确认规则，由 Qt 提供置换、Core 的具体模型执行。
+
 ## 3. 推理结果与 UI 选择
 
 Inference 属于 TaskNode。当前 Node 内的 `model_id + weight_id` 定位一份 latest result。同格式的多个 weight branch 分别保留结果。
@@ -91,7 +131,7 @@ Annotation 右侧使用 Classes、Models、Results 三个 Tab 组合现有视图
 
 格式列用于分组。结果定位不依赖 weight_format、最近运行顺序或目录扫描。查看已保存结果不要求推理 executor 可用；执行仍受设备和 runtime 约束。
 
-Inference 中，每个格式单元格的勾选框对应下拉框当前显示的 `weight_id`，切换下拉框时保留原 branch 的勾选。行首勾选框批量勾选或取消该模型行的所有 branch，包括下拉框里未显示的 branch。部分勾选时行首显示半选。只有勾选恰好一份 branch，且有输入图片、所需资产齐全、当前设备和 runtime 支持时，Infer 才可用。缺少资产或不支持当前设备的 branch 仍可勾选删除。
+Inference 中，每个格式单元格的勾选框对应下拉框当前显示的 `weight_id`，切换下拉框时保留原 branch 的勾选。行首勾选框批量勾选或取消该模型行的所有 branch，包括下拉框里未显示的 branch。部分勾选时行首显示半选。只有勾选恰好一份 branch，且模型类别与当前 Node 完整匹配、有输入图片、所需资产齐全、当前设备和 runtime 支持时，Infer 才可用。缺少资产或不支持当前设备的 branch 仍可勾选删除。
 
 ResultReference 保存 source_sample_id 和 Core typed Result。一个 bucket 内的图片记录由 Core image_path 区分。
 

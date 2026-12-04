@@ -236,14 +236,12 @@ AnnotationClass class_from_json(const QJsonObject& value) {
     const QString context = "Annotation class";
     require_exact_fields(
         value,
-        {"id", "mask_value", "name", "color",
+        {"id", "name", "color",
          "visible", "locked"},
         context);
     AnnotationClass result{
         required_string(
             value, "id", context).toStdString(),
-        required_integer(
-            value, "mask_value", context),
         required_string(
             value, "name", context).toStdString(),
         required_string(
@@ -253,8 +251,7 @@ AnnotationClass class_from_json(const QJsonObject& value) {
         required_bool(
             value, "locked", context)};
     if (result.id.empty() || result.name.empty() ||
-        result.color.empty() ||
-        result.mask_value < 1 || result.mask_value > 255)
+        result.color.empty())
         throw std::runtime_error("annotation class is incomplete");
     return result;
 }
@@ -289,17 +286,19 @@ AnnotationImportResult import_native(const QString& manifest) {
     result.dataset.directory = base.absolutePath().toStdString();
 
     std::set<std::string> class_ids;
-    std::set<int> mask_values;
     for (const auto& entry :
          required_array(root, "classes", context)) {
         if (!entry.isObject())
             throw std::runtime_error("annotation class must be an object");
         auto value = class_from_json(entry.toObject());
-        if (!class_ids.insert(value.id).second ||
-            !mask_values.insert(value.mask_value).second)
+        if (!class_ids.insert(value.id).second)
             throw std::runtime_error(
-                "annotation class ids and mask values must be unique");
+                "annotation class ids must be unique");
         result.binding.classes.push_back(std::move(value));
+    }
+    if (result.binding.classes.empty() || result.binding.classes.size() > 256 ||
+        result.binding.classes.front().id != "background" || !result.binding.classes.front().locked) {
+        throw std::runtime_error("SG Class List requires a locked background at index 0 and at most 256 entries");
     }
 
     const auto preprocessing =
@@ -368,7 +367,7 @@ AnnotationImportResult import_native(const QString& manifest) {
             require_exact_fields(
                 value,
                 {"sample_id", "image_paths", "selected",
-                 "mask_path", "class_id", "split",
+                 "mask_path", "split",
                  "split_manual", "annotation_state",
                  "quality_issues"},
                 "Annotation sample");
@@ -376,7 +375,7 @@ AnnotationImportResult import_native(const QString& manifest) {
             require_exact_fields(
                 value,
                 {"sample_id", "image_paths", "selected",
-                 "mask_path", "class_id", "split",
+                 "mask_path", "split",
                  "annotation_state", "quality_issues"},
                 "Annotation sample");
         TaskSampleBinding sample;
@@ -392,10 +391,6 @@ AnnotationImportResult import_native(const QString& manifest) {
         const QString mask =
             required_string(
                 value, "mask_path", "Annotation sample");
-        sample.class_id =
-            required_string(
-                value, "class_id",
-                "Annotation sample").toStdString();
         sample.split =
             normalized_split(
                 required_string(
@@ -430,10 +425,6 @@ AnnotationImportResult import_native(const QString& manifest) {
             !sample_ids.insert(sample.sample_id).second)
             throw std::runtime_error(
                 "annotation sample identity is invalid or duplicated");
-        if (!sample.class_id.empty() &&
-            class_ids.count(sample.class_id) == 0)
-            throw std::runtime_error(
-                "annotation sample class_id does not reference a class");
         bucket_capacity = std::max(
             bucket_capacity,
             static_cast<int>(sample.image_paths.size()));
@@ -493,10 +484,13 @@ AnnotationImportResult import_ilabelled(const QString& label_map_path) {
     if (ordered_labels.empty())
         throw std::runtime_error(
             "iLabelled label_map contains no foreground classes");
+    result.binding.classes.push_back({"background", "background", "#000000", true, true});
+    std::vector<int> source_labels(256, -1);
+    source_labels[0] = 0;
     for (const auto& [mask_value, name] : ordered_labels) {
+        source_labels[mask_value] = static_cast<int>(result.binding.classes.size());
         result.binding.classes.push_back({
             "class-" + std::to_string(mask_value),
-            mask_value,
             name.toStdString(),
             default_class_color(mask_value),
             true,
@@ -518,7 +512,7 @@ AnnotationImportResult import_ilabelled(const QString& label_map_path) {
         const QString mask =
             masks.filePath(image.completeBaseName() + ".png");
         import_segmentation_annotation(result.binding.classes, sample,
-            QFileInfo(mask).isFile() ? mask : QString{});
+            QFileInfo(mask).isFile() ? mask : QString{}, source_labels);
         result.binding.samples.push_back(std::move(sample));
     }
     if (result.dataset.items.empty())
@@ -583,7 +577,6 @@ QString export_bundle(
             {"image_paths", strings_to_json(exported_images)},
             {"selected", sample.selected},
             {"mask_path", has_mask ? "masks/" + mask_name : QString{}},
-            {"class_id", QString::fromStdString(sample.class_id)},
             {"split", QString::fromStdString(sample.split)},
             {"split_manual", sample.split_manual},
             {"annotation_state",
@@ -595,10 +588,10 @@ QString export_bundle(
         throw std::runtime_error(
             "no valid image/mask samples are available for export");
     if (ilabelled) {
-        QJsonObject labels{{"0", "background"}};
-        for (const auto& value : binding.classes)
-            labels[QString::number(value.mask_value)] =
-                QString::fromStdString(value.name);
+        QJsonObject labels;
+        for (int label = 0; label < static_cast<int>(binding.classes.size()); ++label) {
+            labels[QString::number(label)] = QString::fromStdString(binding.classes[label].name);
+        }
         write_object(output.filePath("label_map.json"), labels);
         return output.filePath("label_map.json");
     }
@@ -606,7 +599,6 @@ QString export_bundle(
     for (const auto& value : binding.classes) {
         classes.append(QJsonObject{
             {"id", QString::fromStdString(value.id)},
-            {"mask_value", value.mask_value},
             {"name", QString::fromStdString(value.name)},
             {"color", QString::fromStdString(value.color)},
             {"visible", value.visible},

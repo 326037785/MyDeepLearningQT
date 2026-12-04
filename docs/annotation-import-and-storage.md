@@ -76,8 +76,11 @@ Sample records store `sample_id`, ordered complete `image_paths`, `annotation_st
 
 | Task | Annotation target fields | Spatial data |
 | --- | --- | --- |
-| Classification | `class_id` | Stable semantic class reference. Backend labels are calculated when consumed. |
+| Classification | Numeric class index from the owning Node's Class List | Stored on the sample. |
 | Semantic Segmentation | `region_file` | Reference relative to `nodes/<workflow_id>`, confined to the owning Node and sample. Empty Regions use an empty reference. |
+| Object Detection | Numeric class index on each box | Box geometry stays in the sample record. |
+
+The [Class List rules](annotation_spec.md#class-list-与类别编号) apply to every stored class index. List edits update affected annotations in the same commit. SG run labels use the class index directly.
 
 The Node's Task type comes from its configuration. Saved input paths are the Task's last verified bucket snapshot. A graph edge establishes the current runtime source_node_id; disconnect sets it to zero without changing the snapshot or Annotation. Reconnect compares sample_id sets, ordered bucket paths and bucket_capacity before connecting. No historical source reference is stored.
 
@@ -106,7 +109,7 @@ An unfinished empty target and a confirmed pure-background target both use `regi
 
 ## Commit and recovery
 
-Import adapters decode external masks into Core Regions before committing Annotation to the receiving TaskNode. Its binding retains resolved `sample_id`, class identity, state and typed target. Source mask paths belong to the temporary import representation. After import, Project Annotation uses the committed target independently of the original mask files.
+Once the import operation determines the receiving Class List, adapters resolve the source categories against that list before committing targets. They write the receiving class indices into labels, Region runs or boxes. The receiving binding retains the resolved `sample_id`, annotation state and typed target. Source mask paths belong to the temporary import representation.
 
 The SG editor converts its canvas pixels to Core Regions when applying edits. `Set as empty` clears Regions and confirms `Annotated`. These operations update the authoritative TaskNode binding through its service.
 
@@ -134,7 +137,7 @@ The converter retains source fields that contribute to sample resolution, task t
 
 Import explicitly maps external category identifiers, source mask values, Project class identities and backend class labels. Each value has a defined role; the user-facing semantic name belongs to the Project class metadata.
 
-Semantic segmentation uses background label `0` and concrete foreground classes. When a usable source mask lacks category names, the importer enumerates distinct foreground labels and creates readable placeholders `classA`, `classB`, `classC`, and so on. These names keep Project identity distinct from numeric source values such as `1`, `3` or `7`. Source mask values remain import mapping information; Core `Run::label` is an integer backend storage field. Segmentation must not introduce an `unknown` foreground class or use `-1` as a Region/RLE label.
+Semantic segmentation uses background label `0` and concrete foreground classes. When a usable source mask lacks category names, the importer creates one entry per observed foreground value, for example `Class 4` for source pixel value `4`. Its position in the Class List supplies the internal label. Source mask values remain import mapping information; Core `Run::label` is an integer backend storage field. Segmentation must not introduce an `unknown` foreground class or use `-1` as a Region/RLE label.
 
 A generated segmentation class has a stable Project identity and an editable semantic name. For example, id `classA` may initially have name `classA`; the user can rename it to `car`. Confirming the edit immediately updates Project metadata while preserving the existing Region/RLE data and class identity.
 
@@ -168,4 +171,4 @@ A detached Task compares a candidate Dataset with this binding snapshot before c
 
 DataNode deletion or destructive replacement affects only currently connected Tasks. It clears their samples and Inference while retaining classes, split_settings, preprocessing, other Task configuration and models. Persisted references must disappear successfully before their exact Node annotations/ and inference/ directories are deleted. Cleanup failures report paths. Detached Tasks and external source images/masks remain intact.
 
-The complete lifecycle and result-selection rules are in [inference-modelist-todo-guide.md](inference-modelist-todo-guide.md).
+The complete lifecycle and result-selection rules are in [model-lifecycle-regulations.md](model-lifecycle-regulations.md).

@@ -43,6 +43,16 @@ using task_page::weight_type_label;
 
 namespace {
 
+QString classification_prediction_name(int label, const jocelin::model::ModelEntry* model) {
+    if (label < 0) {
+        return QObject::tr("Unknown");
+    }
+    if (model && static_cast<size_t>(label) < model->classes.size()) {
+        return QString::fromStdString(model->classes[label].name);
+    }
+    return QObject::tr("Class %1").arg(label);
+}
+
 QString unique_destination(const QDir& directory, const QString& file_name) {
     const QFileInfo info(file_name);
     QString destination = directory.filePath(info.fileName());
@@ -390,6 +400,7 @@ void ResultsWorkspace::refresh_selected_result() {
     state_->setText(result_summary);
     table_->setRowCount(static_cast<int>(result_set->samples.size()));
     const auto& binding = service_->binding();
+    const auto* model = service_->find_model(QString::fromStdString(result_set->model_id));
     for (int row = 0; row < static_cast<int>(result_set->samples.size()); ++row) {
         const auto& result = result_set->samples[static_cast<size_t>(row)];
         const int source_index = task_sample_index(binding, result.source_sample_id);
@@ -411,7 +422,7 @@ void ResultsWorkspace::refresh_selected_result() {
         sample->setData(Qt::UserRole, row);
         auto* prediction = new QTableWidgetItem(
             cls
-                ? (cls->predicted_class == -1 ? tr("Unknown") : tr("Class %1").arg(cls->predicted_class))
+                ? classification_prediction_name(cls->predicted_class, model)
                 : od ? tr("%1 detection(s)").arg(od->detections.size()) : tr("Segmentation"));
         QString confidence_text = QStringLiteral("—");
         if (cls || sg) {
@@ -449,6 +460,7 @@ void ResultsWorkspace::refresh_sample_detail() {
     const auto* sg = std::get_if<jocelin::result::sg::SgResult>(&result.result);
     const auto* od = std::get_if<jocelin::result::od::OdResult>(&result.result);
     const bool classification = cls != nullptr;
+    const auto* model = service_->find_model(QString::fromStdString(result_set->model_id));
     if (sg) {
         const jocelin::metric::MetricResult benchmark = sg->metrics.benchmark();
         benchmark_label_->setText(QString::fromStdString(benchmark.metric_name));
@@ -463,7 +475,7 @@ void ResultsWorkspace::refresh_sample_detail() {
     }
     sample_detail_->setText(classification
         ? tr("Prediction: %1\nConfidence: %2\nInterest: %3")
-              .arg(cls->predicted_class == -1 ? tr("Unknown") : tr("Class %1").arg(cls->predicted_class))
+              .arg(classification_prediction_name(cls->predicted_class, model))
               .arg(cls->confidence, 0, 'f', 4)
               .arg(cls->interest ? tr("Yes") : tr("No"))
         : od ? detection_result_summary(*od)
@@ -497,7 +509,6 @@ void ResultsWorkspace::refresh_sample_detail() {
         segmentation_canvas_->clear();
         return;
     }
-    const jocelin::model::ModelEntry* model = service_->find_model(service_->selected_model_id());
     const std::vector<jocelin::model::ModelClass> model_classes = model
         ? model->classes : std::vector<jocelin::model::ModelClass>{};
     if (od) {

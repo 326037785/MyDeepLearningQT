@@ -50,4 +50,4 @@ nodes/<workflow_id>/<node_id>/inference/<model_id>/<weight_id>/result.json
 
 Workflow 只保存结果的 model_id、weight_id 引用。sample records 使用 source_sample_id 和 Core typed Result。Annotation、Inference 和 Results 共享当前 Model/Weight 选择。
 
-ProjectManager 协调各 Node 的保存与恢复。空 ModelList 和 detached Task 的资产同样保存。其他定义见 [project-overview.md](project-overview.md)、[annotation-import-and-storage.md](annotation-import-and-storage.md) 和 [inference-modelist-todo-guide.md](inference-modelist-todo-guide.md)。
+ProjectManager 协调各 Node 的保存与恢复。空 ModelList 和 detached Task 的资产同样保存。其他定义见 [project-overview.md](project-overview.md)、[annotation-import-and-storage.md](annotation-import-and-storage.md) 和 [model-lifecycle-regulations.md](model-lifecycle-regulations.md)。

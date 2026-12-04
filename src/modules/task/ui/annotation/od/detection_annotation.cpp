@@ -147,13 +147,13 @@ DetectionAnnotationWidget::DetectionAnnotationWidget(QTabWidget* inspector, QWid
     canvas_->request_class = [this] {
         const QListWidgetItem* selected = classes_->currentItem();
         if (selected && selected->isSelected()) {
-            return selected->data(Qt::UserRole).toString().toStdString();
+            return annotation_class_label(service_->binding(), selected->data(Qt::UserRole).toString().toStdString());
         }
         const std::string class_id = choose_class ? choose_class() : std::string{};
         if (!class_id.empty()) {
             refresh_classes();
         }
-        return class_id;
+        return service_ ? annotation_class_label(service_->binding(), class_id) : -1;
     };
 
     splitter->addWidget(inspector);
@@ -165,6 +165,32 @@ DetectionAnnotationWidget::DetectionAnnotationWidget(QTabWidget* inspector, QWid
     class_panel_ = new AnnotationClassesPanel(
         {"odClassList", "odAddClass", "odRenameClass", "odDeleteClass"}, inspector);
     classes_ = class_panel_->list();
+    QToolButton* move_up = annotation_icon_button(class_panel_, class_panel_->tools(),
+        "odMoveClassUpButton", "up", tr("Move class up"));
+    QToolButton* move_down = annotation_icon_button(class_panel_, class_panel_->tools(),
+        "odMoveClassDownButton", "down", tr("Move class down"));
+    const auto update_class_actions = [this, move_up, move_down] {
+        const int row = classes_->currentRow();
+        move_up->setEnabled(service_ && row > 0);
+        move_down->setEnabled(service_ && row >= 0 && row + 1 < classes_->count());
+    };
+    connect(classes_, &QListWidget::currentRowChanged, this, update_class_actions);
+    update_class_actions();
+    const auto move_class = [this](int direction) {
+        const QListWidgetItem* item = classes_->currentItem();
+        if (!service_ || !item) {
+            return;
+        }
+        const QString id = item->data(Qt::UserRole).toString();
+        if (!confirm_transition() || service_->move_class(id.toStdString(), direction).empty()) {
+            return;
+        }
+        refresh_classes(id);
+        load_sample(current_index_);
+        Q_EMIT changed();
+    };
+    connect(move_up, &QToolButton::clicked, this, [move_class] { move_class(-1); });
+    connect(move_down, &QToolButton::clicked, this, [move_class] { move_class(1); });
     inspector->insertTab(0, class_panel_, tr("Classes"));
     result_details_ = annotation_results_tab(inspector, "odAnnotationResultDetails");
 

@@ -63,7 +63,7 @@ Resource paths use ProjectStorage portable/runtime conversion. Save As relocates
 
 ModelListStorage owns the Node's models/model_list.json. Workflow result entries hold model/weight references. Full typed results belong in the exact branch's result.json. Referenced spatial targets belong in the owning Node's annotations/ directory.
 
-Ordinary save uses atomic replacement per file. Inference replacement preserves the selected branch until its new result commits. See [project_spec.md](project_spec.md) and [inference-modelist-todo-guide.md](inference-modelist-todo-guide.md).
+Ordinary save uses atomic replacement per file. Inference replacement preserves the selected branch until its new result commits. See [project_spec.md](project_spec.md) and [model-lifecycle-regulations.md](model-lifecycle-regulations.md).
 
 ## 5. Extension and validation
 

@@ -27,9 +27,9 @@ int main() {
     od_dataset.items = {{"dataset/input.png", {}, true, "od-input"}};
     detection_graph.connect(od_source, 0, od_node, 0);
     studio::TaskNodeConfig& detection = std::get<studio::TaskNodeConfig>(detection_graph.node(od_node).config);
-    detection.dataset_binding.classes = {{"defect", 0, "Defect", "#123456", true, false}};
+    detection.dataset_binding.classes = {{"defect", "Defect", "#123456", true, false}};
     studio::TaskSampleBinding& od_sample = detection.dataset_binding.samples.front();
-    od_sample.bbox_comps = {{"defect", {0, 15.5, 12.25, 13, 7}, std::nullopt}};
+    od_sample.bbox_comps = {{0, {0, 15.5, 12.25, 13, 7}, std::nullopt}};
     od_sample.annotation_state = "annotated";
     const studio::SerializedWorkflow od_document = studio::serialize_workflow(
         detection_graph, {{od_source, {0, 0}}, {od_node, {300, 0}}});
@@ -45,7 +45,7 @@ int main() {
         throw std::runtime_error("OD annotation did not round-trip");
     }
     const jocelin::meta::BboxComp& od_box = od_restored_sample.bbox_comps.front();
-    if (od_box.class_id != "defect" || od_box.box.theta != 0 || od_box.box.cx() != 15.5 ||
+    if (od_box.class_label != 0 || od_box.box.theta != 0 || od_box.box.cx() != 15.5 ||
         od_box.box.cy() != 12.25 || od_box.box.w() != 13 || od_box.box.h() != 7 || od_box.score) {
         throw std::runtime_error("OD annotation lost its class or source-image coordinates");
     }
@@ -82,11 +82,11 @@ int main() {
     task.inference_use_all_images = false;
     task.inference_images = {"dataset/input.png"};
     task.dataset_binding.classes = {
-        {"class-road", 1, "road", "#112233", true, false},
-        {"class-car", 2, "car", "#445566", false, true}};
+        {"background", "background", "#000000", true, true},
+        {"class-road", "road", "#112233", true, false},
+        {"class-car", "car", "#445566", false, true}};
     auto& sample = task.dataset_binding.samples.front();
     sample.training_mask_path = "masks/exclusion.png";
-    sample.class_id = "class-road";
     sample.split = "validation";
     sample.split_manual = true;
     sample.annotation_state = "annotated";
@@ -194,7 +194,7 @@ int main() {
         std::abs(decoded_task.training.augment.brightness_delta - 0.4f) > 1e-6f ||
         decoded_task.inference_batch_size != 3 ||
         decoded_task.inference_use_all_images ||
-        decoded_task.dataset_binding.classes.size() != 2 ||
+        decoded_task.dataset_binding.classes.size() != 3 ||
         decoded_task.dataset_binding.bucket_capacity != 1 ||
         decoded_sample.image_paths != std::vector<std::string>{"dataset/input.png"} ||
         decoded_sample.split != "validation" || !decoded_sample.split_manual ||

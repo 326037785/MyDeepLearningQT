@@ -298,7 +298,6 @@ QJsonObject binding_to_json(const TaskDatasetBinding& binding, const std::string
     for (const auto& value : binding.classes) {
         classes.append(QJsonObject{
             {"id", QString::fromStdString(value.id)},
-            {"mask_value", value.mask_value},
             {"name", QString::fromStdString(value.name)},
             {"color", QString::fromStdString(value.color)},
             {"visible", value.visible},
@@ -315,12 +314,12 @@ QJsonObject binding_to_json(const TaskDatasetBinding& binding, const std::string
             {"split_manual", value.split_manual},
             {"annotation_state", QString::fromStdString(value.annotation_state)}};
         if (task == "cls") {
-            sample.insert("class_id", QString::fromStdString(value.class_id));
+            sample.insert("class_label", value.class_label);
         } else if (task == "od") {
             QJsonArray boxes;
             for (const jocelin::meta::BboxComp& box : value.bbox_comps) {
                 boxes.append(QJsonObject{
-                    {"class_id", QString::fromStdString(box.class_id)},
+                    {"class_label", box.class_label},
                     {"x_center", box.box.cx()},
                     {"y_center", box.box.cy()},
                     {"width", box.box.w()},
@@ -406,7 +405,6 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
     binding.split_settings.seed = static_cast<std::uint32_t>(seed);
 
     std::set<std::string> class_ids;
-    std::set<int> mask_values;
     int class_index = 0;
     for (const auto& entry :
          required_array(object, "classes", context)) {
@@ -418,16 +416,13 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
         const auto value = entry.toObject();
         require_exact_fields(
             value,
-            {"id", "mask_value", "name", "color",
+            {"id", "name", "color",
              "visible", "locked"},
             class_context);
         AnnotationClass annotation_class;
         annotation_class.id =
             required_string(
                 value, "id", class_context).toStdString();
-        annotation_class.mask_value =
-            required_integer(
-                value, "mask_value", class_context);
         annotation_class.name =
             required_string(
                 value, "name", class_context).toStdString();
@@ -442,20 +437,19 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
                 value, "locked", class_context);
         if (annotation_class.id.empty() ||
             annotation_class.name.empty() ||
-            annotation_class.color.empty() ||
-            (task == "sg" && (annotation_class.mask_value < 1 ||
-            annotation_class.mask_value > 255)))
-            invalid_document(
-                class_context,
-                "identity, name, color, or mask value is invalid");
-        if (!class_ids.insert(annotation_class.id).second ||
-            (task == "sg" && !mask_values.insert(
-                annotation_class.mask_value).second))
-            invalid_document(
-                class_context,
-                "class ids and mask values must be unique");
+            annotation_class.color.empty()) {
+            invalid_document(class_context, "identity, name or color is invalid");
+        }
+        if (!class_ids.insert(annotation_class.id).second) {
+            invalid_document(class_context, "class IDs must be unique");
+        }
         binding.classes.push_back(
             std::move(annotation_class));
+    }
+
+    if (task == "sg" && (binding.classes.empty() || binding.classes.size() > 256 ||
+        binding.classes.front().id != "background" || !binding.classes.front().locked)) {
+        invalid_document(context, "SG Class List requires a locked background at index 0 and at most 256 entries");
     }
 
     std::set<std::string> sample_ids;
@@ -469,7 +463,7 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
                 sample_context, "must be an object");
         const auto value = entry.toObject();
         auto fields = value;
-        const char* target_field = task == "cls" ? "class_id" : task == "od" ? "bbox_comps" : "region_file";
+        const char* target_field = task == "cls" ? "class_label" : task == "od" ? "bbox_comps" : "region_file";
         if (!fields.contains(target_field)) {
             invalid_document(sample_context, "missing task target");
         }
@@ -490,7 +484,7 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
                 value, "training_mask_path",
                 sample_context).toStdString();
         if (task == "cls") {
-            sample.class_id = required_string(value, "class_id", sample_context).toStdString();
+            sample.class_label = required_integer(value, "class_label", sample_context);
         } else if (task == "od") {
             const QJsonArray boxes = required_array(value, "bbox_comps", sample_context);
             for (const QJsonValue& entry : boxes) {
@@ -498,17 +492,17 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
                     invalid_document(sample_context, "OD box must be an object");
                 }
                 const QJsonObject box = entry.toObject();
-                require_exact_fields(box, {"class_id", "x_center", "y_center", "width", "height"}, sample_context);
-                const std::string class_id = required_string(box, "class_id", sample_context).toStdString();
-                if (class_ids.count(class_id) == 0) {
-                    invalid_document(sample_context, "OD box class_id does not reference a Task class");
+                require_exact_fields(box, {"class_label", "x_center", "y_center", "width", "height"}, sample_context);
+                const int class_label = required_integer(box, "class_label", sample_context);
+                if (class_label < 0 || static_cast<size_t>(class_label) >= binding.classes.size()) {
+                    invalid_document(sample_context, "OD box class_label does not reference a Task class");
                 }
                 const double width = required_number(box, "width", sample_context);
                 const double height = required_number(box, "height", sample_context);
                 if (width <= 0 || height <= 0) {
                     invalid_document(sample_context, "OD box dimensions must be positive");
                 }
-                sample.bbox_comps.push_back({class_id, {0.0,
+                sample.bbox_comps.push_back({class_label, {0.0,
                     required_number(box, "x_center", sample_context),
                     required_number(box, "y_center", sample_context), width, height}, std::nullopt});
             }
@@ -520,7 +514,7 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
                 sample.regions = load_segmentation_regions(QDir(node_asset_root).filePath(file));
                 for (const jocelin::geo::Region& region : sample.regions) {
                     for (const jocelin::geo::Run& run : region.vRun) {
-                        if (mask_values.count(run.label) == 0) {
+                        if (run.label <= 0 || static_cast<size_t>(run.label) >= binding.classes.size()) {
                             invalid_document(sample_context, "region label does not reference a Task class");
                         }
                     }
@@ -548,11 +542,10 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
             invalid_document(
                 sample_context,
                 "sample identity and image paths must be present and unique");
-        if (!sample.class_id.empty() &&
-            class_ids.count(sample.class_id) == 0)
-            invalid_document(
-                sample_context,
-                "class_id does not reference a Task class");
+        if (sample.class_label < -1 || (sample.class_label >= 0 &&
+            static_cast<size_t>(sample.class_label) >= binding.classes.size())) {
+            invalid_document(sample_context, "class_label does not reference a Task class");
+        }
         binding.samples.push_back(std::move(sample));
     }
     return binding;
@@ -603,7 +596,7 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime, const std::string& 
                     data.insert("confidence_threshold", result.confidence_threshold);
                     data.insert("confidence_pass", result.confidence_pass);
                     data.insert("interest", result.interest);
-                    data.insert("heatmap_class", result.heatmap_class);
+                    data.insert("heatmap_class", result.heatmap_class ? QJsonValue(*result.heatmap_class) : QJsonValue(QJsonValue::Null));
                     data.insert("heatmap_path", QString::fromStdString(result.heatmap_path));
                 } else if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
                     QJsonArray components;
@@ -647,7 +640,7 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime, const std::string& 
                     QJsonArray detections;
                     for (const jocelin::meta::BboxComp& detection : result.detections) {
                         detections.append(QJsonObject{
-                            {"class_id", QString::fromStdString(detection.class_id)},
+                            {"class_label", detection.class_label},
                             {"x_center", detection.box.cx()}, {"y_center", detection.box.cy()},
                             {"width", detection.box.w()}, {"height", detection.box.h()},
                             {"score", static_cast<double>(detection.score.value())}});
@@ -796,7 +789,9 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                     value.confidence_threshold = required_number(data, "confidence_threshold", sample_context);
                     value.confidence_pass = required_bool(data, "confidence_pass", sample_context);
                     value.interest = required_bool(data, "interest", sample_context);
-                    value.heatmap_class = required_integer(data, "heatmap_class", sample_context);
+                    if (!data.value("heatmap_class").isNull()) {
+                        value.heatmap_class = required_integer(data, "heatmap_class", sample_context);
+                    }
                     value.heatmap_path = required_string(data, "heatmap_path", sample_context).toStdString();
                 } else if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
                     require_exact_fields(data, {"image_path", "result_name", "save_dir", "metadata_path",
@@ -899,15 +894,15 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                             invalid_document(sample_context, "OD detection must be an object");
                         }
                         const QJsonObject box = entry.toObject();
-                        require_exact_fields(box, {"class_id", "x_center", "y_center", "width", "height", "score"}, sample_context);
-                        const std::string id = required_string(box, "class_id", sample_context).toStdString();
+                        require_exact_fields(box, {"class_label", "x_center", "y_center", "width", "height", "score"}, sample_context);
+                        const int class_label = required_integer(box, "class_label", sample_context);
                         const double width = required_number(box, "width", sample_context);
                         const double height = required_number(box, "height", sample_context);
                         const double score = required_number(box, "score", sample_context);
-                        if (id.empty() || width <= 0 || height <= 0 || score < 0 || score > 1) {
+                        if (class_label < 0 || width <= 0 || height <= 0 || score < 0 || score > 1) {
                             invalid_document(sample_context, "invalid OD detection dimensions, class or score");
                         }
-                        value.detections.push_back({id, {0.0,
+                        value.detections.push_back({class_label, {0.0,
                             required_number(box, "x_center", sample_context),
                             required_number(box, "y_center", sample_context), width, height}, static_cast<float>(score)});
                     }

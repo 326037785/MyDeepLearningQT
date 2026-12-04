@@ -19,7 +19,7 @@
 
 1. **工具定义**：Qt 侧独立于任务地定义工具种类及交互参数，例如 Brush 的轨迹与宽度、Polygon 的顶点、Selection 的范围、Transform 的平移/缩放/旋转。定义不包含 `sg`、`cls`、`TaskNodeConfig`、`AnnotationClass`、`sample_id` 或标注两态。
 2. **工具维护**：`AnnotationToolInteraction` 维护笔触、图形和多边形手势，`ImagePanInteraction` 维护平移手势，`SelectionTransformInteraction` 维护通用变换矩阵；视口继续使用现有 `ImageViewportTransform`。工具向 Task 交付点、轨迹段、图形、选区或变换参数。连续笔刷逐段交付以保持实时反馈。工具不持有或修改正式 target，也不维护 target 的撤销历史、选择业务类别或写 Project。这里的“管理层”是职责边界，不要求增加 `ToolManager`、`ToolController` 或每个工具一个对象。
-3. **Task 组装与 target 编辑**：`SegmentationAnnotationWidget` 选择 SG 可用工具，创建按钮和快捷键，把工具结果交给 SG 的 mask 编辑边界。后者使用当前 `mask_value`、背景值 `0` 和类别规则修改暂态 mask，管理每张图的撤销/重做，再由既有 `TaskWorkspaceService` 与 `segmentation_annotation_state` 提交为 Core Regions 和有效状态。`ClassificationAnnotationWidget` 按 CL 的类别赋值语义组合交互；它当前不需要笔刷。未来任务只选择适用工具，并实现自己的 target 解释，不复制工具手势实现。
+3. **Task 组装与 target 编辑**：`SegmentationAnnotationWidget` 选择 SG 可用工具，创建按钮和快捷键，把工具结果交给 SG 的 mask 编辑边界。后者根据 [Class List 规则](annotation_spec.md#class-list-与类别编号)把类别编号写入暂态 mask，管理每张图的撤销/重做，再由既有 `TaskWorkspaceService` 与 `segmentation_annotation_state` 提交为 Regions 和有效状态。`ClassificationAnnotationWidget` 用同一套编号给图像赋类。未来任务复用工具手势和类别编号规则，并定义自己的 target 编辑。
 
 任务无关不等于必须适用于所有数据形态：工具可以专门产生像素网格上的笔触或矩形框的几何操作，但不能因此持有或修改 SG/OD 的标注 target；它们也不应以 `sg` 或 `cls` 作为自身的所有权层级。
 
@@ -49,7 +49,7 @@ Brush 产生图像坐标下的连续轨迹段和宽度。SG 将已选类的轨�
 
 ## 4. 不得随迁移改变的语义
 
-- SG 编辑中的 `QImage::Format_Grayscale8` 是暂态 mask；`0` 是背景，前景像素写当前 `AnnotationClass::mask_value`。提交时沿既有 `commit_segmentation_mask()` 转成 Core Regions；普通空白提交与用户确认的纯背景仍是不同状态。
+- SG 编辑中的 `QImage::Format_Grayscale8` 是暂态 mask。SG 把背景固定为 `0`，前景像素写入选定类别在 Class List 中的位置。提交时沿现有编辑入口转成 Regions。普通空白提交与用户确认的纯背景仍是不同状态。
 - 保持现有像素边界、笔触形状、四邻域填充、图形绘制、阈值区间及内外选择、带同标签连通域的变换结果。Polygon 的右键、Enter、双击完成及 Esc 取消行为不变。一次编辑的撤销/重做和切换图片时清空历史的边界不变。
 - 保持 TaskNode 的 sample、类别、推理结果和 Project 路径归属；CL 的类别赋值、`Unannotated`/`Annotated` 判定不经过 mask 工具。推理/结果页继续只读，所选 model_id + weight_id 的叠加层显示和清空规则不变。
 - SG 组装点显式设置画布初始叠加透明度 `0.34`，标注页滑块初始显示 `42%`；推理/结果页显式使用 `0.42`。这是原有的不一致，重组保留了实际显示行为；显示与实际值的对齐应作为单独的行为修正处理。
@@ -64,7 +64,7 @@ Brush 产生图像坐标下的连续轨迹段和宽度。SG 将已选类的轨�
 
 类别颜色选择是通用界面能力：类别列表的颜色块打开颜色选择器，确认后更新所属 TaskNode 的 `AnnotationClass.color`，取消时不修改。类别数据和 Project 保存仍由原有 TaskNode 持有；颜色选择器不依赖 Task 类型。
 
-SG 推理预览按所选模型的类别 ID 对应当前 TaskNode 的类别颜色；Annotation、Inference 和 Results 显示相同配色。模型类别不再存在于当前 TaskNode 时使用 Core 原有颜色，避免把复用的 mask 数值当作同一类别。此处只改变界面叠加显示，不改写已经保存的推理结果或导出资产。
+SG 推理预览用所选模型的类别编号查找 [Node 类别编号](model-lifecycle-regulations.md#跨项目模型的推理类别对齐)，再取对应的类别颜色。Annotation、Inference 和 Results 使用同一配色。没有对应类别时使用原有的结果颜色，已保存预测及导出资产保留模型类别空间。
 
 结果属性查看与具体 Task 解耦。展示契约如下：
 

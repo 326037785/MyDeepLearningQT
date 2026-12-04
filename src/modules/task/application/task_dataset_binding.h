@@ -14,14 +14,13 @@ struct BindingSyncResult {
 
 std::string normalized_split(std::string split);
 std::string stable_sample_id(const std::vector<std::string>& image_paths);
-std::string default_class_color(int mask_value);
+std::string default_class_color(int color_index);
 
 const AnnotationClass* find_annotation_class(
     const TaskDatasetBinding& binding,
     const std::string& class_id);
-const AnnotationClass* find_annotation_class_by_mask(
-    const TaskDatasetBinding& binding,
-    int mask_value);
+int annotation_class_label(const TaskDatasetBinding& binding, const std::string& class_id);
+const AnnotationClass* find_annotation_class_by_label(const TaskDatasetBinding& binding, int label);
 
 // Identity comparison only. Input quality and availability remain task checks.
 void validate_task_dataset_rebind(const TaskDatasetBinding& binding,

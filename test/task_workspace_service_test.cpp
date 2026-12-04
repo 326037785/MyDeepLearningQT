@@ -90,12 +90,9 @@ int main(int argc, char** argv) try {
             index < 7 ? "train" :
             index < 9 ? "validation" : "test";
     }
-    if (service.binding().classes.size() != 2 ||
-        service.binding().classes[0].id.empty() ||
-        service.binding().classes[0].mask_value != 1 ||
-        service.binding().classes[1].mask_value != 2) return 6;
-
-    const int road_mask = service.binding().classes[0].mask_value;
+    if (service.binding().classes.size() != 3 || service.binding().classes[0].id != "background" ||
+        studio::annotation_class_label(service.binding(), road_id) != 1 ||
+        studio::annotation_class_label(service.binding(), vehicle_id) != 2) return 6;
     service.rename_class(road_id, "drivable");
     service.move_class(road_id, 1);
     const auto renamed = std::find_if(
@@ -104,7 +101,8 @@ int main(int argc, char** argv) try {
             return value.id == road_id;
         });
     if (renamed == service.binding().classes.end() ||
-        renamed->name != "drivable" || renamed->mask_value != road_mask) return 7;
+        renamed->name != "drivable" || studio::annotation_class_label(service.binding(), road_id) != 2 ||
+        service.binding().samples.front().regions.front().vRun.front().label != 2) return 7;
     const std::string person_id = service.add_class("person");
     const auto person = std::find_if(
         service.binding().classes.begin(), service.binding().classes.end(),
@@ -112,7 +110,7 @@ int main(int argc, char** argv) try {
             return value.id == person_id;
         });
     if (person == service.binding().classes.end() ||
-        person->mask_value == road_mask) return 8;
+        studio::annotation_class_label(service.binding(), person_id) != 3) return 8;
 
     service.assign_reproducible_split(60, 20, 20, 314159);
     std::vector<std::string> first_assignment;
@@ -151,7 +149,7 @@ int main(int argc, char** argv) try {
         return 22;
 
     // A stored Region can contain runs belonging to several classes.
-    service.binding().samples[1].regions.front().vRun.emplace_back(0, 0, 1, road_mask);
+    service.binding().samples[1].regions.front().vRun.emplace_back(0, 0, 1, 2);
     service.remove_class(road_id);
     if (service.binding().samples.front().annotation_state !=
             "unannotated" ||
@@ -171,8 +169,7 @@ int main(int argc, char** argv) try {
         std::abs(request.config.augment.probability - 0.8f) > 1e-6f ||
         !request.config.augment.enable.rotate ||
         request.config.augment.rotation_ranges.front().high != 20.0 ||
-        request.config.num_classes != 4 ||
-        request.class_names != std::vector<std::string>{"background", "[reserved] 1", "vehicle", "person"})
+        request.config.num_classes != 3)
         return 13;
     const auto transfer_request = service.build_training_request(
         jocelin::config::cpu_device(),
@@ -186,7 +183,7 @@ int main(int argc, char** argv) try {
     inference_model.model_scale = jocelin::config::ModelScale::M;
     inference_model.image_width = 640;
     inference_model.image_height = 480;
-    inference_model.classes = {{vehicle_id, "vehicle", 2}, {person_id, "person", 3}};
+    inference_model.classes = service.training_classes();
     jocelin::model::ModelWeight inference_weight;
     inference_weight.id = "libtorch_fp32";
     inference_weight.path = "same-task-medium.pt";
@@ -205,7 +202,7 @@ int main(int argc, char** argv) try {
         inference_request.request.config.model_scale != jocelin::config::ModelScale::M ||
         inference_request.request.config.image_width != 640 ||
         inference_request.request.config.image_height != 480 ||
-        inference_request.request.config.num_classes != 4 ||
+        inference_request.request.config.num_classes != 3 ||
         inference_request.request.config.confidence_threshold != 0.625f ||
         inference_request.request.config.min_component_confidence != 0.875 ||
         inference_request.request.config.min_region_area != 37 ||
@@ -241,11 +238,10 @@ int main(int argc, char** argv) try {
     const auto& decoded_task = std::get<studio::TaskNodeConfig>(
         decoded.graph.node(node_id).config);
     if (decoded_task.dataset_binding.samples.size() != 10 ||
-        decoded_task.dataset_binding.classes.size() != 2 ||
-        decoded_task.dataset_binding.classes[0].id != vehicle_id ||
-        decoded_task.dataset_binding.classes[0].mask_value != 2 ||
-        decoded_task.dataset_binding.classes[1].id != person_id ||
-        decoded_task.dataset_binding.classes[1].mask_value != 3 ||
+        decoded_task.dataset_binding.classes.size() != 3 ||
+        decoded_task.dataset_binding.classes[0].id != "background" ||
+        decoded_task.dataset_binding.classes[1].id != vehicle_id ||
+        decoded_task.dataset_binding.classes[2].id != person_id ||
         !decoded_task.dataset_binding.samples.front().regions.empty() ||
         decoded_task.dataset_binding.samples.front().annotation_state != "unannotated" ||
         decoded_task.dataset_binding.split_settings.seed != 271828 ||
@@ -262,33 +258,27 @@ int main(int argc, char** argv) try {
     }
     studio::TaskWorkspaceService reopened_sg(decoded.graph, node_id);
     const auto reopened_training = reopened_sg.build_training_request(jocelin::config::cpu_device());
-    if (reopened_training.class_names != request.class_names ||
+    if (reopened_training.config.num_classes != request.config.num_classes ||
         reopened_training.samples.samples.size() != request.samples.samples.size()) {
         return 73;
     }
     for (const auto& sample : reopened_training.samples.samples) {
         for (const auto& region : sample.regions) {
             for (const auto& run : region.vRun) {
-                if (run.label != 2) {
+                if (run.label != 1) {
                     return 74;
                 }
             }
         }
     }
     const std::string replacement = reopened_sg.add_class("drivable");
-    if (replacement == road_id || reopened_sg.binding().classes.back().mask_value != road_mask) {
+    if (replacement == road_id || studio::annotation_class_label(reopened_sg.binding(), replacement) != 3) {
         return 75;
     }
     QImage new_target(16, 12, QImage::Format_Grayscale8);
-    new_target.fill(road_mask);
+    new_target.fill(3);
     reopened_sg.set_segmentation_mask("sample-0", new_target);
-    auto prior_model = inference_model;
-    prior_model.classes.push_back({road_id, "drivable", road_mask});
-    const auto prior_inference = reopened_sg.build_inference_request(
-        jocelin::config::cpu_device(), prior_model, inference_weight);
-    if (prior_inference.samples.targets.front().available) {
-        return 76;
-    }
+    if (reopened_sg.inference_class_space_matches(inference_model)) return 76;
 
     // A one-image dataset shares its sole train sample with an automatically
     // derived validation split rather than refusing to train.
@@ -430,58 +420,109 @@ int main(int argc, char** argv) try {
     cls_task.inference_output_directory = root.filePath("results").toStdString();
     studio::TaskWorkspaceService cls_service(cls_document.graph, second_node_id);
     cls_service.synchronize();
-    // Semantic identities are deliberately ordered differently from both UI order and mask values.
-    cls_service.add_class("temporary");
-    if (cls_service.binding().classes.front().mask_value != 0) return 40;
+    if (!cls_service.binding().classes.empty()) return 40;
     const std::string cat = "class-cat", dog = "class-dog";
     cls_service.binding().classes = {
-        {dog, 93, "dog", "#112233", true, false},
-        {cat, 0, "cat", "#445566", true, false}};
+        {dog, "dog", "#112233", true, false},
+        {cat, "cat", "#445566", true, false}};
     cls_service.set_sample_split("cls-sample", "train");
     if (cls_service.binding().samples.front().annotation_state != "unannotated") return 41;
     auto cls_model = inference_model;
     cls_model.task = jocelin::config::ToolType::Cls;
     cls_model.model_index = 1;
     cls_model.model_scale = jocelin::config::ModelScale::S;
-    // Existing model output order is authoritative even when it differs from the current Task.
-    cls_model.classes = {{dog, "dog", 0}, {cat, "cat", 0}};
+    cls_model.classes = {{"other-dog", "dog"}, {"other-cat", "cat"}};
+    cls_model.creation_mode = jocelin::model::ModelCreationMode::Import;
+    cls_model.imported_from_software_training = true;
+    if (!cls_service.training_class_space_matches(cls_model)) return 77;
+    std::reverse(cls_model.classes.begin(), cls_model.classes.end());
+    if (cls_service.training_class_space_matches(cls_model) || !cls_service.inference_class_space_matches(cls_model)) return 78;
+    auto resume_model = cls_model;
+    resume_model.creation_mode = jocelin::model::ModelCreationMode::NewTraining;
+    resume_model.classes = {{cat, "cat"}, {dog, "dog"}};
     for (const auto& id : {cat, dog}) {
         cls_service.set_class_for_sample("cls-sample", id);
         const auto training = cls_service.build_training_request(jocelin::config::cpu_device());
-        const int label = id == cat ? 1 : 2;
+        const int label = id == cat ? 1 : 0;
         if (training.config.num_classes != 2 ||
-            training.class_names != std::vector<std::string>{"cat", "dog"} ||
             training.samples.samples.front().class_label != label ||
             training.samples.samples.front().annotation_state != jocelin::meta::AiMetaData::AnnotationState::Annotated)
             return 42;
         const auto inference = cls_service.build_inference_request(
             jocelin::config::cpu_device(), cls_model, inference_weight);
         if (!inference.samples.targets.front().available ||
-            inference.samples.targets.front().class_label != (id == dog ? 1 : 2) ||
+            inference.samples.targets.front().class_label != (id == cat ? 0 : 1) ||
             inference.request.config.num_classes != 2) return 43;
         const auto resumed = cls_service.build_training_request(jocelin::config::cpu_device(),
-            {jocelin::config::WeightMode::Resume, inference_weight.path}, &cls_model);
-        if (resumed.class_names != std::vector<std::string>{"dog", "cat"} ||
-            resumed.samples.samples.front().class_label != (id == dog ? 1 : 2)) return 48;
+            {jocelin::config::WeightMode::Resume, inference_weight.path}, &resume_model);
+        if (resumed.config.num_classes != 2 ||
+            resumed.samples.samples.front().class_label != (id == cat ? 0 : 1)) return 48;
+    }
+    for (const std::vector<jocelin::model::ModelClass>& incompatible : {
+             std::vector<jocelin::model::ModelClass>{{"source-cat", "cat"}},
+             std::vector<jocelin::model::ModelClass>{{"source-cat", "cat"}, {"source-dog", "dog"}, {"source-pig", "pig"}},
+             std::vector<jocelin::model::ModelClass>{{"source-cat", "cat"}, {"source-pig", "pig"}}}) {
+        auto incompatible_model = cls_model;
+        incompatible_model.classes = incompatible;
+        if (cls_service.inference_class_space_matches(incompatible_model) ||
+            cls_service.training_class_space_matches(incompatible_model)) return 79;
+        try {
+            (void)cls_service.build_inference_request(jocelin::config::cpu_device(), incompatible_model, inference_weight);
+            return 80;
+        } catch (const std::runtime_error&) {
+        }
     }
     cls_service.move_class(cat, -1);
     cls_service.rename_class(dog, "canine");
-    cls_service.binding().classes.back().mask_value = 244;
     const auto reordered = cls_service.build_training_request(jocelin::config::cpu_device());
-    if (reordered.samples.samples.front().class_label != 2 ||
-        reordered.class_names != std::vector<std::string>{"cat", "canine"}) return 44;
+    if (reordered.samples.samples.front().class_label != 1 ||
+        cls_service.training_classes().back().name != "canine") return 44;
     cls_document.positions = {{second_source_node_id, {0, 0}}, {second_node_id, {100, 0}}};
     auto reopened_cls = studio::parse_workflow(studio::serialize_workflow(cls_document.graph, cls_document.positions).json);
     studio::TaskWorkspaceService reopened_service(reopened_cls.graph, second_node_id);
-    if (reopened_service.build_training_request(jocelin::config::cpu_device()).samples.samples.front().class_label != 2)
+    if (reopened_service.build_training_request(jocelin::config::cpu_device()).samples.samples.front().class_label != 1)
         return 45;
-    cls_service.binding().samples.front().class_id = "missing-class";
+    cls_service.binding().samples.front().class_label = 99;
     cls_service.refresh_quality();
     if (cls_service.binding().samples.front().annotation_state != "unannotated") return 46;
     cls_service.set_class_for_sample("cls-sample", dog);
     cls_service.remove_class(dog);
     if (cls_service.binding().samples.front().annotation_state != "unannotated" ||
-        !cls_service.binding().samples.front().class_id.empty()) return 47;
+        cls_service.binding().samples.front().class_label != -1) return 47;
+    for (const std::string task_name : {"cls", "sg", "od"}) {
+        const int node = cls_document.graph.add_task_node({task_name});
+        studio::TaskWorkspaceService editor(cls_document.graph, node);
+        const std::string cat_id = editor.add_class("cat");
+        const std::string dog_id = editor.add_class("dog");
+        editor.add_class("pig");
+        const int first_label = task_name == "sg" ? 1 : 0;
+        for (int index = 0; index < 3; ++index) {
+            studio::TaskSampleBinding sample;
+            sample.annotation_state = "annotated";
+            const int label = first_label + index;
+            if (task_name == "cls") {
+                sample.class_label = label;
+            } else if (task_name == "sg") {
+                sample.regions.emplace_back(jocelin::geo::Region({{index, 1, 3, label}}));
+            } else {
+                sample.bbox_comps.push_back({label, {0, 10.0 + index, 10, 4, 4}});
+            }
+            editor.binding().samples.push_back(std::move(sample));
+        }
+        editor.move_class(cat_id, 1);
+        editor.move_class(cat_id, 1);
+        const auto& targets = editor.binding().samples;
+        const auto label_of = [&task_name](const studio::TaskSampleBinding& sample) {
+            if (task_name == "cls") return sample.class_label;
+            if (task_name == "sg") return sample.regions.front().vRun.front().label;
+            return sample.bbox_comps.front().class_label;
+        };
+        if (label_of(targets[0]) != first_label + 2 || label_of(targets[1]) != first_label ||
+            label_of(targets[2]) != first_label + 1) return 81;
+        editor.remove_class(dog_id);
+        if (targets[1].annotation_state != "unannotated" || label_of(targets[0]) != first_label + 1 ||
+            label_of(targets[2]) != first_label || (task_name == "od" && targets[2].bbox_comps.front().box.cx() != 12)) return 82;
+    }
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

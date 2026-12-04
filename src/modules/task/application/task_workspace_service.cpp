@@ -37,6 +37,69 @@ namespace studio {
 
 namespace {
 
+std::optional<std::vector<int>> class_permutation(
+    const std::vector<jocelin::model::ModelClass>& source,
+    const std::vector<jocelin::model::ModelClass>& destination,
+    bool use_ids = false)
+{
+    if (source.empty() || source.size() != destination.size()) {
+        return std::nullopt;
+    }
+    std::map<std::string, int> destination_labels;
+    for (size_t label = 0; label < destination.size(); ++label) {
+        const std::string& key = use_ids ? destination[label].id : destination[label].name;
+        if (key.empty() || !destination_labels.emplace(key, static_cast<int>(label)).second) {
+            return std::nullopt;
+        }
+    }
+    std::vector<int> labels;
+    labels.reserve(source.size());
+    for (const auto& value : source) {
+        const auto found = destination_labels.find(use_ids ? value.id : value.name);
+        if (found == destination_labels.end()) {
+            return std::nullopt;
+        }
+        labels.push_back(found->second);
+        destination_labels.erase(found);
+    }
+    return labels;
+}
+
+void remap_labels(int& class_label, std::vector<jocelin::geo::Region>& regions,
+                  std::vector<jocelin::meta::BboxComp>& boxes, const std::vector<int>& labels) {
+    if (class_label >= 0) {
+        class_label = labels.at(static_cast<size_t>(class_label));
+    }
+    for (auto& region : regions) {
+        for (auto& run : region.vRun) {
+            run.label = labels.at(static_cast<size_t>(run.label));
+        }
+    }
+    for (auto& box : boxes) {
+        box.class_label = labels.at(static_cast<size_t>(box.class_label));
+    }
+}
+
+void remap_node_annotations(TaskDatasetBinding& binding, const std::vector<int>& labels, bool removing_class) {
+    for (auto& sample : binding.samples) {
+        const bool had_target = sample.class_label >= 0 || !sample.bbox_comps.empty() || !sample.regions.empty();
+        remap_labels(sample.class_label, sample.regions, sample.bbox_comps, labels);
+        if (removing_class) {
+            sample.bbox_comps.erase(std::remove_if(sample.bbox_comps.begin(), sample.bbox_comps.end(),
+                [](const auto& box) { return box.class_label < 0; }), sample.bbox_comps.end());
+            for (auto& region : sample.regions) {
+                region.vRun.erase(std::remove_if(region.vRun.begin(), region.vRun.end(),
+                    [](const auto& run) { return run.label < 0; }), region.vRun.end());
+            }
+            sample.regions.erase(std::remove_if(sample.regions.begin(), sample.regions.end(),
+                [](const auto& region) { return region.empty(); }), sample.regions.end());
+            if (had_target && sample.class_label < 0 && sample.bbox_comps.empty() && sample.regions.empty()) {
+                sample.annotation_state = "unannotated";
+            }
+        }
+    }
+}
+
 bool equal_folded(const std::string& left, const std::string& right) {
     if (left.size() != right.size()) return false;
     for (size_t index = 0; index < left.size(); ++index) {
@@ -80,7 +143,7 @@ std::string split_stratum(
     const TaskSampleBinding& sample)
 {
     if (task.task == "cls")
-        return sample.class_id.empty() ? "unannotated" : "class:" + sample.class_id;
+        return sample.class_label < 0 ? "unannotated" : "class:" + std::to_string(sample.class_label);
     if (sample.annotation_state != "annotated") {
         return "unannotated";
     }
@@ -619,9 +682,12 @@ void TaskWorkspaceService::set_class_for_sample(
     const std::string& sample_id,
     const std::string& class_id)
 {
-    require_class(class_id);
-    auto& sample = require_sample(sample_id);
-    sample.class_id = class_id;
+    const int label = annotation_class_label(binding(), class_id);
+    if (label < 0) {
+        throw std::runtime_error("Annotation class does not exist");
+    }
+    TaskSampleBinding& sample = require_sample(sample_id);
+    sample.class_label = label;
     refresh_classification_annotation(binding().classes, sample);
 }
 
@@ -637,7 +703,9 @@ void TaskWorkspaceService::set_detection_boxes(
         throw std::runtime_error("OD annotation requires exactly one image per sample");
     }
     for (const jocelin::meta::BboxComp& value : boxes) {
-        require_class(value.class_id);
+        if (!find_annotation_class_by_label(binding(), value.class_label)) {
+            throw std::runtime_error("invalid detection class label");
+        }
         const jocelin::geo::RotatedBBox& box = value.box;
         if (value.score || box.theta != 0.0 || !std::isfinite(box.x_center) ||
             !std::isfinite(box.y_center) || !std::isfinite(box.width) || !std::isfinite(box.height) ||
@@ -663,25 +731,12 @@ std::string TaskWorkspaceService::add_class(
                     })) {
         throw std::runtime_error("class name already exists");
     }
-    int mask_value = 0;
-    int color_index = static_cast<int>(binding().classes.size()) + 1;
-    if (task().task == "sg") {
-        std::set<int> used;
-        for (const AnnotationClass& value : binding().classes) {
-            used.insert(value.mask_value);
-        }
-        mask_value = 1;
-        while (mask_value <= 255 && used.count(mask_value) != 0) {
-            ++mask_value;
-        }
-        if (mask_value > 255) {
-            throw std::runtime_error("all foreground mask values are in use");
-        }
-        color_index = mask_value;
+    if (task().task == "sg" && binding().classes.size() >= 256) {
+        throw std::runtime_error("all segmentation class labels are in use");
     }
+    const int color_index = static_cast<int>(binding().classes.size()) + (task().task == "sg" ? 0 : 1);
     const std::string id = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
-    binding().classes.push_back({
-        id, mask_value, name, color.empty() ? default_class_color(color_index) : color});
+    binding().classes.push_back({id, name, color.empty() ? default_class_color(color_index) : color});
     return id;
 }
 
@@ -703,69 +758,44 @@ void TaskWorkspaceService::set_class_color(const std::string& class_id, const st
     require_class(class_id).color = color;
 }
 
-void TaskWorkspaceService::remove_class(const std::string& class_id) {
-    auto& classes = binding().classes;
-    const auto found = std::find_if(classes.begin(), classes.end(),
-        [&class_id](const AnnotationClass& value) { return value.id == class_id; });
-    if (found == classes.end()) {
-        throw std::runtime_error("Annotation class does not exist");
+std::vector<int> TaskWorkspaceService::remove_class(const std::string& class_id) {
+    TaskDatasetBinding& data = binding();
+    const int removed = annotation_class_label(data, class_id);
+    if (removed < 0 || (task().task == "sg" && removed == 0)) {
+        throw std::runtime_error("The selected annotation class cannot be removed");
     }
-    const bool classification = task().task == "cls";
-    const bool detection = task().task == "od";
-    const int mask_value = found->mask_value;
-    const std::string removed_id = found->id;
-    classes.erase(found);
-    for (TaskSampleBinding& sample : binding().samples) {
-        if (detection) {
-            const auto first_removed = std::remove_if(sample.bbox_comps.begin(), sample.bbox_comps.end(),
-                [&removed_id](const jocelin::meta::BboxComp& value) { return value.class_id == removed_id; });
-            if (first_removed != sample.bbox_comps.end()) {
-                sample.bbox_comps.erase(first_removed, sample.bbox_comps.end());
-                if (sample.bbox_comps.empty()) {
-                    sample.annotation_state = "unannotated";
-                }
-            }
-            continue;
-        }
-        if (classification) {
-            if (sample.class_id == removed_id) {
-                sample.class_id.clear();
-                sample.annotation_state = "unannotated";
-            }
-            continue;
-        }
-        bool removed = false;
-        for (jocelin::geo::Region& region : sample.regions) {
-            const auto end = std::remove_if(region.vRun.begin(), region.vRun.end(),
-                [mask_value](const jocelin::geo::Run& run) { return run.label == mask_value; });
-            if (end != region.vRun.end()) {
-                region.vRun.erase(end, region.vRun.end());
-                removed = true;
-            }
-        }
-        if (removed) {
-            sample.regions.erase(std::remove_if(sample.regions.begin(), sample.regions.end(),
-                [](const jocelin::geo::Region& region) { return region.empty(); }),
-                sample.regions.end());
-            if (sample.regions.empty()) {
-                sample.annotation_state = "unannotated";
-            }
-            refresh_segmentation_annotation(classes, sample);
+    std::vector<int> labels(data.classes.size());
+    for (size_t label = 0; label < labels.size(); ++label) {
+        const int index = static_cast<int>(label);
+        labels[label] = index == removed ? -1 : index - (index > removed ? 1 : 0);
+    }
+    remap_node_annotations(data, labels, true);
+    data.classes.erase(data.classes.begin() + removed);
+    if (task().task == "sg") {
+        for (auto& sample : data.samples) {
+            refresh_segmentation_annotation(data.classes, sample);
         }
     }
+    return labels;
 }
 
-void TaskWorkspaceService::move_class(const std::string& class_id, int direction) {
-    auto& classes = binding().classes;
-    auto found = std::find_if(classes.begin(), classes.end(),
-                              [&class_id](const AnnotationClass& value) {
-                                  return value.id == class_id;
-                              });
-    if (found == classes.end()) throw std::runtime_error("Annotation class does not exist");
-    const auto index = std::distance(classes.begin(), found);
-    const auto target = index + (direction < 0 ? -1 : 1);
-    if (target < 0 || target >= static_cast<decltype(index)>(classes.size())) return;
-    std::iter_swap(classes.begin() + index, classes.begin() + target);
+std::vector<int> TaskWorkspaceService::move_class(const std::string& class_id, int direction) {
+    TaskDatasetBinding& data = binding();
+    const int label = annotation_class_label(data, class_id);
+    if (label < 0) {
+        throw std::runtime_error("Annotation class does not exist");
+    }
+    const int target = label + (direction < 0 ? -1 : 1);
+    const int first_movable = task().task == "sg" ? 1 : 0;
+    if (label < first_movable || target < first_movable || static_cast<size_t>(target) >= data.classes.size()) {
+        return {};
+    }
+    std::vector<int> labels(data.classes.size());
+    std::iota(labels.begin(), labels.end(), 0);
+    std::swap(labels[label], labels[target]);
+    remap_node_annotations(data, labels, false);
+    std::swap(data.classes[label], data.classes[target]);
+    return labels;
 }
 
 void TaskWorkspaceService::set_class_visible(const std::string& class_id, bool visible) {
@@ -782,27 +812,30 @@ void TaskWorkspaceService::set_class_locked(const std::string& class_id, bool lo
 
 std::vector<jocelin::model::ModelClass> TaskWorkspaceService::training_classes() const {
     std::vector<jocelin::model::ModelClass> classes;
-    if (task().task == "cls") {
-        for (const AnnotationClass* value : classification_classes(binding().classes)) {
-            classes.push_back({value->id, value->name, 0});
-        }
-    } else {
-        for (const AnnotationClass& value : binding().classes) {
-            classes.push_back({value.id, value.name, value.mask_value});
-        }
-        if (task().task == "sg") {
-            std::sort(classes.begin(), classes.end(), [](const auto& left, const auto& right) {
-                return left.mask_value < right.mask_value;
-            });
-        }
+    classes.reserve(binding().classes.size());
+    for (const auto& value : binding().classes) {
+        classes.push_back({value.id, value.name});
     }
     return classes;
+}
+
+bool TaskWorkspaceService::training_class_space_matches(const jocelin::model::ModelEntry& model) const {
+    const auto classes = training_classes();
+    return std::equal(model.classes.begin(), model.classes.end(), classes.begin(), classes.end(),
+        [](const auto& source, const auto& target) { return source.name == target.name; });
+}
+
+bool TaskWorkspaceService::inference_class_space_matches(const jocelin::model::ModelEntry& model) const {
+    const bool trusted = model.creation_mode != jocelin::model::ModelCreationMode::Import ||
+        model.imported_from_software_training;
+    return trusted && class_permutation(model.classes, training_classes()).has_value();
 }
 
 jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     const jocelin::config::Device& device,
     jocelin::config::WeightSource weight_source,
-    const jocelin::model::ModelEntry* resume_model) const
+    const jocelin::model::ModelEntry* resume_model,
+    const std::vector<jocelin::model::ModelClass>* current_classes) const
 {
     const auto& config = task();
     const auto tool_type = jocelin::config::tool_type_from_string(config.task);
@@ -813,58 +846,18 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     if (config.training.output_directory.empty())
         throw std::runtime_error("configure a training output directory");
 
-    int maximum_mask_value = 0;
-    std::map<std::string, int> classification_labels;
-    std::vector<std::string> class_names;
-    std::vector<jocelin::model::ModelClass> detection_classes;
-    if (detection) {
-        if (source_dataset().bucket_capacity != 1) {
-            throw std::runtime_error("OD training requires one image per sample");
-        }
-        detection_classes = resume_model ? resume_model->classes : training_classes();
-        if (resume_model && (detection_classes.size() != binding().classes.size() ||
-            std::any_of(detection_classes.begin(), detection_classes.end(), [this](const auto& value) {
-                return !find_annotation_class(binding(), value.id);
-            }))) {
-            throw std::runtime_error("paused OD checkpoint classes do not match the current Task classes");
-        }
-    } else if (tool_type == jocelin::config::ToolType::Cls) {
-        auto ordered_classes = classification_classes(binding().classes);
-        if (resume_model) {
-            ordered_classes.clear();
-            for (const auto& model_class : resume_model->classes) {
-                const auto* schema = find_annotation_class(binding(), model_class.id);
-                if (!schema) {
-                    throw std::runtime_error("paused model class schema does not match the current task");
-                }
-                ordered_classes.push_back(schema);
-            }
-            if (ordered_classes.size() != classification_classes(binding().classes).size())
-                throw std::runtime_error("paused model class schema does not match the current task");
-        }
-        for (const auto* schema : ordered_classes) {
-            class_names.push_back(schema->name);
-            classification_labels.emplace(schema->id, static_cast<int>(class_names.size()));
-        }
-    } else {
-        for (const AnnotationClass& schema : binding().classes) {
-            maximum_mask_value = std::max(maximum_mask_value, schema.mask_value);
-        }
-        if (resume_model && (resume_model->classes.size() != binding().classes.size() ||
-            std::any_of(resume_model->classes.begin(), resume_model->classes.end(),
-                [this](const jocelin::model::ModelClass& model_class) {
-                    const AnnotationClass* schema = find_annotation_class(binding(), model_class.id);
-                    return !schema || schema->mask_value != model_class.mask_value;
-                }))) {
-            throw std::runtime_error("paused model class schema does not match the current task");
-        }
-    }
-    if (maximum_mask_value == 0 && classification_labels.empty() && detection_classes.empty()) {
+    const auto local_classes = current_classes ? std::vector<jocelin::model::ModelClass>{} : training_classes();
+    const auto& classes = current_classes ? *current_classes : local_classes;
+    if (classes.size() <= (tool_type == jocelin::config::ToolType::Sg ? 1u : 0u)) {
         throw std::runtime_error("add at least one annotation class before training");
     }
-    if (tool_type == jocelin::config::ToolType::Sg && maximum_mask_value > 255)
-        throw std::runtime_error(
-            "segmentation training reserves class zero for background and supports mask values up to 255");
+    if (detection && source_dataset().bucket_capacity != 1) {
+        throw std::runtime_error("OD training requires one image per sample");
+    }
+    const auto resume_labels = resume_model ? class_permutation(classes, resume_model->classes, true) : std::nullopt;
+    if (resume_model && !resume_labels) {
+        throw std::runtime_error("resume model class space does not match the current Task");
+    }
 
     jocelin::meta::SampleSet samples;
     samples.dataset_root = source_dataset().directory;
@@ -905,9 +898,12 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
         if (tool_type == jocelin::config::ToolType::Sg) {
             sample.regions = sample_binding.regions;
         } else if (tool_type == jocelin::config::ToolType::Cls) {
-            sample.class_label = classification_labels.at(sample_binding.class_id);
+            sample.class_label = sample_binding.class_label;
         } else if (detection) {
             sample.bbox_comps = sample_binding.bbox_comps;
+        }
+        if (resume_labels) {
+            remap_labels(sample.class_label, sample.regions, sample.bbox_comps, *resume_labels);
         }
         samples.samples.push_back(std::move(sample));
     }
@@ -1003,8 +999,7 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     backend.model_scale = model_scale;
     backend.batch_size = config.training.batch_size;
     backend.bucket_capacity = std::max(1, source_dataset().bucket_capacity);
-    backend.num_classes = detection ? static_cast<int>(detection_classes.size()) :
-        tool_type == jocelin::config::ToolType::Cls ? static_cast<int>(class_names.size()) : maximum_mask_value + 1;
+    backend.num_classes = static_cast<int>(classes.size());
     backend.num_epochs = config.training.epochs;
     backend.learning_rate = config.training.learning_rate;
     backend.weight_decay = config.training.weight_decay;
@@ -1030,23 +1025,9 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     backend.normalize = !detection && binding().preprocessing.normalize;
     backend.bgr_to_rgb = true;
 
-    if (tool_type == jocelin::config::ToolType::Sg) {
-        class_names.resize(static_cast<size_t>(backend.num_classes));
-        class_names.front() = "background";
-        for (const auto& schema : binding().classes) {
-            if (schema.mask_value <= 0 || schema.mask_value > maximum_mask_value) continue;
-            class_names[static_cast<size_t>(schema.mask_value)] = schema.name;
-        }
-        for (size_t index = 0; index < class_names.size(); ++index)
-            if (class_names[index].empty())
-                class_names[index] = "[reserved] " + std::to_string(index);
-    }
-
     jocelin::training::TrainingRequest request;
     request.config = backend;
     request.samples = std::move(samples);
-    request.class_names = std::move(class_names);
-    request.classes = std::move(detection_classes);
     request.weight_source = std::move(weight_source);
     return request;
 }
@@ -1080,18 +1061,13 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
 
     const std::set<std::string> requested(
         config.inference_images.begin(), config.inference_images.end());
-    std::set<int> compatible_mask_values;
-    int num_classes = static_cast<int>(model.classes.size());
-    if (task_type == jocelin::config::ToolType::Sg) {
-        num_classes = 1;
-        for (const jocelin::model::ModelClass& model_class : model.classes) {
-            num_classes = std::max(num_classes, model_class.mask_value + 1);
-            const AnnotationClass* schema = find_annotation_class(binding(), model_class.id);
-            if (schema && schema->mask_value == model_class.mask_value) {
-                compatible_mask_values.insert(schema->mask_value);
-            }
-        }
+    const bool trusted = model.creation_mode != jocelin::model::ModelCreationMode::Import ||
+        model.imported_from_software_training;
+    const auto labels = trusted ? class_permutation(training_classes(), model.classes) : std::nullopt;
+    if (!labels) {
+        throw std::runtime_error("selected model class space does not match the current Task");
     }
+    const int num_classes = static_cast<int>(model.classes.size());
     std::vector<std::string> images;
     std::vector<jocelin::inference::InferenceTarget> targets;
     for (const auto& sample : binding().samples) {
@@ -1100,36 +1076,12 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
             continue;
         }
         jocelin::inference::InferenceTarget target;
-        auto verified = sample;
-        if (task_type == jocelin::config::ToolType::Cls)
-            refresh_classification_annotation(binding().classes, verified);
-        target.available = verified.annotation_state == "annotated";
-        if (target.available && task_type == jocelin::config::ToolType::Cls) {
-            const auto found = std::find_if(model.classes.begin(), model.classes.end(),
-                [&](const auto& value) { return value.id == sample.class_id; });
-            target.available = found != model.classes.end();
-            if (target.available)
-                target.class_label = static_cast<int>(std::distance(model.classes.begin(), found)) + 1;
-        } else if (target.available && task_type == jocelin::config::ToolType::Sg) {
-            target.available = std::all_of(sample.regions.begin(), sample.regions.end(),
-                [&compatible_mask_values](const jocelin::geo::Region& region) {
-                    return std::all_of(region.vRun.begin(), region.vRun.end(),
-                        [&compatible_mask_values](const jocelin::geo::Run& run) {
-                            return compatible_mask_values.count(run.label) != 0;
-                        });
-                });
-            if (target.available) {
-                target.regions = sample.regions;
-            }
-        } else if (target.available && detection) {
-            target.available = std::all_of(sample.bbox_comps.begin(), sample.bbox_comps.end(),
-                [&model](const auto& box) {
-                    return std::any_of(model.classes.begin(), model.classes.end(),
-                        [&box](const auto& value) { return box.class_id == value.id; });
-                });
-            if (target.available) {
-                target.bbox_comps = sample.bbox_comps;
-            }
+        target.available = sample.annotation_state == "annotated";
+        if (target.available) {
+            target.class_label = sample.class_label;
+            target.regions = sample.regions;
+            target.bbox_comps = sample.bbox_comps;
+            remap_labels(target.class_label, target.regions, target.bbox_comps, *labels);
         }
         for (const auto& image : sample.image_paths) {
             const auto name = QFileInfo(QString::fromStdString(image)).fileName().toStdString();
@@ -1167,9 +1119,6 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
     request.weight_path = weight.path;
     request.selected_weight_id = weight.id;
     request.available_weights = model.weights;
-    if (detection) {
-        request.detection_classes = model.classes;
-    }
     request.segmentation_result.save_dir = output;
     request.segmentation_result.save_option =
         jocelin::result::sg::SaveOption::ResultWithHeatmap;
@@ -1252,11 +1201,6 @@ void TaskWorkspaceService::record_inference_result(
             set.samples.push_back(std::move(stored));
         }
     } else if (const auto* od = std::get_if<jocelin::result::od::OdInferenceResult>(&report)) {
-        if (od->classes.size() != model->classes.size() ||
-            !std::equal(od->classes.begin(), od->classes.end(), model->classes.begin(),
-                [](const auto& actual, const auto& registered) { return actual.id == registered.id; })) {
-            throw std::runtime_error("OD checkpoint class order differs from its ModelList entry");
-        }
         if (od->metrics) {
             set.detection_metrics = od->metrics->values;
         }

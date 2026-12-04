@@ -97,16 +97,19 @@ public:
     std::string add_class(const std::string& name, const std::string& color = {});
     void rename_class(const std::string& class_id, const std::string& name);
     void set_class_color(const std::string& class_id, const std::string& color);
-    void remove_class(const std::string& class_id);
-    void move_class(const std::string& class_id, int direction);
+    std::vector<int> remove_class(const std::string& class_id);
+    std::vector<int> move_class(const std::string& class_id, int direction);
     void set_class_visible(const std::string& class_id, bool visible);
     void set_class_locked(const std::string& class_id, bool locked);
     std::vector<jocelin::model::ModelClass> training_classes() const;
+    bool training_class_space_matches(const jocelin::model::ModelEntry& model) const;
+    bool inference_class_space_matches(const jocelin::model::ModelEntry& model) const;
 
     jocelin::training::TrainingRequest build_training_request(
         const jocelin::config::Device& device,
         jocelin::config::WeightSource weight_source = {},
-        const jocelin::model::ModelEntry* resume_model = nullptr) const;
+        const jocelin::model::ModelEntry* resume_model = nullptr,
+        const std::vector<jocelin::model::ModelClass>* current_classes = nullptr) const;
     InferenceInputs build_inference_request(
         const jocelin::config::Device& device,
         const jocelin::model::ModelEntry& model,

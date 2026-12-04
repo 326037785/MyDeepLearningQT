@@ -105,7 +105,7 @@ int main(int argc, char** argv) try {
     require(editor != nullptr, "SG editor is unavailable");
     studio::TaskWorkspaceService service(graph, task);
     const std::string class_id = service.add_class("object");
-    const int value = studio::find_annotation_class(service.binding(), class_id)->mask_value;
+    const int value = studio::annotation_class_label(service.binding(), class_id);
     QImage mask(image.size(), QImage::Format_Grayscale8);
     mask.fill(value);
     editor->canvas()->apply_mask(mask, true);

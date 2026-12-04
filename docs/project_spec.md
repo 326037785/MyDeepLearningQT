@@ -36,7 +36,7 @@ DataNode 保存输入清单、稳定 sample_id 和 bucket_capacity。TaskDataset
 
 Binding 的 bucket_capacity 与 sample 路径共同形成最后验证的 bucket snapshot。source_node_id 只由当前 edge 决定，不写入 binding 文档。没有 Dataset edge 时，其运行时值为 0。
 
-CL 标注保存 class_id。SG 标注保存 Core Regions，并通过 region_file 引用所属 Node 的空间资产。Annotated 与空空间引用共同表达已确认的纯背景样本。
+CL 图像标签、SG Region runs 和 OD 框统一保存所属 Node 的类别编号。Class List 和受类别变更影响的标注一起提交。SG 通过 region_file 引用所属 Node 的空间资产，Annotated 与空空间引用共同表达已确认的纯背景样本。[类别编号与标注规则](annotation_spec.md#class-list-与类别编号)
 
 ModelListStorage 将每个 TaskNode 的 Core ModelList 写入 models/model_list.json。文件保存 models 和 next_number。模型编号在所属 Node 内分配。
 
@@ -78,7 +78,7 @@ Detached Task 保留 snapshot、Annotation、Inference 和 ModelList。它不依
 
 DataNode 删除或替换需要用户确认。清理对象只取自当前 edge。先清除受影响 Task 的 samples 和 Inference 引用并成功保存，再删除其 annotations/、inference/。Classes、split_settings、preprocessing、其他 Task 配置、ModelList 和 weights 保留。文件删除失败报告具体路径。
 
-替换写入新 Dataset 后执行普通同步。详细生命周期见 [inference-modelist-todo-guide.md](inference-modelist-todo-guide.md)。
+替换写入新 Dataset 后执行普通同步。详细生命周期见 [model-lifecycle-regulations.md](model-lifecycle-regulations.md)。
 
 ## 5. Save As
 

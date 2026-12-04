@@ -196,7 +196,6 @@ void ExecutionModule::training_completed(const TrainingOutcome& result) {
         if (!error && has_weight && model->task == jocelin::config::ToolType::Od) {
             try {
                 const auto checkpoint = jocelin::checkpoint::inspect_checkpoint(weight_path);
-                model->classes = checkpoint.classes;
                 model->image_width = checkpoint.image_width;
                 model->image_height = checkpoint.image_height;
             } catch (const std::exception& failure) {
@@ -589,6 +588,8 @@ void ExecutionModule::start_training(
         const ProjectModel* parent = nullptr;
         const ProjectModel* resume_model = nullptr;
         const jocelin::model::ModelWeight* parent_training_weight = nullptr;
+        int inheritance_class_channels = 0;
+        jocelin::config::TransferPolicy transfer_policy = jocelin::config::TransferPolicy::LoadCompatible;
         if (launch.mode == "inherit" || launch.mode == "transfer") {
             parent = service.find_model(launch.model_id);
             if (!parent)
@@ -605,12 +606,16 @@ void ExecutionModule::start_training(
                 !QFileInfo::exists(QString::fromStdString(parent_training_weight->path)))
                 throw std::runtime_error(
                     "selected Task model has no available LibTorch training weight");
+            const bool trained_here = parent->creation_mode != jocelin::model::ModelCreationMode::Import;
+            const bool known_software_source = !parent->classes.empty() &&
+                (trained_here || parent->imported_from_software_training);
+            const bool same_class_space = service.training_class_space_matches(*parent);
             if (launch.mode == "inherit") {
-                if (parent->task != tool_type ||
+                if (!trained_here || !same_class_space || parent->task != tool_type ||
                     parent->model_index != task.model_index ||
                     parent->model_scale != model_scale)
                     throw std::runtime_error(
-                        "selected inheritance model task or architecture is incompatible");
+                        "inheritance requires a model trained in this project with the same specification and class space");
                 jocelin::config::AiConfig expected;
                 expected.tool_type = tool_type;
                 expected.model_index = task.model_index;
@@ -619,7 +624,12 @@ void ExecutionModule::start_training(
                 const auto metadata = jocelin::checkpoint::inspect_checkpoint(
                     parent_training_weight->path);
                 jocelin::checkpoint::require_matching_spec(metadata, expected);
+                inheritance_class_channels = metadata.num_classes;
                 legacy_domain = ErrorDomain::Unknown;
+            } else if (!known_software_source) {
+                transfer_policy = jocelin::config::TransferPolicy::ResetClassAndBoxOutputs;
+            } else if (!same_class_space) {
+                transfer_policy = jocelin::config::TransferPolicy::ResetClassOutput;
             }
         }
         jocelin::checkpoint::CheckpointMetadata resume_metadata;
@@ -680,9 +690,10 @@ void ExecutionModule::start_training(
         jocelin::config::WeightSource weight_source;
         if (launch.mode == "inherit")
             weight_source.mode = jocelin::config::WeightMode::Inheritance;
-        else if (launch.mode == "transfer")
+        else if (launch.mode == "transfer") {
             weight_source.mode = jocelin::config::WeightMode::Transfer;
-        else if (launch.mode == "resume")
+            weight_source.transfer_policy = transfer_policy;
+        } else if (launch.mode == "resume")
             weight_source.mode = jocelin::config::WeightMode::Resume;
         else {
             weight_source.mode = tool_type == jocelin::config::ToolType::Od
@@ -694,14 +705,12 @@ void ExecutionModule::start_training(
         } else if (parent_training_weight) {
             weight_source.path = parent_training_weight->path;
         }
-        std::optional<ProjectModel> od_resume_schema;
-        if (resume_model && tool_type == jocelin::config::ToolType::Od) {
-            od_resume_schema = *resume_model;
-            od_resume_schema->classes = resume_metadata.classes;
-        }
+        const auto job_classes = service.training_classes();
         auto request = service.build_training_request(
-            device.device, std::move(weight_source),
-            od_resume_schema ? &*od_resume_schema : resume_model);
+            device.device, std::move(weight_source), resume_model, &job_classes);
+        if (launch.mode == "inherit" && inheritance_class_channels != request.config.num_classes) {
+            throw std::runtime_error("inheritance weight output channels do not match the current class space");
+        }
         if (launch.mode == "resume" &&
             resume_metadata.num_classes != request.config.num_classes) {
             throw std::runtime_error(
@@ -735,8 +744,7 @@ void ExecutionModule::start_training(
             model.task = tool_type;
             model.model_index = task.model_index;
             model.model_scale = model_scale;
-            model.classes = tool_type == jocelin::config::ToolType::Od
-                ? request.classes : service.training_classes();
+            model.classes = job_classes;
             model.image_width = task.training.image_width;
             model.image_height = task.training.image_height;
             model.asset_directory = run_directory.toStdString();

@@ -3,6 +3,7 @@
 - Before proposing product or architecture changes, read `docs/project-overview.md`, `docs/ai_metadata.md` and the owning module documentation, plus Core `docs/project-overview.md` and `docs/trainer-build-and-weight-loading.md` for backend contracts. Read `README.md` for build and test rules. If present, also consult `.ai-bridge/project-context.md`, `.ai-bridge/decisions.md` and `.ai-bridge/current-handoff.md`. Current user decisions and owning design documents take precedence over handoff summaries.
 
 - For Qt annotation tool work, read `docs/annotation-tool-layering.md` before changing code. Tool definitions and gesture maintenance are task-independent; each Task composes its tools and owns target edits, undo history and validation. The document records the implemented boundary and behavior constraints.
+- For class numbering and annotation changes, follow [Class List rules](docs/annotation_spec.md#class-list-与类别编号). The Node's ordered list owns class indices, and list edits update affected annotations in the same operation. Follow [the model lifecycle rules](docs/model-lifecycle-regulations.md#继承学习与迁移学习) for model snapshots and cross-project class alignment. For shared fields, follow [the Core/Qt build boundary](../MyLibtorchLearning/docs/framework-regulations.md#core-与-qt-共享字段变更).
 - For Data node TIFF height image preview, follow [the Core and Qt display rules](docs/data-node-height-image-display.md).
 - In changed C++ code, every `if` branch uses braces. Spell out simple data types such as `int`, `bool`, `QPoint`, and `QImage` instead of using `auto`.
 
@@ -17,6 +18,6 @@
 
 ## Application ownership contract
 
-DeepLearningQT gives each TaskNode its own Core ModelList, Annotation and Inference. Result selection uses the owning Workflow/Node and model_id + weight_id. Dataset connection and cleanup rules are defined in [Studio's lifecycle guide](../MyDeepLearningQT/docs/inference-modelist-todo-guide.md).
+DeepLearningQT gives each TaskNode its own Core ModelList, Annotation and Inference. Result selection uses the owning Workflow/Node and model_id + weight_id. Dataset connection and cleanup rules are defined in [Studio's lifecycle regulations](../MyDeepLearningQT/docs/model-lifecycle-regulations.md).
 
 Read [.ai-bridge/project-context.md](.ai-bridge/project-context.md) for the contract map and [.ai-bridge/decisions.md](.ai-bridge/decisions.md) for stable ownership rules. These files describe the current system.

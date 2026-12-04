@@ -64,7 +64,7 @@ struct AnnotationImportPackage {
 class AnnotationClassResolver final {
 public:
     static std::vector<AnnotationClass> resolve(
-        const AnnotationDocument& document);
+        const AnnotationDocument& document, std::vector<int>& source_labels);
 };
 
 class AnnotationBindingMapper final {

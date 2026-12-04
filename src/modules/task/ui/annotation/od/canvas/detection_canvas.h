@@ -50,7 +50,7 @@ public:
 
     std::function<void()> selection_changed = [] {};
     std::function<void()> zoom_changed = [] {};
-    std::function<std::string()> request_class;
+    std::function<int()> request_class;
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -83,9 +83,9 @@ private:
 
     void update_cursor();
 
-    const AnnotationClass* find_class(const std::string& id) const;
+    const AnnotationClass* find_class(int label) const;
 
-    bool visible(const std::string& id) const;
+    bool visible(int label) const;
 
     int box_at(const QPointF& point) const;
 

@@ -56,9 +56,6 @@ struct DatasetConfig {
 struct AnnotationClass {
     // Stable semantic identity. It is never derived from vector position.
     std::string id;
-    // Pixel value written to segmentation masks. Reordering or renaming a
-    // class never changes this value.
-    int mask_value = 0;
     std::string name;
     std::string color;
     bool visible = true;
@@ -73,9 +70,7 @@ struct TaskSampleBinding {
     // Optional task-agnostic training exclusion mask. Non-zero pixels are
     // hidden from the network input and excluded from dense supervision.
     std::string training_mask_path;
-    // Stable AnnotationClass::id for classification. Segmentation masks use
-    // AnnotationClass::mask_value.
-    std::string class_id;
+    int class_label = -1;
     std::string split = "unassigned";
     std::string annotation_state = "unannotated";
     // Runtime diagnostics derived from Dataset binding and task checks.

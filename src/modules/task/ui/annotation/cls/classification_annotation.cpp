@@ -40,7 +40,7 @@ namespace {
 QVector<ResultPresentationItem> present_result(
     const jocelin::result::cls::ClsResult& result, const QStringList& class_names) {
     ResultPresentationItem item;
-    const int index = result.predicted_class - 1;
+    const int index = result.predicted_class;
     item.text = result.predicted_class == -1 ? QObject::tr("Unknown")
         : index >= 0 && index < class_names.size() ? class_names[index]
         : QObject::tr("Class %1").arg(result.predicted_class);
@@ -257,7 +257,38 @@ ClassificationAnnotationWidget::ClassificationAnnotationWidget(QWidget* parent, 
     classes_layout->addWidget(classes_hint);
     classes_layout->addWidget(empty_hint_);
     classes_layout->addWidget(classes_, 1);
+    auto* class_tools = new QHBoxLayout;
+    QToolButton* move_up = annotation_icon_button(classes_panel, class_tools,
+        "classificationMoveClassUpButton", "up", tr("Move class up"));
+    QToolButton* move_down = annotation_icon_button(classes_panel, class_tools,
+        "classificationMoveClassDownButton", "down", tr("Move class down"));
+    QToolButton* remove_class = annotation_icon_button(classes_panel, class_tools,
+        "classificationDeleteClassButton", "trash", tr("Delete class"));
+    classes_layout->addLayout(class_tools);
     classes_layout->addWidget(add_class);
+    const auto update_class_actions = [this, move_up, move_down, remove_class] {
+        const int row = classes_->currentRow();
+        move_up->setEnabled(class_move_requested && row > 0);
+        move_down->setEnabled(class_move_requested && row >= 0 && row + 1 < classes_->count());
+        remove_class->setEnabled(class_remove_requested && row >= 0);
+    };
+    connect(classes_, &QListWidget::currentRowChanged, this, update_class_actions);
+    update_class_actions();
+    const auto move_class = [this](int direction) {
+        const QListWidgetItem* item = classes_->currentItem();
+        if (item && class_move_requested) {
+            class_move_requested(item->data(Qt::UserRole).toString().toStdString(), direction);
+        }
+    };
+    connect(move_up, &QToolButton::clicked, this, [move_class] { move_class(-1); });
+    connect(move_down, &QToolButton::clicked, this, [move_class] { move_class(1); });
+    connect(remove_class, &QToolButton::clicked, this, [this] {
+        const QListWidgetItem* item = classes_->currentItem();
+        if (!item || !class_remove_requested) {
+            return;
+        }
+        class_remove_requested(item->data(Qt::UserRole).toString().toStdString());
+    });
     classes_layout->addWidget(assign_);
 
     QTabWidget* tabs = inspector ? inspector : new QTabWidget(splitter);

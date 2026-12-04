@@ -24,13 +24,13 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
-#include <QListWidget>
 #include <QMessageBox>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <filesystem>
+#include <set>
 #include <stdexcept>
 
 namespace studio {
@@ -215,20 +215,20 @@ void ModelActions::import_model(int node_id) {
         for (const auto& entry : object.value("classes").toArray()) {
             const auto value = entry.toObject();
             classes.push_back({value.value("id").toString().toStdString(),
-                value.value("name").toString().toStdString(), value.value("mask_value").toInt()});
+                value.value("name").toString().toStdString()});
         }
-        if (classes.empty() && !inference_package && (!detection || raw_weights)) {
-            classes = task_service.training_classes();
-        }
-        config.num_classes = static_cast<int>(classes.size());
+        std::set<std::string> class_ids;
+        std::set<std::string> class_names;
+        const bool manifest_has_class_space = !classes.empty() && std::all_of(classes.begin(), classes.end(),
+            [&](const auto& entry) {
+                return !entry.id.empty() && !entry.name.empty() &&
+                    class_ids.insert(entry.id).second && class_names.insert(entry.name).second;
+            });
+        config.num_classes = static_cast<int>(manifest_has_class_space ? classes.size() : task_service.binding().classes.size());
         if (inference_package && config.tool_type == jocelin::config::ToolType::Cls && classes.empty()) {
             throw std::runtime_error("OpenVINO classification model package requires classes");
         }
-        if (config.tool_type == jocelin::config::ToolType::Sg) {
-            config.num_classes = 1;
-            for (const auto& value : classes)
-                config.num_classes = std::max(config.num_classes, value.mask_value + 1);
-        }
+        const int declared_class_channels = config.num_classes;
         std::optional<jocelin::checkpoint::CheckpointMetadata> metadata;
         if (!inference_package) {
             try {
@@ -239,9 +239,6 @@ void ModelActions::import_model(int node_id) {
         }
         if (metadata) {
             config.tool_type = metadata->tool_type;
-            if (detection && config.tool_type == jocelin::config::ToolType::Od) {
-                classes = metadata->classes;
-            }
             config.model_index = metadata->model_index;
             config.model_scale = metadata->model_scale;
             config.image_width = metadata->image_width;
@@ -277,14 +274,9 @@ void ModelActions::import_model(int node_id) {
             QSpinBox* height = nullptr;
             QSpinBox* count = nullptr;
             QComboBox* canvas_size = nullptr;
-            QListWidget* class_order = nullptr;
             layout->addRow(tr("Target model"), spec);
             if (detection) {
-                if (classes.empty()) {
-                    throw std::runtime_error("add Task classes before importing an external OD state dictionary");
-                }
                 canvas_size = new QComboBox(&dialog);
-                class_order = new QListWidget(&dialog);
                 canvas_size->setObjectName("importOdCanvasSize");
                 for (const int size : {320, 640, 960}) {
                     canvas_size->addItem(tr("%1 × %1").arg(size), size);
@@ -292,37 +284,23 @@ void ModelActions::import_model(int node_id) {
                 const int selected_size = canvas_size->findData(config.image_width);
                 canvas_size->setCurrentIndex(selected_size >= 0 ? selected_size : 1);
                 layout->addRow(tr("Input size"), canvas_size);
-                class_order->setObjectName("importOdClassOrder");
-                class_order->setDragDropMode(QAbstractItemView::InternalMove);
-                for (int row = 0; row < config.num_classes; ++row) {
-                    const jocelin::model::ModelClass& cls = classes[row];
-                    QListWidgetItem* item = new QListWidgetItem(QString::fromStdString(cls.name), class_order);
-                    item->setData(Qt::UserRole, row);
-                    item->setToolTip(QString::fromStdString(cls.id));
-                    item->setCheckState(Qt::Checked);
-                }
-                QLabel* ordering_hint = new QLabel(
-                    tr("Check the output classes and drag them into channel order, starting at channel 0."), &dialog);
-                ordering_hint->setWordWrap(true);
-                layout->addRow(ordering_hint);
-                layout->addRow(tr("Output classes"), class_order);
             } else {
                 width = new QSpinBox(&dialog);
                 height = new QSpinBox(&dialog);
-                count = new QSpinBox(&dialog);
                 width->setObjectName("importImageWidth");
                 height->setObjectName("importImageHeight");
-                count->setObjectName("importClassCount");
                 width->setRange(1, task.task == "cls" ? 1024 : 65536);
                 height->setRange(1, task.task == "cls" ? 1024 : 65536);
-                count->setRange(1, 65536);
                 width->setValue(config.image_width);
                 height->setValue(config.image_height);
-                count->setValue(std::max(2, config.num_classes));
                 layout->addRow(tr("Input width"), width);
                 layout->addRow(tr("Input height"), height);
-                layout->addRow(task.task == "sg" ? tr("Output classes (including background)") : tr("Output classes"), count);
             }
+            count = new QSpinBox(&dialog);
+            count->setObjectName("importClassCount");
+            count->setRange(detection ? 1 : 2, task.task == "sg" ? 256 : 65536);
+            count->setValue(std::max(2, config.num_classes));
+            layout->addRow(task.task == "sg" ? tr("Output classes (including background)") : tr("Output classes"), count);
             QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
             layout->addRow(buttons);
             connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -334,20 +312,11 @@ void ModelActions::import_model(int node_id) {
             config.model_scale = jocelin::config::model_scale_from_string(spec->currentData(Qt::UserRole + 1).toString().toStdString());
             if (detection) {
                 config.image_width = config.image_height = canvas_size->currentData().toInt();
-                std::vector<jocelin::model::ModelClass> ordered;
-                for (int row = 0; row < class_order->count(); ++row) {
-                    const QListWidgetItem* item = class_order->item(row);
-                    if (item->checkState() == Qt::Checked) {
-                        ordered.push_back(classes.at(item->data(Qt::UserRole).toInt()));
-                    }
-                }
-                classes = std::move(ordered);
-                config.num_classes = static_cast<int>(classes.size());
             } else {
                 config.image_width = width->value();
                 config.image_height = height->value();
-                config.num_classes = count->value();
             }
+            config.num_classes = count->value();
         }
         config.normalize = metadata ? metadata->normalize : task_service.binding().preprocessing.normalize;
         const auto imported_task = jocelin::config::to_string(config.tool_type);
@@ -355,9 +324,6 @@ void ModelActions::import_model(int node_id) {
             throw std::runtime_error("imported model belongs to a different task repository");
         if (!supports_model_spec(imported_task, config.model_index, jocelin::config::to_string(config.model_scale)))
             throw std::runtime_error("imported model spec is not registered for this task");
-        if (detection && classes.empty()) {
-            throw std::runtime_error("OD import requires an ordered class table");
-        }
         const QString stamp = QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmsszzz");
         const QString asset_directory = QDir(project_.node_models_directory(node_id))
             .filePath("imported/" + stamp);
@@ -380,19 +346,11 @@ void ModelActions::import_model(int node_id) {
         model.metric = object.value("metric").toDouble(0.0);
         model.creation_mode = jocelin::model::ModelCreationMode::Import;
         model.training_status = jocelin::model::ModelTrainingStatus::Imported;
-        if (detection) {
+        const bool software_package = manifest_spec && manifest_has_class_space &&
+            object.value("software_trained").toBool() && declared_class_channels == config.num_classes;
+        model.imported_from_software_training = software_package;
+        if (software_package) {
             model.classes = std::move(classes);
-        } else {
-            const int last_class = config.tool_type == jocelin::config::ToolType::Cls
-                ? config.num_classes : config.num_classes - 1;
-            for (int label = 1; label <= last_class; ++label) {
-                const auto found = config.tool_type == jocelin::config::ToolType::Cls
-                    ? (label <= static_cast<int>(classes.size()) ? classes.begin() + label - 1 : classes.end())
-                    : std::find_if(classes.begin(), classes.end(),
-                        [label](const auto& value) { return value.mask_value == label; });
-                model.classes.push_back(found != classes.end() ? *found : jocelin::model::ModelClass{
-                    "imported_" + std::to_string(label), "Class " + std::to_string(label), label});
-            }
         }
         for (const auto& weight : import_weights) {
             const QFileInfo source_info(weight.source_path);
@@ -411,8 +369,7 @@ void ModelActions::import_model(int node_id) {
             if (native) {
                 legacy_domain = ErrorDomain::Core;
                 const auto report = jocelin::model::import_model_weights(
-                    config, weight.source_path.toStdString(), destination.toStdString(),
-                    detection ? model.classes : std::vector<jocelin::model::ModelClass>{});
+                    config, weight.source_path.toStdString(), destination.toStdString());
                 legacy_domain = ErrorDomain::Unknown;
                 QFile report_file(QDir(asset_directory).filePath(QString::fromStdString(weight.id) + "-load-report.txt"));
                 if (!report_file.open(QIODevice::WriteOnly | QIODevice::Text))
@@ -486,8 +443,7 @@ void ModelActions::export_model(int node_id, const QString& model_id) {
         for (const auto& value : model->classes)
             classes.append(QJsonObject{
                 {"id", QString::fromStdString(value.id)},
-                {"name", QString::fromStdString(value.name)},
-                {"mask_value", value.mask_value}});
+                {"name", QString::fromStdString(value.name)}});
         QJsonArray weights;
         for (const auto& weight : model->weights) {
             const QFileInfo source(QString::fromStdString(weight.path));
@@ -534,6 +490,8 @@ void ModelActions::export_model(int node_id, const QString& model_id) {
             {"image_width", model->image_width},
             {"image_height", model->image_height},
             {"classes", classes},
+            {"software_trained", model->creation_mode != jocelin::model::ModelCreationMode::Import ||
+                model->imported_from_software_training},
             {"metric_name", QString::fromStdString(model->metric_name)},
             {"metric", model->metric},
             {"weights", weights}});

@@ -44,7 +44,7 @@ SegmentationClasses::SegmentationClasses(QTabWidget* inspector, SegmentationAnno
     connect(list(), &QListWidget::currentItemChanged, this, [this, canvas, lock, up, down] {
         const AnnotationClass* selected = selected_class();
         const bool locked = selected && selected->locked;
-        canvas->set_class_value(selected ? selected->mask_value : 0);
+        canvas->set_class_value(selected ? list()->currentRow() : 0);
         canvas->set_editing_enabled(!locked);
         const QSignalBlocker blocker(lock);
         lock->setChecked(locked);
@@ -54,7 +54,7 @@ SegmentationClasses::SegmentationClasses(QTabWidget* inspector, SegmentationAnno
     });
     canvas->class_picked = [this](int value) {
         const AnnotationClass* schema = service_
-            ? find_annotation_class_by_mask(service_->binding(), value) : nullptr;
+            ? find_annotation_class_by_label(service_->binding(), value) : nullptr;
         if (!schema) {
             return;
         }
@@ -68,8 +68,7 @@ SegmentationClasses::SegmentationClasses(QTabWidget* inspector, SegmentationAnno
     };
     canvas->choose_class = [this] {
         const std::string id = choose_class ? choose_class() : std::string{};
-        const AnnotationClass* schema = service_ ? find_annotation_class(service_->binding(), id) : nullptr;
-        return schema ? schema->mask_value : 0;
+        return service_ ? std::max(0, annotation_class_label(service_->binding(), id)) : 0;
     };
     panel_->add_class = [this](const QString& name) {
         const AnnotationClass* selected = selected_class();
@@ -89,7 +88,7 @@ SegmentationClasses::SegmentationClasses(QTabWidget* inspector, SegmentationAnno
     };
     panel_->removal_message = [this](const std::string& id) {
         const AnnotationClass* schema = find_annotation_class(service_->binding(), id);
-        const int value = schema->mask_value;
+        const int value = annotation_class_label(service_->binding(), id);
         const std::vector<TaskSampleBinding>& samples = service_->binding().samples;
         const int affected = static_cast<int>(std::count_if(samples.begin(), samples.end(),
             [value](const TaskSampleBinding& sample) { return has_class_pixels(sample, value); }));
@@ -97,19 +96,21 @@ SegmentationClasses::SegmentationClasses(QTabWidget* inspector, SegmentationAnno
             .arg(QString::fromStdString(schema->name)).arg(affected) : QString{};
     };
     panel_->remove_class = [this, canvas](const std::string& id) {
-        const int value = find_annotation_class(service_->binding(), id)->mask_value;
-        service_->remove_class(id);
-        canvas->remove_class_pixels(value);
+        const std::vector<int> labels = service_->remove_class(id);
+        canvas->remap_class_labels(labels);
         refresh({});
         editor_->refresh_samples(service_->binding().samples, {});
         if (changed) {
             changed();
         }
     };
-    const auto move = [this](int direction) {
+    const auto move = [this, canvas](int direction) {
         if (const AnnotationClass* schema = selected_class()) {
             const std::string id = schema->id;
-            service_->move_class(id, direction);
+            const std::vector<int> labels = service_->move_class(id, direction);
+            if (!labels.empty()) {
+                canvas->remap_class_labels(labels);
+            }
             refresh(id);
             if (changed) {
                 changed();
@@ -169,14 +170,16 @@ void SegmentationClasses::refresh(const std::string& selected) {
         list()->clear();
         new QListWidgetItem(tr("No class selected"), list());
         if (service_ && service_->task().task == "sg") {
-            for (const AnnotationClass& schema : service_->binding().classes) {
+            const auto& classes = service_->binding().classes;
+            for (int label = 1; label < static_cast<int>(classes.size()); ++label) {
+                const AnnotationClass& schema = classes[label];
                 QColor color(QString::fromStdString(schema.color));
                 if (!color.isValid()) {
-                    color = QColor(QString::fromStdString(default_class_color(schema.mask_value)));
+                    color = QColor(QString::fromStdString(default_class_color(label)));
                 }
-                colors.insert(schema.mask_value, color);
+                colors.insert(label, color);
                 if (!schema.visible) {
-                    hidden.insert(schema.mask_value);
+                    hidden.insert(label);
                 }
                 const QString id = QString::fromStdString(schema.id);
                 const QString name = QString::fromStdString(schema.name);
@@ -186,7 +189,7 @@ void SegmentationClasses::refresh(const std::string& selected) {
                 item->setData(AnnotationClassesPanel::NameRole, name);
                 item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
                 item->setCheckState(schema.visible ? Qt::Checked : Qt::Unchecked);
-                item->setToolTip(tr("Stable class ID: %1\nMask value: %2").arg(id).arg(schema.mask_value));
+                item->setToolTip(tr("Stable class ID: %1\nMask value: %2").arg(id).arg(label));
                 if (schema.id == selected) {
                     row = list()->row(item);
                 }

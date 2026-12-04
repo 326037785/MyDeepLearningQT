@@ -398,6 +398,35 @@ QWidget* TaskWorkspace::build_annotation_page() {
         }
         domain_changed();
     };
+    classification_->class_move_requested = [this, classification_classes](const std::string& id, int direction) {
+        if (!service_ || service_->move_class(id, direction).empty()) {
+            return;
+        }
+        refresh_annotation();
+        classification_classes->setCurrentRow(annotation_class_label(service_->binding(), id));
+        domain_changed();
+    };
+    classification_->class_remove_requested = [this](const std::string& id) {
+        if (!service_) {
+            return;
+        }
+        const auto& binding = service_->binding();
+        const int label = annotation_class_label(binding, id);
+        if (label < 0) {
+            return;
+        }
+        const bool used = std::any_of(binding.samples.begin(), binding.samples.end(),
+            [label](const TaskSampleBinding& sample) { return sample.class_label == label; });
+        if (used && QMessageBox::question(this, tr("Delete class"),
+                tr("Delete “%1” and its labels from all samples?")
+                    .arg(QString::fromStdString(binding.classes[label].name)),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
+            return;
+        }
+        service_->remove_class(id);
+        refresh_annotation();
+        domain_changed();
+    };
     classification_->class_add_requested = [this](const QString& name) -> std::vector<AnnotationClass> {
         if (!service_) {
             return {};
@@ -580,14 +609,7 @@ void TaskWorkspace::refresh_annotation() {
             class_names.push_back(QString::fromStdString(value.name));
         }
         for (const auto& sample : service_->binding().samples) {
-            int label = -1;
-            for (int index = 0; index < static_cast<int>(classes.size()); ++index) {
-                if (classes[static_cast<size_t>(index)].id == sample.class_id) {
-                    label = index;
-                    break;
-                }
-            }
-            labels.push_back(label);
+            labels.push_back(sample.class_label);
         }
         classification_->set_dataset(
             service_->binding().samples,
@@ -630,7 +652,7 @@ void TaskWorkspace::refresh_inference_result() {
         for (const jocelin::model::ModelClass& value : model->classes) {
             const QString name = QString::fromStdString(value.name);
             classes.push_back(name);
-            segmentation_class_names.insert(value.mask_value, name);
+            segmentation_class_names.insert(classes.size() - 1, name);
         }
     }
     if (model && service_) {

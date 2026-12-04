@@ -12,6 +12,7 @@
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <array>
 #include <set>
 #include <stdexcept>
 
@@ -98,19 +99,17 @@ std::vector<AnnotationCategoryRecord> read_classes_txt(
     return result;
 }
 
-int maximum_mask_value(const QString& path) {
+void collect_mask_labels(const QString& path, std::array<bool, 256>& present) {
     const QImage source(path);
     if (source.isNull())
         throw std::runtime_error(
             ("cannot read segmentation mask: " + path).toStdString());
     const QImage labels = source.convertToFormat(QImage::Format_Grayscale8);
-    int maximum = 0;
     for (int y = 0; y < labels.height(); ++y) {
         const uchar* row = labels.constScanLine(y);
         for (int x = 0; x < labels.width(); ++x)
-            maximum = std::max(maximum, static_cast<int>(row[x]));
+            present[row[x]] = true;
     }
-    return maximum;
 }
 
 class DenseMaskCodec final : public IAnnotationCodec {
@@ -205,18 +204,20 @@ AnnotationDocument AnnotationCodecRegistry::read_auto(
 }
 
 std::vector<AnnotationClass> AnnotationClassResolver::resolve(
-    const AnnotationDocument& document)
+    const AnnotationDocument& document, std::vector<int>& source_labels)
 {
     std::vector<AnnotationCategoryRecord> categories = document.categories;
     if (categories.empty()) {
-        int maximum = 0;
+        std::array<bool, 256> present{};
         for (const auto& sample : document.samples) {
-            if (sample.mask_path.isEmpty()) continue;
-            maximum = std::max(
-                maximum, maximum_mask_value(sample.mask_path));
+            if (!sample.mask_path.isEmpty()) {
+                collect_mask_labels(sample.mask_path, present);
+            }
         }
-        categories.reserve(static_cast<size_t>(maximum));
-        for (int value = 1; value <= maximum; ++value) {
+        for (int value = 1; value < static_cast<int>(present.size()); ++value) {
+            if (!present[value]) {
+                continue;
+            }
             categories.push_back({
                 QStringLiteral("class-%1").arg(value),
                 value,
@@ -225,9 +226,11 @@ std::vector<AnnotationClass> AnnotationClassResolver::resolve(
     }
 
     std::set<int> mask_values;
-    std::set<std::string> class_ids;
-    std::vector<AnnotationClass> result;
-    result.reserve(categories.size());
+    std::set<std::string> class_ids{"background"};
+    std::vector<AnnotationClass> result{{"background", "background", "#000000", true, true}};
+    result.reserve(categories.size() + 1);
+    source_labels.assign(256, -1);
+    source_labels[0] = 0;
     for (const auto& category : categories) {
         if (category.mask_value < 1 || category.mask_value > 255)
             throw std::runtime_error(
@@ -241,11 +244,12 @@ std::vector<AnnotationClass> AnnotationClassResolver::resolve(
         const QString name = category.name.trimmed().isEmpty()
             ? QStringLiteral("Class %1").arg(category.mask_value)
             : category.name.trimmed();
+        const int class_label = static_cast<int>(result.size());
+        source_labels[category.mask_value] = class_label;
         result.push_back({
             id,
-            category.mask_value,
             name.toStdString(),
-            default_class_color(category.mask_value),
+            default_class_color(class_label),
             true,
             false});
     }
@@ -261,7 +265,8 @@ AnnotationImportPackage AnnotationBindingMapper::map(
     result.warnings = document.warnings;
     result.dataset.directory = document.source_root.toStdString();
     result.dataset.bucket_capacity = std::max(1, document.bucket_capacity);
-    result.binding.classes = AnnotationClassResolver::resolve(document);
+    std::vector<int> source_labels;
+    result.binding.classes = AnnotationClassResolver::resolve(document, source_labels);
 
     for (const auto& imported : document.samples) {
         std::vector<std::string> image_paths;
@@ -281,7 +286,7 @@ AnnotationImportPackage AnnotationBindingMapper::map(
         sample.image_paths = std::move(image_paths);
         sample.selected = true;
         sample.split = normalized_split(imported.split.toStdString());
-        import_segmentation_annotation(result.binding.classes, sample, imported.mask_path.isEmpty() ? QString{} : canonical_path(imported.mask_path));
+        import_segmentation_annotation(result.binding.classes, sample, imported.mask_path.isEmpty() ? QString{} : canonical_path(imported.mask_path), source_labels);
         result.binding.samples.push_back(std::move(sample));
     }
     if (result.dataset.items.empty())

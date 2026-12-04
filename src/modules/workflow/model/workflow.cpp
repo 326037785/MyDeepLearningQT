@@ -25,6 +25,9 @@ TaskNodeConfig task_config_for(const std::string& task) {
         throw std::invalid_argument("task module has no supported model configuration");
     TaskNodeConfig config;
     config.task = task;
+    if (task == "sg") {
+        config.dataset_binding.classes.push_back({"background", "background", "#000000", true, true});
+    }
     config.model_index = model->index;
     config.model_scale = model->scale;
     const bool detection = task == "od";

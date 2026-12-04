@@ -814,7 +814,8 @@ void InferenceWorkspace::update_command_presentation() {
     const bool show_batch_size = !od_filter_ || !weight || weight->format == jocelin::config::WeightType::LibTorch;
     batch_label_->setVisible(show_batch_size);
     batch_size_->setVisible(show_batch_size);
-    const bool available = compute && weight && inference_weight_available(*weight, compute->device);
+    const bool class_space_matches = checked_model && service_->inference_class_space_matches(*checked_model);
+    const bool available = compute && weight && class_space_matches && inference_weight_available(*weight, compute->device);
     QString checked_label;
     if (checked_model) {
         checked_label = tr("%1 · %2").arg(QString::fromStdString(checked_model->name), checked.front().second);
@@ -832,6 +833,8 @@ void InferenceWorkspace::update_command_presentation() {
         start_->setToolTip(tr("Check exactly one Weight branch to run inference."));
     } else if (!compute) {
         start_->setToolTip(tr("Select an available CPU or GPU device."));
+    } else if (!class_space_matches) {
+        start_->setToolTip(tr("The model categories must match the current Task."));
     } else if (!available) {
         start_->setToolTip(tr("The checked Weight branch requires its asset files and a compatible device and runtime."));
     } else {

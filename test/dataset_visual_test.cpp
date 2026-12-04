@@ -132,7 +132,7 @@ int main(int argc, char** argv) {
         "presentation-sample",
         {directory.filePath("images/segment.png").toStdString(),
          directory.filePath("results/segment_heatmap.png").toStdString()},
-        true, {}, {}, {}, "unassigned", "unannotated", {}};
+        true, {}, {}, -1, "unassigned", "unannotated", {}};
     const QString presentation_tooltip = studio::sample_image_tooltip(
         studio::image_display_name(0, presentation_sample),
         presentation_sample,
@@ -150,7 +150,7 @@ int main(int argc, char** argv) {
     annotation_sample.image_paths = {
         directory.filePath("images/segment.png").toStdString()};
     annotation_sample.selected = true;
-    studio::import_segmentation_annotation({{"foreground", 1, "foreground", "#1F8A9E", true, false}},
+    studio::import_segmentation_annotation({{"background", "background", "#000000", true, true}, {"foreground", "foreground", "#1F8A9E", true, false}},
         annotation_sample, directory.filePath("masks/segment.png"));
     annotation_sample.split = "train";
     annotation_sample.annotation_state = "annotated";
@@ -196,8 +196,8 @@ int main(int argc, char** argv) {
         other_region.region.vRun.emplace_back(row, 45, 50, 2);
     }
     prediction.components.push_back(other_region);
-    const std::vector<jocelin::model::ModelClass> color_model_classes{{"road-id", "road", 1}};
-    std::vector<studio::AnnotationClass> color_task_classes{{"road-id", 1, "renamed", "#123456", true, false}};
+    const std::vector<jocelin::model::ModelClass> color_model_classes{{"background", "background"}, {"road-id", "road"}};
+    std::vector<studio::AnnotationClass> color_task_classes{{"background", "background", "#000000", true, true}, {"road-id", "road", "#123456", true, false}};
     const QImage custom_prediction = studio::prediction_overlay_from_result(
         prediction, color_model_classes, color_task_classes);
     if (custom_prediction.pixelColor(6, 5) != QColor("#123456") ||
@@ -205,13 +205,13 @@ int main(int argc, char** argv) {
         custom_prediction.pixelColor(51, 21).alpha() != 0) {
         return 113;
     }
-    color_task_classes.front().color = "#000000";
+    color_task_classes[1].color = "#000000";
     const QImage black_prediction = studio::prediction_overlay_from_result(
         prediction, color_model_classes, color_task_classes);
     if (black_prediction.pixelColor(6, 5) != QColor(Qt::black)) {
         return 114;
     }
-    color_task_classes.front().id = "different-class";
+    color_task_classes[1].name = "different-class";
     if (studio::prediction_overlay_from_result(prediction, color_model_classes, color_task_classes) !=
         studio::prediction_overlay_from_result(prediction)) {
         return 115;
@@ -414,7 +414,7 @@ int main(int argc, char** argv) {
             "late-sample",
             {directory.filePath(
                 "late-import/connected-after-import.jpg").toStdString()},
-            true, {}, {}, {}, "unassigned", "unannotated", {}}});
+            true, {}, {}, -1, "unassigned", "unannotated", {}}});
     no_class_annotation.show();
     QApplication::processEvents();
     auto* no_class_list = no_class_annotation.findChild<QListWidget*>("annotationImageList");
@@ -546,21 +546,21 @@ int main(int argc, char** argv) {
         {studio::TaskSampleBinding{
              "classification-sample-1",
              {directory.filePath("images/segment.png").toStdString()},
-             true, {}, {}, {}, "unassigned", "unannotated", {}},
+             true, {}, {}, -1, "unassigned", "unannotated", {}},
          studio::TaskSampleBinding{
              "classification-sample-2",
              {directory.filePath("results/segment_heatmap.png").toStdString()},
-             true, {}, {}, "dog", "unassigned", "annotated", {}},
+             true, {}, {}, 1, "unassigned", "annotated", {}},
          studio::TaskSampleBinding{
              "classification-sample-3",
              {directory.filePath("images/segment.png").toStdString()},
-             true, {}, {}, {}, "unassigned", "unannotated", {}}},
+             true, {}, {}, -1, "unassigned", "unannotated", {}}},
         {"cat", "dog"},
         {-1, 1, -1});
     studio::InferenceResultSet classification_results;
     jocelin::result::cls::ClsResult class_prediction;
     class_prediction.image_path = directory.filePath("images/segment.png").toStdString();
-    class_prediction.predicted_class = 2;
+    class_prediction.predicted_class = 1;
     class_prediction.confidence = 0.91;
     class_prediction.heatmap_path = directory.filePath("results/segment_heatmap.png").toStdString();
     classification_results.samples.push_back({"classification-sample-1", class_prediction});
@@ -727,8 +727,8 @@ int main(int argc, char** argv) {
 
     classification.class_add_requested = [](const QString& name) {
         return std::vector<studio::AnnotationClass>{
-            {"cat", 0, "cat", "#123456"}, {"dog", 0, "dog", "#456789"},
-            {"new-class", 0, name.toStdString(), "#789123"}};
+            {"cat", "cat", "#123456"}, {"dog", "dog", "#456789"},
+            {"new-class", name.toStdString(), "#789123"}};
     };
     classification_classes->setCurrentRow(-1);
     QTimer::singleShot(0, [] {

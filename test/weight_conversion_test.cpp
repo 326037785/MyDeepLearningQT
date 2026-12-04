@@ -191,7 +191,7 @@ int main(int argc, char** argv) try {
             }
             torch::serialize::OutputArchive archive;
             network->save(archive);
-            jocelin::checkpoint::write_training_metadata(archive, config, 0, {}, {}, {});
+            jocelin::checkpoint::write_training_metadata(archive, config, 0, {}, {});
             std::ofstream stream(std::filesystem::u8path(checkpoint.toStdString()), std::ios::binary);
             require(stream.is_open(), "cannot create checkpoint");
             archive.save_to(stream);
@@ -206,11 +206,12 @@ int main(int argc, char** argv) try {
         model.image_width = config.image_width;
         model.image_height = config.image_height;
         model.asset_directory = model_directory.toStdString();
+        studio::TaskWorkspaceService service(graph, node);
+        service.add_class("One");
         if (classification) {
-            model.classes = {{"one", "One", 0}, {"two", "Two", 0}};
-        } else {
-            model.classes = {{"one", "One", 1}};
+            service.add_class("Two");
         }
+        model.classes = service.training_classes();
         jocelin::model::ModelWeight source;
         source.id = "libtorch_fp32";
         source.path = checkpoint.toStdString();
@@ -231,7 +232,6 @@ int main(int argc, char** argv) try {
             unsupported_openvino->click();
             require(!unavailable->isEnabled(), "unsupported model offered OpenVINO conversion");
         }
-        studio::TaskWorkspaceService service(graph, node);
         const studio::ProjectModel added = service.add_model(model);
         const QString model_id = QString::fromStdString(added.id);
         project.mark_active_dirty();

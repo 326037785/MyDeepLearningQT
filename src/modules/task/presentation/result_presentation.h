@@ -26,15 +26,16 @@ inline QImage prediction_overlay_from_result(
         }
     }
     QHash<int, QRgb> colors;
-    for (const jocelin::model::ModelClass& model_class : model_classes) {
+    for (int label = 0; label < static_cast<int>(model_classes.size()); ++label) {
+        const auto& model_class = model_classes[label];
         const auto found = std::find_if(task_classes.begin(), task_classes.end(),
-            [&model_class](const AnnotationClass& task_class) { return task_class.id == model_class.id; });
+            [&model_class](const AnnotationClass& task_class) { return task_class.name == model_class.name; });
         if (found == task_classes.end()) {
             continue;
         }
         const QColor selected(QString::fromStdString(found->color));
         if (selected.isValid()) {
-            colors.insert(model_class.mask_value, selected.rgba());
+            colors.insert(label, selected.rgba());
         }
     }
     for (const jocelin::result::sg::SgResult::Component& component : result.components) {

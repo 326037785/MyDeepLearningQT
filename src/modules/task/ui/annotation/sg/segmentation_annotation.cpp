@@ -86,14 +86,12 @@ QVector<ResultPresentationItem> present_result(
     return items;
 }
 
-void clear_class_pixels(QImage& mask, int mask_value) {
+void remap_mask_labels(QImage& mask, const std::vector<int>& labels) {
     for (int y = 0; y < mask.height(); ++y) {
-        const uchar* row = mask.constScanLine(y);
-        if (std::find(row, row + mask.width(), mask_value) == row + mask.width()) {
-            continue;
-        }
         uchar* pixels = mask.scanLine(y);
-        std::replace(pixels, pixels + mask.width(), static_cast<uchar>(mask_value), uchar{0});
+        for (int x = 0; x < mask.width(); ++x) {
+            pixels[x] = static_cast<uchar>(std::max(0, labels.at(pixels[x])));
+        }
     }
 }
 
@@ -103,9 +101,9 @@ public:
         : canvas_(canvas), before_(std::move(before)), after_(std::move(after)) {}
     void undo() override { canvas_->apply_mask(before_, true); }
     void redo() override { canvas_->apply_mask(after_, true); }
-    void remove_class_pixels(int mask_value) {
-        clear_class_pixels(before_, mask_value);
-        clear_class_pixels(after_, mask_value);
+    void remap_class_labels(const std::vector<int>& labels) {
+        remap_mask_labels(before_, labels);
+        remap_mask_labels(after_, labels);
     }
 private:
     MaskCanvas* canvas_;
@@ -392,7 +390,7 @@ void MaskCanvas::set_class_display(const QHash<int, QColor>& colors, const QSet<
     update();
 }
 
-void MaskCanvas::remove_class_pixels(int mask_value) {
+void MaskCanvas::remap_class_labels(const std::vector<int>& labels) {
     clear_transform_edit();
     if (interaction_.painting() && !stroke_before_.isNull()) {
         mask_ = stroke_before_;
@@ -404,10 +402,10 @@ void MaskCanvas::remove_class_pixels(int mask_value) {
         // This stack contains only commands created by finish_edit().
         auto* command = const_cast<MaskCommand*>(
             static_cast<const MaskCommand*>(undo_stack_->command(index)));
-        command->remove_class_pixels(mask_value);
+        command->remap_class_labels(labels);
     }
-    clear_class_pixels(mask_, mask_value);
-    clear_class_pixels(saved_mask_, mask_value);
+    remap_mask_labels(mask_, labels);
+    remap_mask_labels(saved_mask_, labels);
     rebuild_overlay();
     update();
     if (polygon_active_changed) {

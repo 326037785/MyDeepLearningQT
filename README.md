@@ -84,7 +84,7 @@ edge. Confirmed DataNode deletion/replacement clears samples and Inference only
 for currently connected Tasks. Task settings, classes, ModelList and weights
 remain. References save successfully before Node files are removed.
 
-The usage rules are in [ModelList and Inference guide](docs/inference-modelist-todo-guide.md).
+The usage rules are in [ModelList and Inference regulations](docs/model-lifecycle-regulations.md).
 Project and persistence definitions are in [project_spec.md](docs/project_spec.md).
 AI bridge entry points are in [.ai-bridge/project-context.md](.ai-bridge/project-context.md).
 

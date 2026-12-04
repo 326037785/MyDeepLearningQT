@@ -38,7 +38,7 @@ void require_exact_fields(
         const bool real = name == "training_loss" || name == "metric";
         const bool integer = name == "next_number" || name == "number" || name == "model_index" ||
             name == "image_width" || name == "image_height" || name == "completed_epochs" ||
-            name == "best_epoch" || name == "onnx_opset" || name == "mask_value";
+            name == "best_epoch" || name == "onnx_opset";
         if ((array && !value.isArray()) ||
             ((real || integer) && (!value.isDouble() || !std::isfinite(value.toDouble()))) ||
             (integer && (std::floor(value.toDouble()) != value.toDouble() ||
@@ -126,7 +126,8 @@ jocelin::model::ModelList ModelListStorage::load(
         for (const auto value : root.value("models").toArray()) {
             if (!value.isObject())
                 throw std::runtime_error("invalid Task model entry");
-            const auto object = value.toObject();
+            auto object = value.toObject();
+            const bool imported_from_software_training = object.take("imported_from_software_training").toBool();
             require_exact_fields(
                 object,
                 {"id", "number", "name", "training_run_id", "created_at",
@@ -202,6 +203,7 @@ jocelin::model::ModelList ModelListStorage::load(
             }
             model.creation_mode = jocelin::model::model_creation_mode_from_string(
                 object.value("creation_mode").toString().toStdString());
+            model.imported_from_software_training = imported_from_software_training;
             model.training_status = jocelin::model::model_training_status_from_string(
                 object.value("training_status").toString().toStdString());
             model.completed_epochs = object.value("completed_epochs").toInt();
@@ -230,13 +232,11 @@ jocelin::model::ModelList ModelListStorage::load(
                 if (!class_value.isObject())
                     throw std::runtime_error("invalid Task model class entry");
                 const auto class_object = class_value.toObject();
-                require_exact_fields(class_object, {"id", "name", "mask_value"}, "Task model class");
+                require_exact_fields(class_object, {"id", "name"}, "Task model class");
                 jocelin::model::ModelClass item{
                     class_object.value("id").toString().toStdString(),
-                    class_object.value("name").toString().toStdString(),
-                    class_object.value("mask_value").toInt()};
-                if (item.id.empty() || item.name.empty() ||
-                    (model.task == jocelin::config::ToolType::Sg && item.mask_value <= 0))
+                    class_object.value("name").toString().toStdString()};
+                if (item.id.empty() || item.name.empty())
                     throw std::runtime_error("Task model class metadata is invalid");
                 model.classes.push_back(std::move(item));
             }
@@ -266,8 +266,7 @@ QByteArray ModelListStorage::serialize(
         for (const auto& value : model.classes)
             classes.append(QJsonObject{
                 {"id", QString::fromStdString(value.id)},
-                {"name", QString::fromStdString(value.name)},
-                {"mask_value", value.mask_value}});
+                {"name", QString::fromStdString(value.name)}});
         QJsonArray weights;
         for (const auto& weight : model.weights) {
             QJsonArray supported_devices;
@@ -317,6 +316,7 @@ QByteArray ModelListStorage::serialize(
             {"metric_name", QString::fromStdString(model.metric_name)},
             {"metric", model.metric},
             {"creation_mode", QString::fromStdString(jocelin::model::to_string(model.creation_mode))},
+            {"imported_from_software_training", model.imported_from_software_training},
             {"training_status", QString::fromStdString(jocelin::model::to_string(model.training_status))},
             {"parent_model_id", QString::fromStdString(model.parent_model_id)}});
     }

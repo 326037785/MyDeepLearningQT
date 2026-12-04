@@ -14,7 +14,7 @@ TaskWorkspaceService builds AiMetaData from the current TaskNode binding. Core r
 - sample selection, split and split mode;
 - annotation state and sample identity.
 
-SG annotation uses Core Regions. CL annotation references a stable class_id in Qt and becomes a Core class_label at the consumption boundary.
+The TaskNode's ordered Class List defines the numeric labels stored in image annotations, Region runs and boxes. Qt updates those labels when the list changes and puts them in the appropriate Core target fields. Core receives numeric class indices in the execution contract. See the [Class List rules](annotation_spec.md#class-list-与类别编号).
 
 A segmentation mask or canvas QImage is converted into AiMetaData::regions. A training exclusion mask becomes AiMetaData::mask. image_paths contains input image paths only.
 
@@ -46,4 +46,4 @@ Annotation has two states: Unannotated and Annotated. Classification requires a 
 
 Core owns task geometry, result filtering, metric computation and mask rendering. Qt owns image loading, editing interaction, persistence and presentation.
 
-Identity and ownership are defined in [node_identity.md](node_identity.md). Annotation rules are in [annotation_spec.md](annotation_spec.md). Lifecycle and result selection are in [inference-modelist-todo-guide.md](inference-modelist-todo-guide.md).
+Identity and ownership are defined in [node_identity.md](node_identity.md). Annotation rules are in [annotation_spec.md](annotation_spec.md). Lifecycle and result selection are in [model-lifecycle-regulations.md](model-lifecycle-regulations.md).

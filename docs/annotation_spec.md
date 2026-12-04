@@ -13,15 +13,49 @@ Qt 标注工具的定义、维护与 Task 组装遵循[工具分层与迁移契�
 | workflow_id + node_id + sample_id | Annotation 在 Project 中的定位坐标。 |
 | Task 类型 | 由 TaskNode 配置决定。cls 对应 classification，sg 对应 semantic_segmentation，od 对应 object_detection。 |
 | annotation_state | 标注有效性。JSON 值为 unannotated 或 annotated。 |
-| Classification target | 引用稳定 class_id。 |
-| Semantic Segmentation target | Core 的 `vector<Region>`，Region 保存前景 runs。 |
-| Object Detection target | Core 的 `vector<BboxComp>`，每个框引用稳定 class_id，并保存原图像素坐标下的中心、宽、高。 |
+| Classification target | 图像的数值类别编号 `class_label`。 |
+| Semantic Segmentation target | Core 的 `vector<Region>`，各 run 的 label 是类别编号。 |
+| Object Detection target | 每个框存数值类别编号 `class_label`，以及原图像素坐标下的中心、宽、高。 |
+
+### Class List 与类别编号
+
+每个 TaskNode 持有一份有序的 Class List。列表位置是类别编号的唯一来源，从 `0` 开始。`-1` 表示无效或未确定，列表中没有对应条目。Node 内部的 UUID 可用于找到同一类别条目，编号由列表位置决定。
+
+标注从该 Node 的 Class List 选定类别，并把选中项的位置写入目标。图像标签、Region 中的每个带标签 run 和每个 Bbox 使用同一套编号规则。SG 的掩码像素值由该位置派生，类别表只维护类别及其顺序。
+
+Task 定义是否存在背景类别及其位置。公共 Class List 提供有序条目和编号。表中的 `C` 是所用类表的条目总数。
+
+| Task | `-1` | `0` | `1..C-1` | 空标注与负样本 |
+| --- | --- | --- | --- | --- |
+| CL | 图像尚未赋有效类别，或预测被拒识 | 第一类 | 其余类别 | 图像无有效类别时没有监督 |
+| SG | 无效或未确定的类别 | 固定背景，计入 `C` | 前景类别，像素与 Region run 直接使用编号 | 只有已确认的纯背景样本才提供全背景监督 |
+| OD | 无效或未确定的类别 | 第一类前景 | 其余前景类别 | 已确认的零目标图像用空框集表达 |
+
+SG 的 `-1` 是类别层的无效值。现有 8 位灰度画布可表示 `0..255`，因此 SG 的 `C` 上限为 `256`。无效性由编辑状态表达，loss 使用自己的 ignore index。CL 的 CAM 自动模式使用空值，显式选择 `0` 表示选择第一类。
+
+| 数据职责 | 唯一字段或来源 |
+| --- | --- |
+| Node 类别定义与顺序 | `TaskDatasetBinding.classes`。类别条目保存 `id/name/color/visible/locked`，位置派生编号。 |
+| CL 图像类别 | `TaskSampleBinding.class_label`。Workflow 保存整数。 |
+| SG 区域类别 | `Run::label`。编辑掩码使用相同编号。 |
+| OD 标注框类别 | `BboxComp.class_label`。Workflow 随框保存整数。 |
+| 已有权重的通道含义 | `ModelEntry.classes` 的训练时快照。模型包保存同一有序表。 |
+
+UUID 用于定位类别身份。类别编号、SG 掩码值和模型通道顺序均由各自的有序表位置决定。
+
+### 类别表修改
+
+Qt 的 Class List CRUD 对类别表及该 Node 的全部已提交标注负责。移动或删除类别时，先根据新旧列表计算一次旧编号到新编号的映射，再对每个原有标注值查表一次。类别表和受影响的标注一起提交。此规则覆盖整个 Node，包括当前未显示的样本和已断开 Dataset 的 Node。编辑器按提交后的列表及标注刷新。
+
+例如，将 `[猫, 狗, 猪]` 改为 `[狗, 猪, 猫]`，旧编号 `[0, 1, 2]` 分别映射到 `[2, 0, 1]`。一次置换只读取原编号，图像标签、Region runs 和 Bbox 均使用同一份映射。重命名和修改颜色不改变列表位置。
+
+删除类别时，剩余条目使用新列表中的编号。被删除的类别没有有效的新编号，Qt 按目标的删除语义移除对应对象或将类别标为 `-1`，随后按该目标的有效性规则更新 `annotation_state`。删除类别不产生已确认的背景或空目标标注。
 
 ## 2. 标注两态
 
 Unannotated 表示尚无该任务认可的有效监督。Annotated 表示已有有效监督。状态由任务自己的操作和有效性判断维护。
 
-Classification 需要已分配且有效的类别。消费时按稳定 class_id 排序生成连续 class_label，范围为 1..C。class_names[class_label - 1] 给出名称。未分配的 target 使用 -1，并保持 Unannotated。模型按自身保存的类别顺序解释预测 label。
+Classification 需要已分配且有效的类别。图像直接保存 Class List 中的编号。未分配的 target 使用 `-1`，并保持 Unannotated。预测编号使用模型自己的类别表解释。
 
 SG 的有效前景 Regions 构成 Annotated target。用户确认纯背景后，允许 Annotated 与空 Regions 同时成立。未完成的空 target 保持 Unannotated。
 
@@ -33,15 +67,15 @@ OD 当前要求一个 sample 只有一张输入图片。标注框为有限数值
 
 Task/service 更新 Annotation。界面从 TaskNode 刷新展示。SG 画布中的像素是编辑表示，应用编辑时转换成 Core Regions。
 
-SG 右侧 Classes 管理 TaskNode 的类别，当前样本及其标注状态独立。列表通过 `class_id` 选择类别，`No class selected` 清空选择。重命名、排序、显隐和锁定只修改类别属性。Region 的 `run.label` 对应类别的 `mask_value`。
+各 Task 的 Classes 面板编辑所属 TaskNode 的 Class List。SG、CL、OD 的移动按钮采用同一套类别重排操作。`No class selected` 清空选择。点选条目时从列表取类别编号，Region 的 `run.label` 和画布像素使用这个编号。显隐和锁定是编辑属性。
 
-删除无引用类别直接生效。有样本引用时先确认影响范围，然后删除类别及其 runs。同一 Region 中的其他标签保留。受影响样本失去全部前景后回到 Unannotated。其余类别的身份和 mask 值保持原值。
+删除仍沿用已有的影响确认。SG 移除被删类别的 runs，OD 移除被删类别的框，CL 清除被删类别的图像赋值。SG 样本失去全部前景且没有已确认的背景监督时回到 Unannotated。剩余标注对象按上面的通用规则更新编号。
 
 选定类别时完成绘制即可赋类。未选类别时，绘制完成后通过 Board 选择已有类别或创建类别。确认后将带标签的像素编辑加入画布撤销历史，由 Save 或自动保存转换为 Task Regions。取消会丢弃本次几何，类别表、标注和撤销历史保持原状。
 
 Classification 的 Set as empty 不可用。SG 的 Set as empty 要求用户确认。确认后清空前景 Regions，并设为 Annotated。取消保留已有 target 和状态。
 
-SG/OD 共用 Classes 面板的列表、按钮、命名、删除确认和错误提示。SG 适配器负责像素、锁定、排序和显隐；OD 适配器负责框编辑及删除类别后的框清理。删除 OD 类别会删除各样本对该类别的框引用，保留其他类别及其框。类别数据始终由所属 TaskNode 持有。
+SG/OD 共用 Classes 面板的列表、按钮、命名、删除确认和错误提示。Task 编辑器负责各自的像素或几何操作及标注有效性。类表变更及编号重映射在 Qt 的公共操作中执行。
 
 普通空白编辑提交保持 Unannotated。未修改的、已确认纯背景 target 保留 Annotated。
 
@@ -53,9 +87,9 @@ SG/OD 共用 Classes 面板的列表、按钮、命名、删除确认和错误�
 
 ## 4. 持久化与生命周期
 
-Workflow 的 TaskNode 配置保存 sample 和 Annotation。CL 保存 class_id。SG 通过 region_file 引用 `nodes/<workflow_id>/<node_id>/annotations/` 内的 Region 文件。空 Regions 使用空引用，由 annotation_state 区分纯背景和未完成 target。
+Workflow 的 TaskNode 配置保存有序 Class List、sample 和 Annotation。CL 图像标签、SG 的 run 标签与 OD 框标签均按该表保存数值编号。SG 通过 region_file 引用 `nodes/<workflow_id>/<node_id>/annotations/` 内的 Region 文件。空 Regions 使用空引用，由 annotation_state 区分纯背景和未完成 target。
 
-OD 的 `bbox_comps` 直接保存于所属 Workflow 的 sample JSON，字段为 class_id、x_center、y_center、width、height。不借用 SG Region 文件。
+OD 的 `bbox_comps` 直接保存于所属 Workflow 的 sample JSON，包含类别编号及 `x_center`、`y_center`、`width`、`height`。
 
 每个 sample 同时保存完整有序 image_paths。binding 保存 bucket_capacity。它们构成最后验证的 bucket snapshot。source_node_id 只由当前 edge 决定。
 
@@ -63,4 +97,4 @@ Disconnect 保留 snapshot 和 Annotation。重连必须先通过 sample/bucket 
 
 确认删除或替换 DataNode 后，只清除当前连接 Task 的 samples 及其 Annotation、selection、split assignment 和 training-mask 关联。Classes、split_settings、preprocessing 和其他 Task 配置保留。持久引用成功移除后才删除对应 annotations/。
 
-规则入口见 [node_identity.md](node_identity.md)。存储和导入见 [annotation-import-and-storage.md](annotation-import-and-storage.md)。完整 Dataset 生命周期见 [inference-modelist-todo-guide.md](inference-modelist-todo-guide.md)。
+规则入口见 [node_identity.md](node_identity.md)。存储和导入见 [annotation-import-and-storage.md](annotation-import-and-storage.md)。完整 Dataset 生命周期见 [model-lifecycle-regulations.md](model-lifecycle-regulations.md)。

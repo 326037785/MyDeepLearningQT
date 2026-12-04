@@ -298,6 +298,7 @@ int main(int argc, char** argv) try {
     require(rejected && changes == 0 && !project.is_dirty(), "invalid model import changed the project");
 
     studio::TaskWorkspaceService service(project.active_workflow().document.graph, node);
+    service.add_class("foreground");
     studio::ProjectModel model;
     model.name = "Export fixture";
     model.task = jocelin::config::ToolType::Sg;
@@ -305,7 +306,7 @@ int main(int argc, char** argv) try {
     model.model_scale = jocelin::config::ModelScale::S;
     model.image_width = 256;
     model.image_height = 256;
-    model.classes = {{"foreground", "foreground", 1}};
+    model.classes = service.training_classes();
     model.training_run_id = "export_fixture";
     const auto model_directory = QDir(project.node_models_directory(node)).filePath("export_fixture");
     require(QDir().mkpath(model_directory), "cannot create model fixture directory");
@@ -327,7 +328,7 @@ int main(int argc, char** argv) try {
     {
         studio::TrainingWorkspace training;
         studio::ProjectModel source = added;
-        source.classes.clear();
+        source.classes = service.training_classes();
         source.model_index = service.task().model_index;
         source.model_scale = jocelin::config::model_scale_from_string(service.task().model_scale);
         training.set_service(&service);
@@ -356,7 +357,15 @@ int main(int argc, char** argv) try {
         training.request_start();
         require(launch.mode == "inherit" && launch.model_id == QString::fromStdString(source.id),
                 "checked compatible model did not launch inheritance");
-        source.classes = added.classes;
+        source.creation_mode = jocelin::model::ModelCreationMode::Import;
+        source.training_status = jocelin::model::ModelTrainingStatus::Imported;
+        training.set_models({source});
+        training.request_start();
+        require(launch.mode == "transfer" && launch.model_id == QString::fromStdString(source.id),
+                "imported model entered project-local inheritance");
+        source.creation_mode = jocelin::model::ModelCreationMode::NewTraining;
+        source.training_status = jocelin::model::ModelTrainingStatus::Completed;
+        source.classes.pop_back();
         training.set_models({source});
         training.request_start();
         require(launch.mode == "transfer" && launch.model_id == QString::fromStdString(source.id),
@@ -372,7 +381,7 @@ int main(int argc, char** argv) try {
         training.request_start();
         require(launch.mode == "transfer" && launch.model_id == QString::fromStdString(source.id),
                 "stopped model with weights could not be selected for transfer");
-        source.classes.clear();
+        source.classes = service.training_classes();
         training.set_models({source});
         training.request_start();
         require(launch.mode == "inherit" && launch.model_id == QString::fromStdString(source.id),
@@ -576,7 +585,6 @@ int main(int argc, char** argv) try {
     // Exercise real CPU checkpoint completion through the Qt job boundary.
     at::set_num_threads(1);
     service.synchronize();
-    service.add_class("foreground");
     service.set_segmentation_sample_empty("sample");
     service.set_sample_split("sample", "train");
     service.task().training.image_width = service.task().training.image_height = 64;
