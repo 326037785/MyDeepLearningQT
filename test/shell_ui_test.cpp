@@ -164,8 +164,6 @@ void module_command_boundaries(studio::MainWindow& window, const QString& projec
     QApplication::processEvents();
     const QPointF original_position = task_item->pos();
     const std::vector<studio::Connection> original_connections = graph->connections();
-    graph->set_status(source, studio::NodeStatus::Success);
-    graph->set_status(task, studio::NodeStatus::Error);
     const QPoint start = view->mapFromScene(task_item->mapToScene(QPointF(70, 16)));
     const QPoint end = start + QPoint(60, 45);
     QTest::mousePress(view->viewport(), Qt::LeftButton, Qt::NoModifier, start);
@@ -174,10 +172,7 @@ void module_command_boundaries(studio::MainWindow& window, const QString& projec
     QApplication::sendEvent(view->viewport(), &drag);
     QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, end);
     require(task_item->pos() != original_position, "dragging the task node did not move it");
-    require(graph->connections() == original_connections &&
-            graph->node(source).status == studio::NodeStatus::Success &&
-            graph->node(task).status == studio::NodeStatus::Error,
-            "moving a node changed its topology or execution status");
+    require(graph->connections() == original_connections, "moving a node changed the workflow topology");
     require(!window.windowTitle().endsWith(" *") && !tabs->tabText(1).endsWith(" *"),
             "moving a node marked the workflow as unsaved");
     const QPointF moved_position = task_item->pos();

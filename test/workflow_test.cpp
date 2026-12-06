@@ -118,30 +118,6 @@ int main() {
             studio::NodeKind::TaskConfig).empty())
         return 8;
 
-    const auto values = graph.execute(
-        [](const studio::Node& node,
-           const std::vector<studio::RuntimeValue>& inputs)
-            -> studio::RuntimeValue {
-            if (node.kind ==
-                studio::NodeKind::DatasetInput)
-                return studio::DatasetValue{"dataset"};
-            if (inputs.size() != 1 ||
-                !std::holds_alternative<
-                    studio::DatasetValue>(inputs.front()))
-                throw std::runtime_error(
-                    "dataset did not reach Task input");
-            return studio::TaskConfigValue{
-                "sg", 0, "s", jocelin::config::cpu_device()};
-        });
-    if (!std::holds_alternative<
-            studio::TaskConfigValue>(values.at(node_id)))
-        return 9;
-    if (graph.node(source_node_id).status !=
-            studio::NodeStatus::Success ||
-        graph.node(node_id).status !=
-            studio::NodeStatus::Success)
-        return 10;
-
     graph.remove_node(source_node_id);
     if (std::get<studio::TaskNodeConfig>(
             graph.node(node_id).config)

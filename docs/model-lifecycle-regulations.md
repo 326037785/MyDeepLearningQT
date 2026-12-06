@@ -122,7 +122,7 @@ Results 和 Annotation 的 ModelList 用于查看已保存结果。Inference 的
 
 - Model row 对应 model_id。
 - Weight branch 对应 weight_id。
-- Annotation、Inference、Results 共用 TaskWorkspaceService 的选择状态。
+- Annotation、Inference、Results 共用 TaskWorkspaceService 的选择状态。Results 从该服务读取选择，并从当前 TaskNode 的 ModelList 取得模型名称和类别。
 - Annotation 的 Models 页签可通过格式单元格或下拉框选择当前模型的权重。Annotation 的 Results 页签随之显示当前图片的结果。
 - 在 Results 或 Annotation 选择 branch，或在 Inference 勾选至仅剩一份 branch 时，刷新该 branch 的结果。查看结果时保留 Inference 的勾选状态。
 - 所选 branch 无结果时，显示空结果并清除 inference overlay。
@@ -174,6 +174,8 @@ Workflow 以 `sg_filter`、`cls_filter` 和 `od_filter` 保存对应 Task 的字
 ```
 
 提交前，当前有效记录和文件保持可访问。推理失败保留该结果。提交失败时恢复其目录。其他 branch 和其他 Node 的结果保持不变。临时目录只服务这次文件替换。
+
+Project 接收本次推理产出的结果，整理 artifact 路径后，将每条记录移入对应 TaskNode 的 `ResultReference`。branch 格式读取该 Node 的 `ModelWeight`。
 
 ## 5. 存储与恢复
 

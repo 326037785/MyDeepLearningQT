@@ -27,7 +27,7 @@ public:
     bool is_running() const { return watcher_.isRunning(); }
     std::function<void(const QString&)> warning;
     std::function<void(size_t, size_t, const QString&)> progress;
-    std::function<void(const InferenceOutcome&)> completed;
+    std::function<void(InferenceOutcome)> completed;
 
 private:
     QFutureWatcher<InferenceOutcome> watcher_;

@@ -5,6 +5,7 @@
 ## Project and Node ownership
 
 A Project contains Workflows. Each Workflow contains persistent Nodes and connections.
+Workflow validation determines readiness from the Nodes and their connections. Run opens the Task workspace after validation. Training and inference are launched from the Task workspace.
 
 ```text
 Project

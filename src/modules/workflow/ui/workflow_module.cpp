@@ -744,7 +744,6 @@ void WorkflowModule::refreshValidation(bool report_to_log) {
 void WorkflowModule::markWorkflowChanged() {
     project_.mark_active_dirty();
     for (const auto& [node_id, unused] : graph().nodes()) {
-        graph().set_status(node_id, NodeStatus::Idle);
         scene_->refresh_node(node_id);
     }
     refreshValidation();

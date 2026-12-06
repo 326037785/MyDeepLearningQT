@@ -130,7 +130,7 @@ ExecutionModule::ExecutionModule(ProjectManager& project, NodeWorkspace& workspa
         warning->open();
     };
     inference_job_.progress = [this](size_t done, size_t total, const QString& image) { inference_progress(done, total, image); };
-    inference_job_.completed = [this](const InferenceOutcome& outcome) { inference_completed(outcome); };
+    inference_job_.completed = [this](InferenceOutcome outcome) { inference_completed(std::move(outcome)); };
     connect(&conversion_job_, &QFutureWatcher<ConversionOutcome>::finished,
             this, [this] { weight_conversion_completed(); });
 }
@@ -362,12 +362,12 @@ void ExecutionModule::inference_progress(size_t done, size_t total, const QStrin
         .arg(display_name));
 }
 
-void ExecutionModule::inference_completed(const InferenceOutcome& outcome) {
+void ExecutionModule::inference_completed(InferenceOutcome outcome) {
     std::optional<ErrorInfo> error = outcome.error;
     if (!error) {
         try {
             project_.commit_inference_result(active_inference_node_id_, active_inference_model_id_,
-                active_inference_weight_id_, outcome.report, active_inference_staging_);
+                active_inference_weight_id_, std::move(outcome.report), active_inference_staging_);
         } catch (const std::exception& failure) {
             error = describe_error(failure, ErrorDomain::Studio);
         }

@@ -1326,8 +1326,7 @@ int main(int argc, char** argv) try {
     predicted_sample.source_size = {sample.width(), sample.height()};
     predicted_sample.detections = {{0, {0, 74, 41, 20, 36}, 0.94f}};
     prediction.samples.push_back(predicted_sample);
-    od_service.record_inference_result(prediction, od_model.id, "preview",
-        jocelin::config::WeightType::LibTorch, "fixture-result", {});
+    od_service.record_inference_result(prediction, od_model.id, "preview", "fixture-result");
 
     scene->node_activated(detection_node);
     studio::TaskWorkspace* detection_workspace =

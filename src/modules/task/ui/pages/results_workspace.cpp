@@ -279,15 +279,22 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
 
 void ResultsWorkspace::set_service(TaskWorkspaceService* service) {
     if (service_ != service) {
-        model_browser_->set_models(service ? models_ : std::vector<jocelin::model::ModelEntry>{});
+        service_ = service;
+        if (service_) {
+            model_browser_->set_models(service_->models());
+        } else {
+            model_browser_->set_models({});
+        }
     }
-    service_ = service;
     refresh();
 }
 
 void ResultsWorkspace::set_models(const std::vector<jocelin::model::ModelEntry>& models) {
-    models_ = models;
-    model_browser_->set_models(service_ ? models_ : std::vector<jocelin::model::ModelEntry>{});
+    if (service_) {
+        model_browser_->set_models(models);
+    } else {
+        model_browser_->set_models({});
+    }
     refresh();
 }
 
@@ -299,9 +306,9 @@ void ResultsWorkspace::refresh() {
     table_->setRowCount(0);
     const QSignalBlocker blocker(weight_branch_);
     weight_branch_->clear();
-    selected_model_id_ = service_ ? service_->selected_model_id() : QString{};
     if (service_) {
-        const auto* model = service_->find_model(selected_model_id_);
+        const QString model_id = service_->selected_model_id();
+        const auto* model = service_->find_model(model_id);
         if (model) {
             for (const auto& weight : model->weights)
                 weight_branch_->addItem(QString::fromStdString(weight.id) + " · " + weight_type_label(weight.format),
@@ -309,10 +316,10 @@ void ResultsWorkspace::refresh() {
             const QSignalBlocker browser_blocker(model_browser_);
             const jocelin::model::ModelWeight* weight = jocelin::model::find_weight(*model, service_->selected_weight_id().toStdString());
             if (weight) {
-                model_browser_->set_current_weight(selected_model_id_, weight->format, QString::fromStdString(weight->id));
+                model_browser_->set_current_weight(model_id, weight->format, QString::fromStdString(weight->id));
             } else {
-                model_browser_->set_current_model_id(selected_model_id_);
-                model_browser_->set_checked_model_id(selected_model_id_);
+                model_browser_->set_current_model_id(model_id);
+                model_browser_->set_checked_model_id(model_id);
             }
             weight_branch_->setCurrentIndex(weight_branch_->findData(service_->selected_weight_id()));
         }
@@ -330,16 +337,13 @@ void ResultsWorkspace::refresh_selected_result() {
         return available ? QString::number(value, 'f', 4) : QStringLiteral("—");
     };
 
-    QString model_name = selected_model_id_;
-    for (const auto& model : models_)
-        if (QString::fromStdString(model.id) == selected_model_id_) {
-            model_name = QString::fromStdString(model.name);
-            break;
-        }
-    const QString format = service_ ? service_->selected_weight_id() : QString{};
-    context_->setText(selected_model_id_.isEmpty()
+    const QString model_id = service_ ? service_->selected_model_id() : QString{};
+    const jocelin::model::ModelEntry* model = service_ ? service_->find_model(model_id) : nullptr;
+    const QString model_name = model ? QString::fromStdString(model->name) : model_id;
+    const QString weight_id = service_ ? service_->selected_weight_id() : QString{};
+    context_->setText(model_id.isEmpty()
         ? tr("No result selected")
-        : tr("%1 · %2").arg(model_name, format));
+        : tr("%1 · %2").arg(model_name, weight_id));
 
     const bool has_result = result_set != nullptr;
     summary_->setVisible(has_result);
@@ -400,7 +404,6 @@ void ResultsWorkspace::refresh_selected_result() {
     state_->setText(result_summary);
     table_->setRowCount(static_cast<int>(result_set->samples.size()));
     const auto& binding = service_->binding();
-    const auto* model = service_->find_model(QString::fromStdString(result_set->model_id));
     for (int row = 0; row < static_cast<int>(result_set->samples.size()); ++row) {
         const auto& result = result_set->samples[static_cast<size_t>(row)];
         const int source_index = task_sample_index(binding, result.source_sample_id);

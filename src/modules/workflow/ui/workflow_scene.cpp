@@ -165,11 +165,9 @@ QString NodeItem::summary() const {
 }
 
 QString NodeItem::status_text() const {
-    const auto status = graph_->node(node_id_).status;
-    if (status == NodeStatus::Running) return QCoreApplication::translate("studio::WorkflowModule", "Running");
-    if (status == NodeStatus::Success) return QCoreApplication::translate("studio::WorkflowModule", "Success");
-    if (status == NodeStatus::Error) return QCoreApplication::translate("studio::WorkflowModule", "Error");
-    if (!issues_.empty()) return QCoreApplication::translate("studio::WorkflowModule", "Not ready");
+    if (!issues_.empty()) {
+        return QCoreApplication::translate("studio::WorkflowModule", "Not ready");
+    }
     return QCoreApplication::translate("studio::WorkflowModule", "Ready");
 }
 
@@ -179,9 +177,6 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWidget
     QColor border("#739A99");
     QColor body("#FFFFFF");
     if (!issues_.empty()) { border = QColor("#D09232"); body = QColor("#FFF8E8"); }
-    if (node_value.status == NodeStatus::Running) { border = QColor("#D09232"); body = QColor("#FFF3CF"); }
-    if (node_value.status == NodeStatus::Success) { border = QColor("#3B8A61"); body = QColor("#EAF8EF"); }
-    if (node_value.status == NodeStatus::Error) { border = QColor("#C63737"); body = QColor("#FDECEC"); }
     if (isSelected()) border = QColor("#116A73");
 
     const qreal node_height = height();
@@ -236,9 +231,7 @@ void NodeItem::paint(QPainter* painter, const QStyleOptionGraphicsItem*, QWidget
     const QString compact_summary = QFontMetrics(painter->font()).elidedText(
         summary(), Qt::ElideRight, static_cast<int>(Width - 42));
     painter->drawText(QRectF(14, 58, Width - 42, 22), Qt::AlignVCenter, compact_summary);
-    QColor state_color("#0EA67A");
-    if (!issues_.empty() || node_value.status == NodeStatus::Running) state_color = QColor("#D09232");
-    if (node_value.status == NodeStatus::Error) state_color = QColor("#C63737");
+    const QColor state_color(issues_.empty() ? "#0EA67A" : "#D09232");
     painter->setPen(Qt::NoPen);
     painter->setBrush(state_color);
     painter->drawEllipse(QRectF(Width - 20, 64, 8, 8));

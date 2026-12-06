@@ -23,6 +23,7 @@
 #include <set>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 
 namespace studio {
 
@@ -647,7 +648,7 @@ void ProjectManager::discard_inference_directory(int node_id, const QString& mod
 }
 
 void ProjectManager::commit_inference_result(int node_id, const QString& model_id, const QString& weight_id,
-                                            const jocelin::inference::InferenceReport& report, const QString& staging) {
+                                            jocelin::inference::InferenceReport report, const QString& staging) {
     if (!has_storage()) throw std::runtime_error("inference commit requires a stored Node");
     const auto final = QDir(root_directory_).filePath("nodes/" + active_workflow().id + "/" +
         inference_result_directory(node_id, model_id.toStdString(), weight_id.toStdString()));
@@ -660,7 +661,6 @@ void ProjectManager::commit_inference_result(int node_id, const QString& model_i
     const auto* model = service.find_model(model_id);
     const auto* weight = model ? jocelin::model::find_weight(*model, weight_id.toStdString()) : nullptr;
     if (!weight) throw std::runtime_error("inference model/weight no longer exists in its TaskNode");
-    auto relocated = report;
     const auto relocate = [&staging, &final](std::string& path) {
         if (path.empty()) return;
         const auto relative = QDir(staging).relativeFilePath(QString::fromStdString(path));
@@ -701,13 +701,13 @@ void ProjectManager::commit_inference_result(int node_id, const QString& model_i
             }
         }
     };
-    if (auto* cls = std::get_if<jocelin::result::cls::ClsInferenceResult>(&relocated)) {
+    if (auto* cls = std::get_if<jocelin::result::cls::ClsInferenceResult>(&report)) {
         relocate_artifacts(*cls);
-    } else if (auto* sg = std::get_if<jocelin::result::sg::SgInferenceResult>(&relocated)) {
+    } else if (auto* sg = std::get_if<jocelin::result::sg::SgInferenceResult>(&report)) {
         relocate_artifacts(*sg);
     }
-    service.record_inference_result(relocated, model_id.toStdString(), weight_id.toStdString(), weight->format,
-        final.toStdString(), {});
+    service.record_inference_result(std::move(report), model_id.toStdString(), weight_id.toStdString(),
+        final.toStdString());
     service.task().inference_output_directory = final.toStdString();
     validate_inference_results(candidate, active_workflow().id, root_directory_);
     const auto serialized = serialize_workflow(portable_graph(candidate, root_directory_), active_workflow().document.positions);

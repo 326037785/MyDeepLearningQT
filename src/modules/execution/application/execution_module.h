@@ -39,7 +39,7 @@ private:
     void training_warning(const QString& message);
     void training_completed(const TrainingOutcome& result);
     void inference_progress(size_t done, size_t total, const QString& image);
-    void inference_completed(const InferenceOutcome& outcome);
+    void inference_completed(InferenceOutcome outcome);
     void weight_conversion_completed();
     ProjectManager& project_;
     NodeWorkspace& workspace_;

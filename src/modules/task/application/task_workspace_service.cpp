@@ -31,6 +31,8 @@
 #include <random>
 #include <set>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 
 namespace studio {
 
@@ -1134,27 +1136,22 @@ void TaskWorkspaceService::record_inference_started() {
 }
 
 void TaskWorkspaceService::record_inference_result(
-    const jocelin::inference::InferenceReport& report,
+    jocelin::inference::InferenceReport report,
     const std::string& model_id,
     const std::string& weight_id,
-    jocelin::config::WeightType weight_format,
-    const std::string& output_directory,
-    const std::string& error)
+    const std::string& output_directory)
 {
     auto& runtime = task().runtime;
-    if (!error.empty()) {
-        runtime.inference_status = "error";
-        return;
-    }
 
     const auto* model = task().model_list.find(model_id);
     const auto* weight = model ? jocelin::model::find_weight(*model, weight_id) : nullptr;
-    if (!weight || weight->format != weight_format)
+    if (!weight) {
         throw std::runtime_error("inference result must reference this TaskNode's model and weight");
+    }
     InferenceResultSet set;
     set.model_id = model_id;
     set.weight_id = weight_id;
-    set.weight_format = jocelin::config::to_string(weight_format);
+    set.weight_format = jocelin::config::to_string(weight->format);
     set.result_directory = output_directory;
 
     if ((task().task == "cls" && !std::holds_alternative<jocelin::result::cls::ClsInferenceResult>(report)) ||
@@ -1181,29 +1178,21 @@ void TaskWorkspaceService::record_inference_result(
         return sample->sample_id;
     };
 
-    if (const auto* cls = std::get_if<jocelin::result::cls::ClsInferenceResult>(&report)) {
-        set.aggregate_metrics = cls->metrics;
-        for (const auto& record : cls->samples) {
-            ResultReference stored;
-            stored.source_sample_id = sample_id_for(record.image_path);
-            stored.result = record;
-            set.samples.push_back(std::move(stored));
+    std::visit([&set, &sample_id_for](auto& batch) {
+        using Report = std::decay_t<decltype(batch)>;
+        if constexpr (std::is_same_v<Report, jocelin::result::cls::ClsInferenceResult>) {
+            set.aggregate_metrics = batch.metrics;
+        } else if constexpr (std::is_same_v<Report, jocelin::result::od::OdInferenceResult>) {
+            if (batch.metrics) {
+                set.detection_metrics = std::move(batch.metrics->values);
+            }
         }
-    } else if (const auto* sg = std::get_if<jocelin::result::sg::SgInferenceResult>(&report)) {
-        for (const auto& record : sg->samples) {
-            ResultReference stored;
-            stored.source_sample_id = sample_id_for(record.image_path);
-            stored.result = record;
-            set.samples.push_back(std::move(stored));
+        set.samples.reserve(batch.samples.size());
+        for (auto& record : batch.samples) {
+            const std::string& sample_id = sample_id_for(record.image_path);
+            set.samples.push_back({sample_id, std::move(record)});
         }
-    } else if (const auto* od = std::get_if<jocelin::result::od::OdInferenceResult>(&report)) {
-        if (od->metrics) {
-            set.detection_metrics = od->metrics->values;
-        }
-        for (const jocelin::result::od::OdResult& record : od->samples) {
-            set.samples.push_back({sample_id_for(record.image_path), record});
-        }
-    }
+    }, report);
 
     runtime.results.erase(
         std::remove_if(

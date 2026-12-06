@@ -68,7 +68,7 @@ public:
     QString prepare_inference_directory(int node_id, const QString& model_id, const QString& weight_id) const;
     void discard_inference_directory(int node_id, const QString& model_id, const QString& weight_id, const QString& staging) const;
     void commit_inference_result(int node_id, const QString& model_id, const QString& weight_id,
-                                const jocelin::inference::InferenceReport& report, const QString& staging);
+                                jocelin::inference::InferenceReport report, const QString& staging);
 
     TrainingRunStore& training_runs() { return training_runs_; }
     const ProjectMetadata& metadata() const { return metadata_; }

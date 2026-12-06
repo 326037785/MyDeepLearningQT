@@ -22,6 +22,7 @@
 
 #include <map>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 void dataset_lifecycle_roundtrip(const studio::ProjectModel& prototype) {
@@ -220,8 +221,7 @@ void inference_persistence_roundtrip(const studio::ProjectModel& prototype) {
         model.weights.push_back(openvino);
         require(service.add_model(model).id == "model_1", "fixture model identity changed");
     }
-    const auto record = [&](int owner, const std::string& model_id, const std::string& branch, double confidence,
-                            jocelin::config::WeightType format = jocelin::config::WeightType::LibTorch) {
+    const auto record = [&](int owner, const std::string& model_id, const std::string& branch, double confidence) {
         const auto directory = QDir(project.root_directory()).filePath("nodes/" + project.active_workflow().id + "/" +
             studio::inference_result_directory(owner, model_id, branch));
         require(QDir().mkpath(directory), "cannot create branch artifacts");
@@ -233,13 +233,13 @@ void inference_persistence_roundtrip(const studio::ProjectModel& prototype) {
         require(input.save(QString::fromStdString(value.mask_path)), "cannot write prediction artifact");
         jocelin::result::sg::SgInferenceResult report; report.samples.push_back(value);
         studio::TaskWorkspaceService(project.active_workflow().document.graph, owner).record_inference_result(
-            report, model_id, branch, format, directory.toStdString(), {});
+            std::move(report), model_id, branch, directory.toStdString());
         return directory;
     };
     const auto first_dir = record(first, "model_1", "libtorch_fp32", 0.2);
     const auto alternate_dir = record(first, "model_1", "libtorch_alternate", 0.4);
     const auto peer_dir = record(second, "model_1", "libtorch_fp32", 0.6);
-    record(first, "model_1", "openvino_fp32", 0.7, jocelin::config::WeightType::OpenVino);
+    record(first, "model_1", "openvino_fp32", 0.7);
     project.save_project();
     const auto alternate_json = studio::ProjectStorage::read(QDir(alternate_dir).filePath("result.json"));
     const auto peer_json = studio::ProjectStorage::read(QDir(peer_dir).filePath("result.json"));

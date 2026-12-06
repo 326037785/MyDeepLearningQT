@@ -11,6 +11,7 @@
 #include <QImage>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -119,12 +120,10 @@ public:
     void record_training_started(const std::string& model_id);
     void record_inference_started();
     void record_inference_result(
-        const jocelin::inference::InferenceReport& report,
+        jocelin::inference::InferenceReport report,
         const std::string& model_id,
         const std::string& weight_id,
-        jocelin::config::WeightType weight_format,
-        const std::string& output_directory,
-        const std::string& error);
+        const std::string& output_directory);
 
 private:
     TaskSampleBinding& require_sample(const std::string& sample_id);

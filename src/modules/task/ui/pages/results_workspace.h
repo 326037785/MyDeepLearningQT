@@ -35,7 +35,6 @@ private:
     void refresh_sample_detail();
 
     TaskWorkspaceService* service_ = nullptr;
-    std::vector<jocelin::model::ModelEntry> models_;
     ProjectModelBrowser* model_browser_ = nullptr;
     QWidget* summary_ = nullptr;
     QLabel* context_ = nullptr;
@@ -56,7 +55,6 @@ private:
     QTableWidget* table_ = nullptr;
     QPushButton* open_folder_ = nullptr;
     QPushButton* export_button_ = nullptr;
-    QString selected_model_id_;
     QComboBox* weight_branch_ = nullptr;
 };
 

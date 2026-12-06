@@ -92,7 +92,7 @@ int WorkflowGraph::add_node(NodeKind kind) {
     const int node_id = next_node_id_++;
     DatasetConfig config;
     config.bucket_capacity = 1;
-    nodes_.emplace(node_id, Node{node_id, kind, NodeStatus::Idle, std::move(config)});
+    nodes_.emplace(node_id, Node{node_id, kind, std::move(config)});
     return node_id;
 }
 
@@ -101,8 +101,7 @@ int WorkflowGraph::add_task_node(const CreateTaskNodeRequest& request) {
         throw std::invalid_argument("Task nodes require an explicit task module");
     const int node_id = next_node_id_++;
     nodes_.emplace(
-        node_id, Node{node_id, NodeKind::TaskConfig, NodeStatus::Idle,
-                 task_config_for(request.task)});
+        node_id, Node{node_id, NodeKind::TaskConfig, task_config_for(request.task)});
     return node_id;
 }
 
@@ -285,31 +284,6 @@ std::vector<ValidationIssue> WorkflowGraph::validate_for_execution() const {
     }
     return issues;
 }
-
-std::map<int, RuntimeValue> WorkflowGraph::execute(const Runner& runner) {
-    const auto structural_issues = validate_structure();
-    if (!structural_issues.empty()) throw std::runtime_error(structural_issues.front().message);
-    const auto order = topological_order();
-    std::map<int, RuntimeValue> values;
-    for (const int node_id : order) {
-        auto& current = nodes_.at(node_id);
-        current.status = NodeStatus::Running;
-        std::vector<RuntimeValue> inputs(input_ports(current.kind).size(), DatasetValue{});
-        for (const auto& edge : connections_) {
-            if (edge.to_node_id == node_id) inputs[edge.to_port] = values.at(edge.from_node_id);
-        }
-        try {
-            values.emplace(node_id, runner(current, inputs));
-            current.status = NodeStatus::Success;
-        } catch (...) {
-            current.status = NodeStatus::Error;
-            throw;
-        }
-    }
-    return values;
-}
-
-void WorkflowGraph::set_status(int node_id, NodeStatus status) { node(node_id).status = status; }
 
 std::string WorkflowGraph::name(NodeKind kind) {
     switch (kind) {

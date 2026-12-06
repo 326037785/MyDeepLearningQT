@@ -12,7 +12,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -24,7 +23,6 @@ namespace studio {
 enum class DataType { Dataset };
 enum class PortDirection { Input, Output };
 enum class NodeKind { DatasetInput, TaskConfig };
-enum class NodeStatus { Idle, Running, Success, Error };
 
 struct PortSpec {
     std::string name;
@@ -166,22 +164,9 @@ struct TaskNodeConfig {
 
 using NodeConfig = std::variant<DatasetConfig, TaskNodeConfig>;
 
-struct DatasetValue {
-    std::string directory;
-    std::vector<std::string> images;
-};
-struct TaskConfigValue {
-    std::string task;
-    int model_index = 0;
-    std::string model_scale;
-    jocelin::config::Device device;
-};
-using RuntimeValue = std::variant<DatasetValue, TaskConfigValue>;
-
 struct Node {
     int node_id = 0;
     NodeKind kind = NodeKind::DatasetInput;
-    NodeStatus status = NodeStatus::Idle;
     NodeConfig config = DatasetConfig{};
 };
 
@@ -209,8 +194,6 @@ struct CreateTaskNodeRequest {
 
 class WorkflowGraph {
 public:
-    using Runner = std::function<RuntimeValue(const Node&, const std::vector<RuntimeValue>&)>;
-
     int add_node(NodeKind kind);
     int add_task_node(const CreateTaskNodeRequest& request);
     void restore_nodes(std::vector<Node> nodes, int next_node_id);
@@ -222,10 +205,7 @@ public:
     const Node& node(int node_id) const;
     const std::map<int, Node>& nodes() const { return nodes_; }
     const std::vector<Connection>& connections() const { return connections_; }
-    std::vector<int> topological_order() const;
     std::vector<ValidationIssue> validate_for_execution() const;
-    std::map<int, RuntimeValue> execute(const Runner& runner);
-    void set_status(int node_id, NodeStatus status);
 
     static std::string name(NodeKind kind);
     static std::string data_type_name(DataType type);
@@ -233,6 +213,7 @@ public:
     static const std::vector<PortSpec>& output_ports(NodeKind kind);
 
 private:
+    std::vector<int> topological_order() const;
     std::vector<ValidationIssue> validate_structure() const;
 
     int next_node_id_ = 1;
