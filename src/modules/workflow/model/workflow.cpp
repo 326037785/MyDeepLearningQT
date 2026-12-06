@@ -71,10 +71,6 @@ const std::vector<PortSpec> no_ports;
 const std::vector<PortSpec> dataset_outputs{{"dataset", DataType::Dataset, PortDirection::Output, false, 0}};
 const std::vector<PortSpec> task_inputs{{"dataset", DataType::Dataset, PortDirection::Input, true, 1}};
 
-bool supported_scale(const std::string& scale) {
-    return scale == "n" || scale == "s" || scale == "m" || scale == "l" || scale == "x";
-}
-
 } // namespace
 
 TaskRuntimeState::TaskRuntimeState()
@@ -268,13 +264,8 @@ std::vector<ValidationIssue> WorkflowGraph::validate_for_execution() const {
             const TaskModuleDefinition* module = find_task_module(config.task);
             if (!module || !module->available) {
                 issues.push_back({node_id, -1, "task module is not available"});
-            }
-            if (config.model_index < 0) issues.push_back({node_id, -1, "model index must be non-negative"});
-            if (!supported_scale(config.model_scale)) {
-                issues.push_back({node_id, -1, "model scale must be n, s, m, l, or x"});
-            } else if (module && module->available &&
-                       !supports_model_spec(config.task, config.model_index, config.model_scale)) {
-                issues.push_back({node_id, -1, "model spec is not registered for the selected task"});
+            } else if (!supports_model_spec(config.task, config.model_scale, config.model_index)) {
+                issues.push_back({node_id, -1, "unregistered Task model specification"});
             }
             if (config.training.batch_size <= 0 || config.training.epochs <= 0 ||
                 config.training.learning_rate <= 0.0f || config.training.weight_decay < 0.0f) {

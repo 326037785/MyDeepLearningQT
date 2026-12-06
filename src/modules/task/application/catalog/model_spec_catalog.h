@@ -7,34 +7,36 @@ namespace studio {
 
 struct ModelSpecOption {
     const char* task;
-    int index;
     const char* scale;
+    int index;
+    bool has_nms_iou_control = false;
 };
 
 inline constexpr std::array<ModelSpecOption, 6> model_spec_options{{
-    {"sg", 0, "s"},
-    {"sg", 1, "m"},
-    {"cls", 1, "s"},
-    {"cls", 2, "n"},
-    {"od", 0, "n"},
-    {"od", 1, "n"},
+    {"sg", "s", 0},
+    {"sg", "m", 0},
+    {"cls", "s", 0},
+    {"cls", "n", 0},
+    {"od", "n", 0, true},
+    {"od", "n", 1},
 }};
 
-inline bool supports_model_spec(const std::string& task, int index, const std::string& scale) {
-    for (const auto& option : model_spec_options)
-        if (task == option.task && index == option.index && scale == option.scale) return true;
-    return false;
+inline const ModelSpecOption* find_model_spec(const std::string& task, const std::string& scale, int index) {
+    for (const ModelSpecOption& option : model_spec_options) {
+        if (task == option.task && scale == option.scale && index == option.index) {
+            return &option;
+        }
+    }
+    return nullptr;
+}
+
+inline bool supports_model_spec(const std::string& task, const std::string& scale, int index) {
+    return find_model_spec(task, scale, index) != nullptr;
 }
 
 inline const ModelSpecOption* first_model_spec(const std::string& task) {
     for (const auto& option : model_spec_options)
         if (task == option.task) return &option;
-    return nullptr;
-}
-
-inline const ModelSpecOption* first_model_spec(const std::string& task, int index) {
-    for (const auto& option : model_spec_options)
-        if (task == option.task && index == option.index) return &option;
     return nullptr;
 }
 

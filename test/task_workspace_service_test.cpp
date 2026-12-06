@@ -179,7 +179,7 @@ int main(int argc, char** argv) try {
         return 31;
     jocelin::model::ModelEntry inference_model;
     inference_model.task = jocelin::config::ToolType::Sg;
-    inference_model.model_index = 1;
+    inference_model.model_index = 0;
     inference_model.model_scale = jocelin::config::ModelScale::M;
     inference_model.image_width = 640;
     inference_model.image_height = 480;
@@ -198,7 +198,7 @@ int main(int argc, char** argv) try {
     const auto inference_request =
         service.build_inference_request(
             jocelin::config::cpu_device(), inference_model, inference_weight);
-    if (inference_request.request.config.model_index != 1 ||
+    if (inference_request.request.config.model_index != 0 ||
         inference_request.request.config.model_scale != jocelin::config::ModelScale::M ||
         inference_request.request.config.image_width != 640 ||
         inference_request.request.config.image_height != 480 ||
@@ -414,7 +414,7 @@ int main(int argc, char** argv) try {
     cls_dataset.items.push_back({single_image_path.toStdString(), {}, true, "cls-sample"});
     cls_document.graph.connect(second_source_node_id, 0, second_node_id, 0);
     auto& cls_task = std::get<studio::TaskNodeConfig>(cls_document.graph.node(second_node_id).config);
-    cls_task.model_index = 1;
+    cls_task.model_index = 0;
     cls_task.model_scale = "s";
     cls_task.training.output_directory = root.filePath("models").toStdString();
     cls_task.inference_output_directory = root.filePath("results").toStdString();
@@ -429,7 +429,7 @@ int main(int argc, char** argv) try {
     if (cls_service.binding().samples.front().annotation_state != "unannotated") return 41;
     auto cls_model = inference_model;
     cls_model.task = jocelin::config::ToolType::Cls;
-    cls_model.model_index = 1;
+    cls_model.model_index = 0;
     cls_model.model_scale = jocelin::config::ModelScale::S;
     cls_model.classes = {{"other-dog", "dog"}, {"other-cat", "cat"}};
     cls_model.creation_mode = jocelin::model::ModelCreationMode::Import;

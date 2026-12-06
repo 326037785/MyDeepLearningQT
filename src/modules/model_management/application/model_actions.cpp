@@ -10,7 +10,6 @@
 #include <common/model/model_weight_matcher.h>
 #include <checkpoint/checkpoint_catalog.h>
 #include <infer_network/ov/common/openvino_runtime.h>
-#include <infer_network/ov/od/od_native_export.h>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
@@ -237,7 +236,19 @@ void ModelActions::import_model(int node_id) {
                 // External state dictionaries need not carry project metadata.
             }
         }
+        if (manifest_spec) {
+            config.tool_type = jocelin::config::tool_type_from_string(object.value("task").toString().toStdString());
+            config.model_scale = jocelin::config::model_scale_from_string(object.value("model_scale").toString().toStdString());
+            config.model_index = object.value("model_index").toInt(-1);
+            config.image_width = object.value("image_width").toInt(config.image_width);
+            config.image_height = object.value("image_height").toInt(config.image_height);
+        }
         if (metadata) {
+            if (manifest_spec && (config.tool_type != metadata->tool_type ||
+                                  config.model_scale != metadata->model_scale ||
+                                  config.model_index != metadata->model_index)) {
+                throw std::runtime_error("model package spec does not match its LibTorch checkpoint");
+            }
             config.tool_type = metadata->tool_type;
             config.model_index = metadata->model_index;
             config.model_scale = metadata->model_scale;
@@ -246,13 +257,7 @@ void ModelActions::import_model(int node_id) {
             config.num_classes = metadata->num_classes;
             std::copy(metadata->mean.begin(), metadata->mean.end(), config.mean);
             std::copy(metadata->std.begin(), metadata->std.end(), config.std);
-        } else if (manifest_spec) {
-            config.tool_type = jocelin::config::tool_type_from_string(object.value("task").toString().toStdString());
-            config.model_index = object.value("model_index").toInt();
-            config.model_scale = jocelin::config::model_scale_from_string(object.value("model_scale").toString().toStdString());
-            config.image_width = object.value("image_width").toInt(config.image_width);
-            config.image_height = object.value("image_height").toInt(config.image_height);
-        } else {
+        } else if (!manifest_spec) {
             QDialog dialog(dialog_parent_);
             dialog.setObjectName("importModelSpecDialog");
             dialog.setWindowTitle(tr("Choose target model"));
@@ -266,7 +271,7 @@ void ModelActions::import_model(int node_id) {
                 }
                 spec->addItem(tr("Capacity %1 / Index %2").arg(option.scale).arg(option.index), option.index);
                 spec->setItemData(spec->count() - 1, option.scale, Qt::UserRole + 1);
-                if (task.model_index == option.index && task.model_scale == option.scale) {
+                if (task.model_scale == option.scale && task.model_index == option.index) {
                     spec->setCurrentIndex(spec->count() - 1);
                 }
             }
@@ -322,8 +327,10 @@ void ModelActions::import_model(int node_id) {
         const auto imported_task = jocelin::config::to_string(config.tool_type);
         if (imported_task != task.task)
             throw std::runtime_error("imported model belongs to a different task repository");
-        if (!supports_model_spec(imported_task, config.model_index, jocelin::config::to_string(config.model_scale)))
+        const std::string imported_scale = jocelin::config::to_string(config.model_scale);
+        if (!supports_model_spec(imported_task, imported_scale, config.model_index)) {
             throw std::runtime_error("imported model spec is not registered for this task");
+        }
         const QString stamp = QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmsszzz");
         const QString asset_directory = QDir(project_.node_models_directory(node_id))
             .filePath("imported/" + stamp);
@@ -355,10 +362,6 @@ void ModelActions::import_model(int node_id) {
         for (const auto& weight : import_weights) {
             const QFileInfo source_info(weight.source_path);
             const bool native = weight.format == jocelin::config::WeightType::LibTorch;
-            if (detection && !native &&
-                (weight.format != jocelin::config::WeightType::OpenVino || !jocelin::Ov::supports_od_network(config))) {
-                throw std::runtime_error("unsupported OD weight format for the imported model spec");
-            }
             const QString id = QString::fromStdString(weight.id);
             if (ProjectStorage::validated_relative_path(id, "model weight id") != id || QFileInfo(id).fileName() != id) {
                 throw std::runtime_error("model weight id must be a file name");

@@ -1,4 +1,5 @@
 #include "modules/task/integration/storage/model_list_storage.h"
+#include "modules/task/application/catalog/model_spec_catalog.h"
 #include "modules/task/integration/storage/model_weight_assets.h"
 #include "modules/project/storage/project_storage.h"
 
@@ -225,6 +226,12 @@ jocelin::model::ModelList ModelListStorage::load(
             if ((model.creation_mode == jocelin::model::ModelCreationMode::Import) !=
                 (model.training_status == jocelin::model::ModelTrainingStatus::Imported)) {
                 throw std::runtime_error("Task model lifecycle metadata is invalid");
+            }
+            const std::string task = jocelin::config::to_string(model.task);
+            const std::string scale = jocelin::config::to_string(model.model_scale);
+            if (!supports_model_spec(task, scale, model.model_index)) {
+                throw std::runtime_error("unregistered Task model spec " + task + "/" + scale + "/" +
+                                         std::to_string(model.model_index));
             }
             if (!object.value("classes").isArray())
                 throw std::runtime_error("Task model classes are invalid");

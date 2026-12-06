@@ -4,6 +4,7 @@
 #include "common/ui/ui_metrics.h"
 #include "modules/model_management/ui/weight_conversion_popup.h"
 #include "modules/task/application/annotation/classification_annotation_state.h"
+#include "modules/task/application/catalog/model_spec_catalog.h"
 #include "modules/task/application/task_dataset_binding.h"
 #include "modules/task/application/task_workspace_service.h"
 #include "modules/task/integration/storage/model_weight_assets.h"
@@ -808,7 +809,9 @@ void InferenceWorkspace::update_command_presentation() {
     const jocelin::model::ModelEntry* checked_model = weight ? service_->find_model(checked.front().first) : nullptr;
     if (od_filter_) {
         const jocelin::model::ModelEntry* model = checked_model ? checked_model : model_browser_->current_model();
-        od_filter_->set_nms_available(model && model->model_index == 0,
+        const ModelSpecOption* spec = model ? find_model_spec(jocelin::config::to_string(model->task),
+            jocelin::config::to_string(model->model_scale), model->model_index) : nullptr;
+        od_filter_->set_nms_available(spec && spec->has_nms_iou_control,
                                       service_->task().inference_config.od_nms_iou_threshold);
     }
     const bool show_batch_size = !od_filter_ || !weight || weight->format == jocelin::config::WeightType::LibTorch;

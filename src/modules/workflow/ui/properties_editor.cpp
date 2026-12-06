@@ -11,6 +11,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QSpinBox>
 #include <QVariant>
@@ -60,6 +61,7 @@ QWidget* task_editor(WorkflowGraph* graph, int node_id, std::function<void()> ch
     model_index->setObjectName("propertiesTaskModelIndex");
     const auto populate_models = [&config, model_index, model_scale] {
         const int current = config.model_index;
+        const QSignalBlocker block_signals(model_index);
         model_index->clear();
         for (const auto& option : model_spec_options) {
             if (config.task != option.task || model_scale->currentData().toString() != option.scale ||
@@ -130,11 +132,14 @@ QWidget* task_editor(WorkflowGraph* graph, int node_id, std::function<void()> ch
 
     QObject::connect(model_scale, qOverload<int>(&QComboBox::currentIndexChanged), editor,
         [&config, model_index, model_scale, populate_models, notify](int) {
-            if (model_scale->currentIndex() < 0) return;
+            if (model_scale->currentIndex() < 0) {
+                return;
+            }
             config.model_scale = model_scale->currentData().toString().toStdString();
             populate_models();
-            if (model_index->currentIndex() >= 0)
+            if (model_index->currentIndex() >= 0) {
                 config.model_index = model_index->currentData().toInt();
+            }
             notify();
         });
     QObject::connect(model_index, qOverload<int>(&QComboBox::currentIndexChanged), editor,

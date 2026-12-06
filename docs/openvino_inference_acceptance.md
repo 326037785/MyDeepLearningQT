@@ -1,5 +1,7 @@
 # OpenVINO CPU FP32 推理验收标准
 
+第 2、3 节保留原次验收的编号、文件名和实测数据。当前登记为 SG / Medium / 00、CLS / Small / 00 和 CLS / Nano / 00，对应下文当时的 `sg-1-m`、`cls-1-s` 和 `cls-2-n`。[当前模型规格](inference_model_weight_handle.md#62-网络文件命名)
+
 ## 1. 分支与输入
 
 每个模型规格各训练一次。用同一份 LibTorch checkpoint 作为 CPU FP32 基准和 OpenVINO 转换来源。转换产物为同目录、同文件名主体的 XML/BIN。保存后用 OpenVINO CPU FP32 重新加载，按 `weight_id` 选择派生分支走 Core 的 `inference::infer()` 入口。移走源 checkpoint 后，派生分支仍能从自己的 IR 和归一化快照完成推理。

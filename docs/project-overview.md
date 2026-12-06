@@ -65,7 +65,7 @@ Replacement then writes the new Dataset and synchronizes fresh bindings. Reviewi
 
 One `ModelEntry` represents one logical model created by training or external import. New, Inherit and Transfer create rows. Pause and Resume continue an unfinished row. Model conversion adds `ModelWeight` branches to the same row and records their source through `parent_weight_id`.
 
-The owning TaskNode determines the list's task type. Rows may have different model indices, scales, input sizes and class schemas. Compatibility is checked for the selected operation. The UI's model Capacity means `model_scale`; Dataset `bucket_capacity` means input images per sample.
+The owning TaskNode determines the list's task type. Model selection and validation use the complete Task–Capacity–Index specification. Indices start at 0 independently for each Task and Capacity. Rows may also have different input sizes and class schemas. The UI's model Capacity corresponds to `model_scale`. Dataset `bucket_capacity` is the number of input images per sample. [Registered model specifications](inference_model_weight_handle.md#62-网络文件命名)
 
 Each ModelWeight has a branch id, format, precision, role and artifact/runtime metadata. The browser groups branches under LibTorch, ONNX, OpenVINO and TensorRT columns. A concrete branch is selected by weight_id.
 

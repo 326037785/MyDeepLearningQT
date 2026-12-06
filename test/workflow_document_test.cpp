@@ -62,7 +62,7 @@ int main() {
     graph.connect(source_node_id, 0, node_id, 0);
 
     auto& task = std::get<studio::TaskNodeConfig>(graph.node(node_id).config);
-    task.model_index = 2;
+    task.model_index = 0;
     task.model_scale = "n";
     task.device = {
         jocelin::config::DeviceType::Gpu, 1, "cuda:1"};
@@ -177,7 +177,7 @@ int main() {
         decoded_dataset.items[0].sample_id != "sample-input" ||
         decoded_dataset.items[1].valid ||
         decoded_dataset.items[1].error != "decode failed" ||
-        decoded_task.task != "cls" || decoded_task.model_index != 2 ||
+        decoded_task.task != "cls" || decoded_task.model_index != 0 ||
         decoded_task.model_scale != "n" ||
         decoded_task.device.type != jocelin::config::DeviceType::Gpu ||
         decoded_task.device.index != 1 || decoded_task.device.id != "cuda:1" ||
@@ -316,6 +316,18 @@ int main() {
     auto unknown_field = QJsonDocument::fromJson(encoded).object();
     unknown_field["unexpected_field"] = true;
     if (!rejects(unknown_field)) return 6;
+
+    QJsonObject old_spec_document = QJsonDocument::fromJson(encoded).object();
+    QJsonArray old_spec_nodes = old_spec_document.value("nodes").toArray();
+    QJsonObject old_spec_node = old_spec_nodes.at(1).toObject();
+    QJsonObject old_spec = old_spec_node.value("config").toObject();
+    old_spec["model_index"] = 2;
+    old_spec_node["config"] = old_spec;
+    old_spec_nodes[1] = old_spec_node;
+    old_spec_document["nodes"] = old_spec_nodes;
+    if (!rejects(old_spec_document)) {
+        throw std::runtime_error("Workflow accepted the retired CLS Nano index");
+    }
 
     auto invalid_augment = QJsonDocument::fromJson(encoded).object();
     auto invalid_nodes = invalid_augment.value("nodes").toArray();

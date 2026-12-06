@@ -1272,7 +1272,8 @@ int main(int argc, char** argv) try {
     jocelin::model::ModelList classification_models;
     auto classification_model = model;
     classification_model.task = jocelin::config::ToolType::Cls;
-    classification_model.model_index = 1;
+    classification_model.model_index = 0;
+    classification_model.model_scale = jocelin::config::ModelScale::S;
     classification_model.classes = {{"class-dog", "dog"}, {"class-cat", "cat"}};
     classification_models.add(classification_model);
     studio::ModelListStorage::save(

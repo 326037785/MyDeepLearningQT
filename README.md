@@ -21,7 +21,7 @@ explicit installation. It does not compile backend sources or invoke the CLI.
 
 `Task` owns every task-specific decision and artifact:
 
-- task/index/scale model specification;
+- Task–Capacity–Index model specification;
 - training and inference settings;
 - `TaskDatasetBinding` sample selection, class schema, annotations, split,
   preprocessing and derived runtime quality findings;
@@ -48,11 +48,12 @@ Classification, semantic segmentation and object detection are available Task
 branches. OD uses the existing Core LibTorch pipeline, Task-owned classes and
 ModelList, box annotation, training, inference and typed result persistence. Its
 current input contract is one image per sample; explicitly reviewed empty images
-are valid negative samples. OD currently uses LibTorch checkpoints for inference.
+are valid negative samples. OD inference accepts supported LibTorch, ONNX and
+OpenVINO branches. The backend and device determine runtime availability.
 
 OD offers Model 0 at capacity N for YOLOv8n and Model 1 at capacity N for
-YOLO26n. Open the corresponding checkpoint from the existing ModelList to run
-inference. YOLO26n uses the one-to-one Top-K output and its results show the
+YOLO26n. Select the corresponding weight branch in ModelList to run inference.
+YOLO26n uses the one-to-one Top-K output and its results show the
 effective confidence threshold and detection limit.
 
 Configure OD training augmentation under **Train → Advanced → Data augmentation**.

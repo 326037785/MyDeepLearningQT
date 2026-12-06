@@ -657,6 +657,7 @@ int main(int argc, char** argv) try {
     route_model.id = "route_model";
     route_model.name = "Route model";
     route_model.task = jocelin::config::ToolType::Sg;
+    route_model.model_scale = jocelin::config::ModelScale::S;
     const auto add_route_weight = [&](const std::string& id,
                                       jocelin::config::WeightType format,
                                       const QString& path) {
@@ -991,7 +992,7 @@ int main(int argc, char** argv) try {
     window.findChild<QPushButton*>("addTask_clsButton")->click();
     const auto& classification = std::get<studio::TaskNodeConfig>(scene->model()->node(3).config);
     if (classification.task != "cls" ||
-        classification.model_index != 1 || classification.model_scale != "s" ||
+        classification.model_index != 0 || classification.model_scale != "s" ||
         scene->model()->connections().size() != 1)
         return 45;
     studio::ProjectManager import_project;
@@ -1021,9 +1022,21 @@ int main(int argc, char** argv) try {
             QMetaObject::invokeMethod(files, "accept", Qt::DirectConnection);
         } else if (dialog->objectName() == "importModelSpecDialog") {
             auto* spec = dialog->findChild<QComboBox*>("importModelSpec");
-            const int index = spec ? spec->findData(2) : -1;
-            if (index < 0) { dialog->reject(); return; }
-            spec->setCurrentIndex(index);
+            int nano_option = -1;
+            if (spec) {
+                for (int option = 0; option < spec->count(); ++option) {
+                    if (spec->itemData(option).toInt() == 0 &&
+                        spec->itemData(option, Qt::UserRole + 1).toString() == "n") {
+                        nano_option = option;
+                        break;
+                    }
+                }
+            }
+            if (nano_option < 0) {
+                dialog->reject();
+                return;
+            }
+            spec->setCurrentIndex(nano_option);
             dialog->findChild<QSpinBox*>("importImageWidth")->setValue(64);
             dialog->findChild<QSpinBox*>("importImageHeight")->setValue(64);
             dialog->findChild<QSpinBox*>("importClassCount")->setValue(2);
@@ -1049,7 +1062,9 @@ int main(int argc, char** argv) try {
         if (matching) {
             torch::serialize::OutputArchive classifier;
             classifier.write("bias", torch::full({2}, 4.5));
-            weights.write("classifier", classifier);
+            torch::serialize::OutputArchive network;
+            network.write("classifier", classifier);
+            weights.write("network", network);
         } else {
             weights.write("external_only", torch::ones({1}));
         }
@@ -1069,7 +1084,7 @@ int main(int argc, char** argv) try {
         if (studio::TaskWorkspaceService(reopened.active_workflow().document.graph, import_node_id).models().size() != (matching ? 1 : 2))
             throw std::runtime_error("external import did not create an independent model row");
         const auto& imported_model = studio::TaskWorkspaceService(reopened.active_workflow().document.graph, import_node_id).models().back();
-        if (imported_model.task != jocelin::config::ToolType::Cls || imported_model.model_index != 2 ||
+        if (imported_model.task != jocelin::config::ToolType::Cls || imported_model.model_index != 0 ||
             imported_model.model_scale != jocelin::config::ModelScale::N ||
             imported_model.training_status != jocelin::model::ModelTrainingStatus::Imported ||
             imported_model.imported_from_software_training || !imported_model.classes.empty() ||
@@ -1081,16 +1096,17 @@ int main(int argc, char** argv) try {
                 " status=" + jocelin::model::to_string(imported_model.training_status));
         const auto& weight = imported_model.weights.front();
         const auto metadata = jocelin::checkpoint::inspect_checkpoint(weight.path);
-        if (metadata.resumable() || metadata.num_classes != 2 || metadata.model_spec() != "cls-2-n")
+        if (metadata.resumable() || metadata.num_classes != 2 || metadata.model_spec() != "cls-0-n")
             throw std::runtime_error("external import fabricated training state or lost the target");
         QFile load_report(QDir(QString::fromStdString(imported_model.asset_directory)).filePath("libtorch_fp32-load-report.txt"));
         if (!load_report.open(QIODevice::ReadOnly) ||
             !load_report.readAll().startsWith(matching ? "loaded=1 " : "loaded=0 "))
             throw std::runtime_error("external import report was not persisted");
         if (matching) {
-            torch::serialize::InputArchive saved, classifier;
+            torch::serialize::InputArchive saved, network, classifier;
             saved.load_from(weight.path);
-            saved.read("classifier", classifier);
+            saved.read("network", network);
+            network.read("classifier", classifier);
             torch::Tensor bias;
             classifier.read("bias", bias);
             if (!bias.eq(4.5).all().item<bool>())

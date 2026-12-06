@@ -38,6 +38,7 @@
 
 #include <iostream>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 
@@ -271,9 +272,19 @@ int main(int argc, char** argv) try {
         throw std::runtime_error("OD Annotation showed unexpected details: " + details.toStdString());
     }
 
-    const bool verify_conversion = !yolo26 && jocelin::Ov::cpu_runtime_available();
-    const std::string converted_id = "openvino_fp32";
-    if (verify_conversion) {
+    struct Conversion {
+        const char* button;
+        const char* weight_id;
+        int column;
+        jocelin::config::WeightType format;
+    };
+    std::vector<Conversion> conversions{
+        {"weightConversionOnnx", "onnx_fp32", 2, jocelin::config::WeightType::Onnx}
+    };
+    if (jocelin::Ov::cpu_runtime_available()) {
+        conversions.push_back({"weightConversionOpenVino", "openvino_fp32", 3, jocelin::config::WeightType::OpenVino});
+    }
+    for (const Conversion& conversion : conversions) {
         control<QPushButton>(window, "workspaceStep5Button")->click();
         cell = rows->itemWidget(rows->topLevelItem(0), 1);
         QTimer::singleShot(0, [&] {
@@ -285,29 +296,38 @@ int main(int argc, char** argv) try {
                 dialog_error = "OD conversion popup did not open";
                 return;
             }
-            control<QPushButton>(*popup, "weightConversionOpenVino")->click();
+            control<QPushButton>(*popup, conversion.button)->click();
             control<QPushButton>(*popup, "weightConversionConfirm")->click();
         });
         control<QToolButton>(*cell, "projectModelConvertButton")->click();
         wait_for([&] {
-            return jocelin::model::find_weight(*task().model_list.find(model_id), converted_id) != nullptr;
-        }, dialog_error, "OD OpenVINO conversion did not finish");
+            return jocelin::model::find_weight(*task().model_list.find(model_id), conversion.weight_id) != nullptr;
+        }, dialog_error, "OD weight conversion did not finish");
         require(rows->topLevelItemCount() == 1, "OD conversion created another ModelList row");
-        cell = rows->itemWidget(rows->topLevelItem(0), 1);
-        QCheckBox* checked = control<QCheckBox>(*cell, "projectModelWeightDeleteCheckBox");
-        if (checked->isChecked()) {
-            checked->click();
+        const jocelin::model::ModelWeight* converted_weight =
+            jocelin::model::find_weight(*task().model_list.find(model_id), conversion.weight_id);
+        require(converted_weight->format == conversion.format && converted_weight->parent_weight_id == weight_id,
+            "OD conversion did not record the target format and source branch");
+        QTreeWidgetItem* model_row = rows->topLevelItem(0);
+        for (int column = 1; column < rows->columnCount(); ++column) {
+            QWidget* branch_cell = rows->itemWidget(model_row, column);
+            if (branch_cell) {
+                QCheckBox* checked = control<QCheckBox>(*branch_cell, "projectModelWeightDeleteCheckBox");
+                if (checked->isChecked()) {
+                    checked->click();
+                }
+            }
         }
-        QWidget* ir_cell = rows->itemWidget(rows->topLevelItem(0), 3);
-        require(ir_cell != nullptr, "OD OpenVINO branch is missing");
-        control<QCheckBox>(*ir_cell, "projectModelWeightDeleteCheckBox")->click();
+        QWidget* converted_cell = rows->itemWidget(model_row, conversion.column);
+        require(converted_cell != nullptr, "OD converted branch is missing");
+        control<QCheckBox>(*converted_cell, "projectModelWeightDeleteCheckBox")->click();
         require(infer->isEnabled() && device->currentData().toString() == "cpu" &&
                 !control<QSpinBox>(window, "inferenceBatchSize")->isVisible(),
-            "OD OpenVINO branch did not offer single-image CPU inference");
+            "OD converted branch did not offer single-image CPU inference");
         infer->click();
         wait_for([&] { return task().runtime.inference_status != "running"; },
-            dialog_error, "OD OpenVINO inference did not finish");
-        require(task().runtime.inference_status == "completed", "OD OpenVINO inference did not commit a result");
+            dialog_error, "OD inference from converted weights did not finish");
+        require(task().runtime.inference_status == "completed", "OD converted branch did not commit a result");
     }
 
     studio::ProjectManager reopened;
@@ -334,11 +354,13 @@ int main(int argc, char** argv) try {
             result.confidence_threshold == 0.33f && result.max_detections == 19 &&
             (yolo26 ? !result.nms_iou_threshold : result.nms_iou_threshold == 0.44f),
         "OD Filter settings or effective result values did not survive reopening");
-    if (verify_conversion) {
+    for (const Conversion& conversion : conversions) {
         const studio::InferenceResultSet* converted = recovered.inference_result(
-            QString::fromStdString(model_id), QString::fromStdString(converted_id));
-        require(converted && converted->samples.size() == 1 && converted->samples.front().source_sample_id == "validation",
-            "OD OpenVINO result did not reopen on the converted branch");
+            QString::fromStdString(model_id), QString::fromUtf8(conversion.weight_id));
+        require(converted && converted->samples.size() == 1 &&
+                converted->samples.front().source_sample_id == "validation" &&
+                std::holds_alternative<jocelin::result::od::OdResult>(converted->samples.front().result),
+            "OD result did not reopen on the converted branch");
     }
 
     studio::ModelActions model_actions(reopened, &window);
@@ -376,6 +398,12 @@ int main(int argc, char** argv) try {
         "OD model package import did not preserve channel order or create a new row");
     const jocelin::model::ModelWeight* imported_weight = jocelin::model::find_training_weight(imported);
     require(imported_weight != nullptr, "OD model package import lost the LibTorch branch");
+    for (const Conversion& conversion : conversions) {
+        const jocelin::model::ModelWeight* branch = jocelin::model::find_weight(imported, conversion.weight_id);
+        require(branch && branch->format == conversion.format && branch->parent_weight_id == weight_id &&
+                QFileInfo::exists(QString::fromStdString(branch->path)),
+            "OD model package import lost a converted branch or its source");
+    }
     const auto inputs = recovered.build_inference_request(jocelin::config::cpu_device(), imported, *imported_weight);
     jocelin::inference::Inference imported_job(inputs.request);
     const auto report = imported_job.infer(inputs.samples);

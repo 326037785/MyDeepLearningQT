@@ -10,7 +10,6 @@
 #include "modules/workflow/storage/workflow_document.h"
 
 #include <common/config/ai_config.h>
-#include <infer_network/ov/od/od_native_export.h>
 
 #include <QDir>
 #include <QFile>
@@ -841,8 +840,9 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     const auto tool_type = jocelin::config::tool_type_from_string(config.task);
     const bool detection = tool_type == jocelin::config::ToolType::Od;
     const auto model_scale = jocelin::config::model_scale_from_string(config.model_scale);
-    if (!supports_model_spec(config.task, config.model_index, config.model_scale))
+    if (!supports_model_spec(config.task, config.model_scale, config.model_index)) {
         throw std::runtime_error("model spec is not registered for the selected task");
+    }
     if (config.training.output_directory.empty())
         throw std::runtime_error("configure a training output directory");
 
@@ -1054,8 +1054,9 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
     if (model.task != task_type)
         throw std::runtime_error("selected checkpoint belongs to a different task repository");
     const std::string model_scale = jocelin::config::to_string(model.model_scale);
-    if (!supports_model_spec(config.task, model.model_index, model_scale))
+    if (!supports_model_spec(config.task, model_scale, model.model_index)) {
         throw std::runtime_error("checkpoint model spec is not registered for the selected task");
+    }
     if (output.empty())
         throw std::runtime_error("configure an inference output directory");
 
@@ -1106,14 +1107,9 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
     backend.device = device;
     backend.require_checkpoint_match = true;
     backend.use_checkpoint_config = true;
-    backend.allow_partial_checkpoint_load = false;
     // Core restores this model's normalization when it loads the selected asset.
     backend.morph_kernel_size = 5;
 
-    if (detection && weight.format != jocelin::config::WeightType::LibTorch &&
-        (weight.format != jocelin::config::WeightType::OpenVino || !jocelin::Ov::supports_od_network(backend))) {
-        throw std::runtime_error("OD inference is unavailable for the selected weight and model spec");
-    }
     jocelin::inference::InferenceRequest request;
     request.config = backend;
     request.weight_path = weight.path;

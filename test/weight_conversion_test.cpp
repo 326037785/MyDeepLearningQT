@@ -109,16 +109,16 @@ int main(int argc, char** argv) try {
         WeightType target = WeightType::Onnx;
     };
     std::vector<Scenario> scenarios{
-        {ToolType::Cls, 2, ModelScale::N, true, true},
-        {ToolType::Cls, 2, ModelScale::N, false, false},
-        {ToolType::Cls, 1, ModelScale::S, true, false},
+        {ToolType::Cls, 0, ModelScale::N, true, true},
+        {ToolType::Cls, 0, ModelScale::N, false, false},
+        {ToolType::Cls, 0, ModelScale::S, true, false},
         {ToolType::Sg, 0, ModelScale::S, true, false},
-        {ToolType::Sg, 1, ModelScale::M, true, false},
+        {ToolType::Sg, 0, ModelScale::M, true, false},
     };
     const auto capabilities = jocelin::runtime::available_runtime_capabilities();
     const bool openvino_available = capabilities.openvino_cpu_runtime_available;
     if (openvino_available) {
-        scenarios.push_back({ToolType::Cls, 2, ModelScale::N, true, true, WeightType::OpenVino});
+        scenarios.push_back({ToolType::Cls, 0, ModelScale::N, true, true, WeightType::OpenVino});
         scenarios.push_back({ToolType::Sg, 0, ModelScale::S, false, true, WeightType::OpenVino});
     }
     const auto gpu = std::find_if(capabilities.devices.begin(), capabilities.devices.end(), [](const auto& device) {

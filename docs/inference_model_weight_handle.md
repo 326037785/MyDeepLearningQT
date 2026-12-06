@@ -2,17 +2,14 @@
 
 ## 1. 范围与实施状态
 
-本文定义 DeepLearning Core 的推理后端组织、网络拼接、权重转换，以及 DeepLearningQT 中模型分支的管理规则，作为后续实现与目录迁移的设计依据。
+本文定义 DeepLearning Core 的推理后端组织、网络拼接、权重转换，以及 DeepLearningQT 中模型分支的管理规则。
 
-| 项目 | 当前状态 | 目标 |
+| 格式 | Core | Qt |
 | --- | --- | --- |
-| LibTorch 训练与推理 | 已实现 | 沿用现有模型与 checkpoint 契约 |
-| ONNX 转换与推理 | 已覆盖现有分类、分割模型 | 整合后端目录，保留已有行为 |
-| OpenVINO | Core 和 Studio 已接通 `sg-0-s`、`sg-1-m`、`cls-1-s`、`cls-2-n` 的原生 IR 转换和 CPU FP32 推理 | 支持外部 IR 独立导入 |
-| TensorRT | 已预留目录 | 完成原生网络、权重转换与推理接入 |
-| 外部推理资产独立导入 | 本文规定的目标能力 | 支持仅含指定推理格式分支的模型行 |
-
-OCR、目标检测等未来任务在明确输入输出与结果语义后，沿用本文的后端组织方式。
+| LibTorch | 六个规格的训练与推理 | 训练、导入、推理 |
+| ONNX | 六个规格的原生导出与推理 | 转换、模型包分支、推理 |
+| OpenVINO | 六个规格的原生 IR 导出与推理 | 转换、带元数据的模型包导入、CPU 推理 |
+| TensorRT | 六个规格的原生 Engine 导出与推理 | 部署 Core 提供的运行时 DLL，Engine 分支由 Core 运行 |
 
 ## 2. 术语与职责
 
@@ -38,10 +35,10 @@ LibTorch 承担训练执行。Core 的 C++ 模型实现定义网络结构，chec
 | --- | --- | --- |
 | LibTorch | CPU、可用的 CUDA GPU | 加载项目支持的 LibTorch 模型存档 |
 | ONNX | CPU、可用的 CUDA GPU | ONNX Runtime 加载并执行 ONNX 图 |
-| OpenVINO | 首期 CPU | 加载 OpenVINO IR 的 XML、BIN 文件组 |
+| OpenVINO | CPU | 加载 OpenVINO IR 的 XML、BIN 文件组 |
 | TensorRT | 支持的 NVIDIA GPU | 加载面向目标运行环境构建的 Engine |
 
-Core 提供实际后端能力，Qt 据此启用选项。TensorRT 转换记录构建环境、目标设备相关信息和精度，执行器在加载时核对兼容性。具体 SDK 版本在实施准备阶段确定。
+Core 提供实际后端能力，Qt 据此启用选项。TensorRT 转换记录构建环境、目标设备相关信息和精度，执行器在加载时核对兼容性。[Core 后端部署说明](../../MyLibtorchLearning/infer_network/README.md)
 
 ## 4. ModelList 与分支生命周期
 
@@ -68,11 +65,11 @@ Core 提供实际后端能力，Qt 据此启用选项。TensorRT 转换记录构
 
 ModelList 的分支集合表达当前资产，现有格式、来源和身份字段表达分支关系。操作入口直接查询这些信息。
 
-### 4.3 独立导入推理资产
+### 4.3 导入包含推理资产的模型包
 
-用户可以导入外部推理资产，创建仅含该格式分支的模型行。例如，导入 ONNX 后，该行仅包含 ONNX 分支，来源分支字段为空。
+Qt 从带完整 OpenVINO 元数据的 Studio 模型包导入推理分支。推理包可以只包含 OpenVINO 资产。含 LibTorch 的模型包可以携带同一模型的 ONNX 等推理分支。
 
-导入流程读取资产可提供的元数据，由用户补齐任务、类别和预处理等必要信息。Core 核对输入输出契约、资产完整性与后端兼容性；Qt 在成功后登记模型行。
+Qt 读取模型包中的完整规格、类别、输入尺寸和分支元数据，并检查必需的关联文件。包内有 LibTorch checkpoint 时，Qt 核对其规格与清单是否一致。推理启动后 Core 校验实际资产和后端契约。
 
 推理使用选定分支自身的资产与配置。训练及本文定义的原生权重转换使用有效的 LibTorch 源分支。
 
@@ -80,38 +77,7 @@ ModelList 的分支集合表达当前资产，现有格式、来源和身份字�
 
 ### 5.1 后端目录
 
-以下路径以 Core 的 `infer_network/` 为根：
-
-```text
-infer_network/
-├── onnx/
-│   ├── onnx_session.h/.cpp
-│   ├── cls/cls_onnx_network.h/.cpp
-│   └── sg/sg_onnx_network.h/.cpp
-├── ov/
-│   ├── common/
-│   ├── cls/
-│   │   ├── cls_small_01_network.h
-│   │   └── cls_nano_02_network.h
-│   └── sg/
-│       ├── sg_small_00_network.h
-│       └── sg_medium_01_network.h
-├── trt/
-│   ├── common/
-│   ├── cls/
-│   │   ├── cls_small_01_network.h
-│   │   └── cls_nano_02_network.h
-│   └── sg/
-│       ├── sg_small_00_network.h
-│       └── sg_medium_01_network.h
-└── conversion/onnx/
-```
-
-`common/` 的文件按实际函数职责划分。加载、编译、序列化和执行资源管理的实现文件归入所属后端目录。
-
-迁移时，将现有 `task/cls/onnx` 和 `task/sg/onnx` 的行为分别整合到 `onnx/cls` 和 `onnx/sg`。更新调用、包含路径、CMake 与相关文档后，删除原 `infer_network/task` 目录。
-
-现有 `conversion/onnx` 继续承担 ONNX 原生导出和转换校验。
+Core 的 `infer_network/onnx` 承担 ONNX 执行，`infer_network/conversion/onnx` 承担原生构图、导出和转换校验。`infer_network/ov` 和 `infer_network/trt` 各自负责原生构图与执行。构图和执行路径均按 `cls`、`sg` 和 `od` 组织。各后端共用操作归入所属后端的公共目录。[Core 推理模块](../../MyLibtorchLearning/infer_network/README.md)
 
 ### 5.2 命名空间
 
@@ -120,7 +86,7 @@ infer_network/
 | OpenVINO 公共函数与网络函数 | `jocelin::Ov` |
 | TensorRT 公共函数与网络函数 | `jocelin::Trt` |
 | ONNX 共享执行代码 | `jocelin::infer_network::onnx` |
-| ONNX 任务代码 | 上述 ONNX 命名空间下的 `cls`、`sg` |
+| ONNX 任务执行代码 | 上述 ONNX 命名空间下的 `cls`、`sg`、`od` |
 
 OpenVINO SDK 类型使用其自身的 `::ov` 命名空间。各后端函数直接使用各自 SDK 的原生类型与操作。
 
@@ -134,20 +100,22 @@ OpenVINO、TensorRT 提供各自的原生算子与构图 API。项目通过后�
 
 ### 6.2 网络文件命名
 
-网络头文件采用 `<task>_<capacity>_<index>_network.h`：
+原生构图头文件采用 `<task>_<capacity>_<index>_network.h`，入口采用 `build_<task>_<capacity>_<index>()`。
 
-- `task` 使用项目任务标识，例如 `cls`、`sg`。
+- `task` 使用项目任务标识 `cls`、`sg`、`od`。
 - `capacity` 对应 `model_scale`，当前使用 `nano`、`small`、`medium` 表达 N、S、M。
-- `index` 对应 `model_index`，使用至少两位的十进制编号。
+- `index` 对应 `model_index`。每个 Task 与 Capacity 组合独立从 0 编号，文件名和入口使用至少两位的十进制编号。
 
-| 任务 | model_scale | model_index | 文件名 | 当前实现 |
+| Task | Capacity | Index | Core 规格键 | 构图文件 |
 | --- | --- | --- | --- | --- |
-| CL | S | 1 | `cls_small_01_network.h` | ResNet18 分类 |
-| CL | N | 2 | `cls_nano_02_network.h` | MobileNetV1 分类 |
-| SG | S | 0 | `sg_small_00_network.h` | ResNet18 分割 |
-| SG | M | 1 | `sg_medium_01_network.h` | ViT 分割 |
+| CLS | Small | 00 | `cls-0-s` | `cls_small_00_network.h` |
+| CLS | Nano | 00 | `cls-0-n` | `cls_nano_00_network.h` |
+| SG | Small | 00 | `sg-0-s` | `sg_small_00_network.h` |
+| SG | Medium | 00 | `sg-0-m` | `sg_medium_00_network.h` |
+| OD | Nano | 00 | `od-0-n` | `od_nano_00_network.h` |
+| OD | Nano | 01 | `od-1-n` | `od_nano_01_network.h` |
 
-文件名依据模型规格保持稳定。修改该规格对应的网络时，转换流程继续核对源权重名称、形状和适用的版本信息。
+Qt 使用完整规格选择模型、读取项目并构建请求。转换流程按 Core 当前注册路径核对源权重名称和形状。[Core 模型规格规范](../../MyLibtorchLearning/docs/framework-regulations.md#模型规格与运行后端)
 
 ### 6.3 拼接规则
 
@@ -335,14 +303,15 @@ TensorRT 权重视图引用的原始数据和派生数据在整个构图与 Engi
 | --- | --- |
 | CL | `logits`、`features`、`classifier_weights` |
 | SG | `logits`、`features` |
+| OD | `p3`、`p4`、`p5` 原始 Head |
 
-任务适配代码将后端输出整理成现有结果处理需要的 CPU Tensor。外部资产导入按同一任务契约核对。
+Core 将后端输出整理成任务结果处理需要的 CPU Tensor。OD 按完整规格选择解码和候选格式。
 
 派生分支保存自身的归一化快照，推理启动时按配置恢复。任务预处理执行尺寸规范化和图像变换，结果模块继续负责原图尺寸恢复与后处理。
 
-### 8.2 首期范围
+### 8.2 尺寸与精度
 
-首期使用 Batch=1，H/W 采用现有任务规则规范化后的配置尺寸。OpenVINO 首先完成 CPU FP32 链路，TensorRT 首先完成 GPU FP32 链路，再扩展 FP16。精度元数据描述实际构建策略。
+原生构图使用 Batch=1，H/W 采用任务规则规范化后的配置尺寸。OpenVINO 导出 CPU FP32 IR，TensorRT 导出 GPU FP32 Engine。精度元数据描述实际构建策略。
 
 实现时逐项对齐归一化 epsilon、Resize 坐标语义、卷积分组、Linear 权重方向，以及 ViT 的 QKV、LayerNorm、GELU 和位置编码处理。
 
@@ -350,7 +319,7 @@ TensorRT 权重视图引用的原始数据和派生数据在整个构图与 Engi
 
 ### 8.3 ONNX 构图与执行
 
-当前 LibTorch → ONNX 原生导出在 C++ 中构建并保存 ONNX 图。ONNX 推理通过 Session 加载已保存图并执行。目录迁移保留两者已有职责和数值校验行为。
+LibTorch → ONNX 原生导出在 C++ 中构建、保存并重新加载 ONNX 图以核对转换结果。ONNX Runtime Session 加载并执行保存的图。
 
 ## 9. 资产与执行生命周期
 
@@ -360,18 +329,9 @@ Qt 在分支登记、Project 重开、Save As、对外导出、缺失诊断和�
 
 每次推理调用拥有本次执行器、执行上下文和临时缓冲。调用内的图像共享执行器；调用结束时，各后端按自身资源所有权释放运行对象。返回的任务结果持有独立 CPU 数据。
 
-## 10. 实施顺序与完成条件
+## 10. 验收
 
-| 阶段 | 工作内容 | 完成条件 |
-| --- | --- | --- |
-| 1 | 整合 ONNX 目录 | 原 task 目录删除，引用迁移完成，已有契约保留 |
-| 2 | 确定一个模型的函数与权重接口 | 公共函数、网络拼接和数据所有权明确 |
-| 3 | 完成 OpenVINO 首条链路 | 一个模型可转换、保存、加载并产生完整结果 |
-| 4 | 完成 TensorRT 首条链路 | 同一模型在目标 GPU 完成对应流程 |
-| 5 | 覆盖现有四种模型 | 每种声明支持的规格具有对应网络和转换能力 |
-| 6 | 完成 Qt 接入与独立导入 | 分支选择、保存、重开、导出和删除行为完整 |
-
-后续实施按相同预处理输入核对全部网络输出，并检查派生分支独立推理、OpenVINO 关联文件生命周期和后端资源释放。能力入口仅启用已经实现的模型、格式、精度与设备组合。
+Core 按相同预处理输入核对 LibTorch 与导出后端的网络输出。Qt 验收各规格的分支选择、模型包导入导出，以及推理结果在项目重开后的恢复。OpenVINO 验收同时检查 XML、BIN 的完整性。能力入口按模型规格、格式、精度和设备启用。
 
 分割和分类的逐分支数值门槛、合成数据复现步骤和实测结果见 [OpenVINO CPU FP32 推理验收标准](openvino_inference_acceptance.md)。
 

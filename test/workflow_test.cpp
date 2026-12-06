@@ -50,7 +50,7 @@ int main() {
     const auto& sg_config = std::get<studio::TaskNodeConfig>(defaults.node(first_node_id).config);
     const auto& cls_config = std::get<studio::TaskNodeConfig>(defaults.node(second_node_id).config);
     if (sg_config.task != "sg" || sg_config.model_index != 0 || sg_config.model_scale != "s" ||
-        cls_config.task != "cls" || cls_config.model_index != 1 || cls_config.model_scale != "s")
+        cls_config.task != "cls" || cls_config.model_index != 0 || cls_config.model_scale != "s")
         return 14;
 
     const int source_node_id =
@@ -93,6 +93,16 @@ int main() {
     config.model_scale = "s";
     if (!graph.validate_for_execution().empty())
         return 5;
+    config.model_scale = "m";
+    if (!graph.validate_for_execution().empty()) {
+        return 17;
+    }
+    config.model_index = 1;
+    if (graph.validate_for_execution().empty()) {
+        return 18;
+    }
+    config.model_index = 0;
+    config.model_scale = "s";
 
     // Each Task owns its binding while sharing the same raw Dataset.
     const int branch_node_id = graph.add_task_node({"cls"});

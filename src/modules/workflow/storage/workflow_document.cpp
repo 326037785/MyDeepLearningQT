@@ -1,6 +1,7 @@
 #include "modules/workflow/storage/workflow_document.h"
 
 #include "modules/task/application/task_dataset_binding.h"
+#include "modules/task/application/catalog/model_spec_catalog.h"
 #include "modules/task/application/catalog/task_module_catalog.h"
 #include "modules/project/storage/project_storage.h"
 #include "modules/task/integration/storage/segmentation_annotation_storage.h"
@@ -1155,6 +1156,9 @@ void config_from_json(Node& node, const QJsonObject& object, const QString& node
             required_string(
                 object, "model_scale",
                 context).toStdString();
+        if (!supports_model_spec(config.task, config.model_scale, config.model_index)) {
+            invalid_document(context, "unregistered Task model specification");
+        }
         const auto device = required_object(object, "device", context);
         require_exact_fields(device, {"type", "index", "id"}, "Task device");
         config.device.type = jocelin::config::device_type_from_string(

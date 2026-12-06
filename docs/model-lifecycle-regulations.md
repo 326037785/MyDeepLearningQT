@@ -70,7 +70,7 @@ Core 的 `pipeline_contract` 覆盖来源设置恢复、缺失信息报错和显
 
 **训练历史**：模型资产目录下的 `training_history.csv` 每个已完成 epoch 保存一行，包含训练和验证 loss、由 Core 对应 Task 提供的主指标名称及两组指标值。Qt 按记录中的指标名称和数值显示趋势，不在 Qt 中定义或选择各 Task 的评价标准。没有验证集时，验证字段为空。磁盘 Resume 按 Checkpoint 位置延续同一模型的 CSV。Checkpoint 沿用恢复权重所在目录。执行日志写入本次运行目录。Training 页选中模型行时读取 CSV 并显示趋势。缺少 CSV 的模型显示空曲线。
 
-TaskNode 的任务类型决定清单范围。各行可以有不同的 model_index、model_scale、输入尺寸和类别 schema。具体操作检查所选模型的兼容性。
+TaskNode 的任务类型决定清单范围。各行以 Task、Capacity、Index 共同标识模型规格，并可保存不同的输入尺寸和类别 schema。每个 Task 与 Capacity 组合独立从 0 编号。Qt 选择、导入、读取及执行模型时校验完整规格。[模型规格表](inference_model_weight_handle.md#62-网络文件命名)
 
 浏览器中的 Capacity 表示 model_scale。Dataset 的 bucket_capacity 表示单个 sample 的输入图片数。
 
@@ -137,7 +137,7 @@ ResultReference 保存 source_sample_id 和 Core typed Result。一个 bucket �
 
 Inference 的样本列表可按已分配的 split 和样本名称、路径或 ID 筛选。Ctrl/Shift 选择时只推理筛选结果中的选中图片；没有选中项时推理全部匹配图片。筛选不会修改 Task 的样本 Use 或 split。SG 推理保存 mask、color mask、heatmap 和结果数据，原图与结果的叠加在显示时生成，不额外保存 overlay 图片。
 
-OD 的 LibTorch 分支支持选填批大小，默认逐图推理。OD Index 0 可从现有 LibTorch 分支转换为 OpenVINO FP32 CPU，转换后的分支留在原模型行并逐图推理。
+OD 的 LibTorch 分支支持选填批大小，默认逐图推理。OD / Nano / 00 和 OD / Nano / 01 均可从 LibTorch 分支转换为 ONNX 或 OpenVINO FP32。转换后的分支留在原模型行，推理逐图执行。设备可用性由 Core 运行时决定。
 
 ### Inference Filter
 
@@ -152,10 +152,10 @@ Filter 的 Task 类型由当前 Node 确定。配置保存在该 TaskNode 的 Co
 | SG | Morphology、Iterations | `morphological_refine`、`morph_iterations` |
 | CL | Confidence | `cls_confidence_threshold` |
 | OD | Confidence | `od_confidence_threshold` |
-| OD Index 0 | NMS IoU | `od_nms_iou_threshold` |
+| OD / Nano / 00 | NMS IoU | `od_nms_iou_threshold` |
 | OD | Maximum detections | `od_max_detections` |
 
-单值范围由控件约束，SG 的 Area 和 Aspect ratio 最小值不得大于最大值。关闭 Morphology 时禁用 Iterations。Qt 将当前配置传入 `InferenceRequest::config`；Core 按任务应用过滤配置，并在结果中记录本次生效的设置。OD Index 1 使用模型内的 Top-K，结果中的 NMS IoU 为空。
+单值范围由控件约束，SG 的 Area 和 Aspect ratio 最小值不得大于最大值。关闭 Morphology 时禁用 Iterations。Qt 将当前配置传入 `InferenceRequest::config`，Core 按任务应用过滤配置并记录本次生效的设置。OD / Nano / 01 使用 Top-K，结果中的 NMS IoU 为空。
 
 Workflow 以 `sg_filter`、`cls_filter` 和 `od_filter` 保存对应 Task 的字段；未保存过滤设置时使用 Core 默认值。SG 的 `max_region_area` 使用 int64 字符串保存，`aspect_ratio_range` 保存为最小值和最大值的数组。
 

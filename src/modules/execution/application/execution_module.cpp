@@ -574,8 +574,9 @@ void ExecutionModule::start_training(
         auto& task = service.task();
         const auto tool_type = jocelin::config::tool_type_from_string(task.task);
         const auto model_scale = jocelin::config::model_scale_from_string(task.model_scale);
-        if (!supports_model_spec(task.task, task.model_index, task.model_scale))
+        if (!supports_model_spec(task.task, task.model_scale, task.model_index)) {
             throw std::runtime_error("model spec is not registered for the selected task");
+        }
         if (launch.mode != "new" && launch.mode != "inherit" &&
             launch.mode != "transfer" && launch.mode != "resume")
             throw std::runtime_error("unsupported training model source mode");
