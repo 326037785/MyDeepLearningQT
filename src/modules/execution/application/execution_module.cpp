@@ -121,6 +121,14 @@ ExecutionModule::ExecutionModule(ProjectManager& project, NodeWorkspace& workspa
     training_job_.completed = [this](const TrainingOutcome& result) {
         training_completed(result);
     };
+    inference_job_.warning = [this](const QString& message) {
+        log(message);
+        show_log();
+        auto* warning = new QMessageBox(QMessageBox::Warning, tr("Inference device fallback"),
+                                       message, QMessageBox::Ok, dialog_parent_);
+        warning->setAttribute(Qt::WA_DeleteOnClose);
+        warning->open();
+    };
     inference_job_.progress = [this](size_t done, size_t total, const QString& image) { inference_progress(done, total, image); };
     inference_job_.completed = [this](const InferenceOutcome& outcome) { inference_completed(outcome); };
     connect(&conversion_job_, &QFutureWatcher<ConversionOutcome>::finished,
@@ -177,7 +185,25 @@ void ExecutionModule::training_completed(const TrainingOutcome& result) {
     const int best_epoch = result.best_record ? result.best_record->epoch : 0;
     const double best_metric = result.best_record ? result.best_record->value : 0.0;
     const std::string metric_name = result.best_record ? result.best_record->name : std::string{};
-    auto* model = TaskWorkspaceService(graph(), active_training_node_id_).find_model(active_training_model_id_);
+    TaskWorkspaceService service(graph(), active_training_node_id_);
+    auto* model = service.find_model(active_training_model_id_);
+    if (model && result.stopped && !error && active_training_source_mode_ != "resume" &&
+        result.last_model_path.empty() && result.best_model_path.empty()) {
+        QDir directory(active_training_run_directory_);
+        const QString history = QString::fromLatin1(jocelin::training::training_history_filename);
+        if ((directory.exists(history) && !directory.remove(history)) ||
+            (directory.exists("training.log") && !directory.remove("training.log")) ||
+            !QDir().rmdir(directory.absolutePath())) {
+            error = ErrorInfo{ErrorDomain::Studio, static_cast<std::int32_t>(ErrorCode::ProjectWriteFailed),
+                tr("Cannot remove stopped training directory: %1").arg(directory.absolutePath())};
+        } else {
+            service.remove_model(active_training_model_id_);
+            model = nullptr;
+            active_training_run_directory_.clear();
+            active_training_log_path_.clear();
+            project_.mark_active_dirty();
+        }
+    }
     if (model) {
         if (result.total_epochs > 0) {
             model->completed_epochs = result.epoch;
@@ -337,22 +363,6 @@ void ExecutionModule::inference_progress(size_t done, size_t total, const QStrin
 }
 
 void ExecutionModule::inference_completed(const InferenceOutcome& outcome) {
-    if (outcome.fallback.occurred) {
-        const QString message = tr(
-            "Inference route fallback: requested %1 on %2, effective %3 on %4. %5")
-            .arg(
-                QString::fromStdString(jocelin::config::to_string(outcome.fallback.requested_weight_type)),
-                QString::fromStdString(outcome.fallback.requested_device.id),
-                QString::fromStdString(jocelin::config::to_string(outcome.fallback.effective_weight_type)),
-                QString::fromStdString(outcome.fallback.effective_device.id),
-                QString::fromStdString(outcome.fallback.reason));
-        log(message);
-        show_log();
-        auto* warning = new QMessageBox(QMessageBox::Warning, tr("Inference device fallback"),
-                                       message, QMessageBox::Ok, dialog_parent_);
-        warning->setAttribute(Qt::WA_DeleteOnClose);
-        warning->open();
-    }
     std::optional<ErrorInfo> error = outcome.error;
     if (!error) {
         try {
@@ -684,9 +694,9 @@ void ExecutionModule::start_training(
         const QString run_parent = QString::fromStdString(resume_model
             ? resume_model->asset_directory : task.training.output_directory);
         const QString run_directory = QDir(run_parent).filePath(run_directory_name);
-        if (!QDir().mkpath(run_directory))
-            throw std::runtime_error(
-                "cannot create the training run directory");
+        if (!QDir(run_parent).mkdir(run_directory_name)) {
+            throw std::runtime_error("cannot create the training run directory");
+        }
 
         jocelin::config::WeightSource weight_source;
         if (launch.mode == "inherit")
@@ -785,7 +795,9 @@ void ExecutionModule::start_training(
                      launch.mode);
         log(start_message);
         append_log_file(active_training_log_path_, start_message);
-        training_job_.start(std::move(request));
+        const int total_epochs = request.weight_source.mode == jocelin::config::WeightMode::Resume
+            ? resume_metadata.num_epochs : request.config.num_epochs;
+        training_job_.start(std::move(request), total_epochs);
     } catch (const std::exception& error) {
         if (!training_job_.is_running()) {
             if (created_model_row && !active_training_model_id_.isEmpty()) {

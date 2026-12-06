@@ -448,7 +448,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     save_interval_->setObjectName("trainingSaveInterval");
     save_interval_->setRange(1, 100000);
     save_interval_->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    save_interval_->setToolTip(tr("Save weights after this many epochs. Stop also saves the most recent completed epoch."));
+    save_interval_->setToolTip(tr("Save weights after this many epochs. Stopping before the first checkpoint discards the new run."));
     compact_control(save_interval_);
     advanced_form->addRow(tr("Save every (epochs)"), save_interval_);
 
@@ -516,7 +516,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     stop_->setObjectName("trainingStopButton");
     stop_->setProperty("destructive", true);
     stop_->setProperty("compact", true);
-    stop_->setToolTip(tr("End training after the current epoch and save the latest completed epoch."));
+    stop_->setToolTip(tr("Stop at an epoch boundary. A new run is discarded if it has no checkpoint."));
     stop_->setEnabled(false);
     stop_->hide();
     monitor_header->addWidget(stop_);

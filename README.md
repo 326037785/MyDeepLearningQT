@@ -34,8 +34,7 @@ use that list. The active training id and checkpoint refer to the same model row
 **Training completion**: Paused registers last.pt for Resume and Infer. Completed
 registers best.pt for Infer. Stopped ends the run and registers an available best.pt
 from completed epochs for Infer. Resume accepts Paused models with valid LibTorch
-training checkpoints. Stopping before the first completed epoch leaves an empty
-weight collection.
+training checkpoints. Stopping a new run before its first checkpoint discards its model row and run directory.
 
 **Project loading**: ProjectManager rejects malformed structures and metadata.
 Missing weight files produce diagnostics while the Project opens readably.

@@ -91,10 +91,9 @@ Resume and Infer.
 
 **Completed**: Qt registers best.pt for Infer.
 
-**Stopped**: Core ends the run at a batch boundary and retains completed-epoch
-checkpoints. Qt registers an available best.pt for Infer and keeps the Stopped
-status. An early Stop leaves an empty weight collection. Resume accepts Paused
-models with valid LibTorch training checkpoints.
+**Stopped**: Qt stops at an epoch boundary. Before the first checkpoint, it discards the
+new run and its model row. Once a checkpoint exists, Stop saves the completed epoch
+and retains the model for inference or disk Resume.
 
 ## 5. Results
 

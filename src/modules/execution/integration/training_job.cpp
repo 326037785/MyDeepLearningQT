@@ -1,6 +1,7 @@
 #include "modules/execution/integration/training_job.h"
 
 #include <QtConcurrent/QtConcurrentRun>
+#include <runtime/device_service.h>
 
 #include <cmath>
 #include <filesystem>
@@ -31,7 +32,7 @@ TrainingJob::~TrainingJob() {
     watcher_.waitForFinished();
 }
 
-void TrainingJob::start(jocelin::training::TrainingRequest request) {
+void TrainingJob::start(jocelin::training::TrainingRequest request, int total_epochs) {
     if (watcher_.isRunning()) {
         throw std::runtime_error("training job is already running");
     }
@@ -39,10 +40,27 @@ void TrainingJob::start(jocelin::training::TrainingRequest request) {
         const std::lock_guard<std::mutex> lock(command_mutex_);
         command_ = Command::Run;
     }
-    watcher_.setFuture(QtConcurrent::run([this, request = std::move(request)] { return run(request); }));
+    if (request.config.save_interval < 1 || total_epochs < 1) {
+        throw std::invalid_argument("training requires a positive save interval and epoch count");
+    }
+    if (!jocelin::runtime::device_is_available(request.config.device)) {
+        const QString selected = QString::fromStdString(request.config.device.id);
+        request.config.device = jocelin::config::cpu_device();
+        const QString message = tr("Training device fallback: %1 -> %2")
+            .arg(selected, QString::fromStdString(request.config.device.id));
+        if (log) {
+            log(message);
+        }
+        if (warning) {
+            warning(message);
+        }
+    }
+    watcher_.setFuture(QtConcurrent::run([this, request = std::move(request), total_epochs] {
+        return run(request, total_epochs);
+    }));
 }
 
-TrainingOutcome TrainingJob::run(const jocelin::training::TrainingRequest& request) {
+TrainingOutcome TrainingJob::run(const jocelin::training::TrainingRequest& request, int total_epochs) {
     namespace fs = std::filesystem;
 
     TrainingOutcome outcome;
@@ -57,13 +75,12 @@ TrainingOutcome TrainingJob::run(const jocelin::training::TrainingRequest& reque
 
     try {
         jocelin::training::Training job(request, post_log);
-        const auto& effective = job.effective_config();
         const auto& resume = job.resume();
         outcome.epoch = resume.epoch;
-        outcome.total_epochs = effective.num_epochs;
+        outcome.total_epochs = total_epochs;
         outcome.best_record = resume.best_record;
         outcome.best_model_path = resume.best_model_path;
-        if (resume.epoch > 0) {
+        if (request.weight_source.mode == jocelin::config::WeightMode::Resume) {
             outcome.last_model_path = request.weight_source.path;
         }
         for (const auto& adjustment : job.adjustments()) {
@@ -80,7 +97,7 @@ TrainingOutcome TrainingJob::run(const jocelin::training::TrainingRequest& reque
             }
         }
 
-        const fs::path directory = fs::u8path(effective.model_save_dir);
+        const fs::path directory = fs::u8path(request.config.model_save_dir);
         std::optional<EpochMetric> best_saved = resume.best_saved;
         int last_saved_epoch = resume.epoch;
         std::optional<EpochMetric> current;
@@ -133,7 +150,8 @@ TrainingOutcome TrainingJob::run(const jocelin::training::TrainingRequest& reque
                 stop = command_ == Command::Stop;
             }
             if (stop || outcome.epoch == outcome.total_epochs) {
-                if (stop && outcome.epoch > resume.epoch) {
+                if (stop && outcome.epoch > resume.epoch &&
+                    (!outcome.last_model_path.empty() || !outcome.best_model_path.empty())) {
                     save_epoch();
                 }
                 outcome.stopped = stop && outcome.epoch < outcome.total_epochs;
@@ -149,15 +167,22 @@ TrainingOutcome TrainingJob::run(const jocelin::training::TrainingRequest& reque
             if (improves(current, outcome.best_record)) {
                 outcome.best_record = current;
             }
+            {
+                const std::lock_guard<std::mutex> lock(command_mutex_);
+                if (command_ == Command::Stop && outcome.last_model_path.empty() && outcome.best_model_path.empty()) {
+                    outcome.stopped = true;
+                    break;
+                }
+            }
+            if (outcome.epoch % request.config.save_interval == 0) {
+                save_epoch();
+            }
             const TrainingProgress update{outcome.epoch, outcome.total_epochs, result};
             QMetaObject::invokeMethod(this, [this, update] {
                 if (progress) {
                     progress(update);
                 }
             }, Qt::QueuedConnection);
-            if (outcome.epoch % effective.save_interval == 0) {
-                save_epoch();
-            }
         }
 
         outcome.error = last_error ? last_error : best_error;

@@ -46,7 +46,7 @@ Core 提供实际后端能力，Qt 据此启用选项。TensorRT 转换记录构
 
 每行对应一个 ModelEntry。LibTorch、ONNX、OpenVINO、TensorRT 格式列组织各类权重，每个格式单元格通过现有 `weight_id` 选择具体分支；同一格式可以保存多个分支。
 
-新训练、继承训练、迁移训练和外部导入按现有规则创建模型行。暂停与恢复沿用原训练行。停止训练保留该行，并登记已完成 epoch 产生的可用权重；首个 epoch 完成前停止时，权重集合可以为空。
+新训练、继承训练、迁移训练和外部导入按现有规则创建模型行。暂停与恢复沿用原训练行。已有 checkpoint 时停止训练会保留该行并登记可用权重。新训练在首次周期保存前停止时移除该行和本次运行目录。
 
 模型规格选择网络实现，`model_id + weight_id` 定位所属 TaskNode 内的具体分支。完整生命周期见 [ModelList 与 Inference 使用规则](model-lifecycle-regulations.md)。
 

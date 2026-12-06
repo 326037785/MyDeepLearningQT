@@ -435,7 +435,7 @@ int main(int argc, char** argv) try {
                 temporary.filePath(folder).toStdString());
             jocelin::inference::Inference job(request.request);
             auto report = job.infer(request.samples);
-            require(!job.fallback().occurred && job.device() == device,
+            require(job.device() == device,
                     "converted inference did not use the selected device");
             return report;
         };

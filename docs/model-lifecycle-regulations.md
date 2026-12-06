@@ -62,7 +62,7 @@ Core 的 `pipeline_contract` 覆盖来源设置恢复、缺失信息报错和显
 
 达到生效的总 Epoch 后，Qt 将作业标记为 **Completed**，登记已保存的 Best 供 Infer。
 
-进入 **Stopped** 前，Qt 等当前完整 Epoch 返回，保存最近完成轮次的 Last，并按已保存轮次的验证指标登记 Best。同一轮按间隔已成功保存的产物直接复用。首轮开始前 Stop 时，模型保持 Stopped，权重集合为空。
+已有 checkpoint 时，进入 **Stopped** 前，Qt 等当前完整 Epoch 返回，保存最近完成轮次的 Last，并按已保存轮次的验证指标登记 Best。同一轮按间隔已成功保存的产物直接复用。首次周期保存前 Stop 会移除新训练的模型行及运行目录。自然结束时存在可用 checkpoint 则记为 Completed，缺少 checkpoint 则记为 Failed。
 
 **继承与迁移来源**：Training 行内勾选支持 Completed、Imported，以及持有有效 LibTorch training weight 的 Stopped 模型。无可用训练权重的行不能作为训练来源。
 

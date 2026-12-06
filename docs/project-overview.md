@@ -90,15 +90,14 @@ ModelList and Workflow references; Qt refreshes selection. Other Nodes retain th
 
 Studio keeps the job and its settings locked while it
 runs or pauses. Pause takes effect after the current Epoch returns. Resume
-continues on the same runtime. Stop lets the current Epoch finish and saves
-its state before releasing the job.
+continues on the same runtime. Stop takes effect at an Epoch boundary.
 
-Studio requests Best and Last at the configured save interval and on Stop.
+Studio requests Best and Last at the configured save interval and, after the first checkpoint, on Stop.
 The Training page exposes the interval in Advanced. Older projects default to
 one Epoch per save. Best selects the highest validation metric among successfully saved weights.
 The history includes every completed Epoch. Last holds the complete state for
 disk Resume. Studio registers an available Best for inference. A Stop before
-the first Epoch leaves the weight collection empty. A historical Paused model
+the first checkpoint discards the new run and its model row. A historical Paused model
 with a saved Last remains resumable.
 
 ## Inference and result selection
@@ -168,7 +167,7 @@ SG Annotation uses Core Regions. The editor converts canvas pixels when applying
 
 Qt annotation tools have task-independent definitions and gesture maintenance; each Task composes only the tools it needs and owns target edits, undo history and validation. The [annotation tool layering contract](annotation-tool-layering.md) records the implemented ownership boundary and behavior constraints.
 
-Training uses LibTorch on CPU or a selected GPU. Inference combines the selected weight with a compatible device and available executor. LibTorch and ONNX support CPU/GPU routes, OpenVINO supports CPU, and TensorRT supports GPU. Qt filters unsupported routes. Core reports device adjustments while preserving the selected weight; Qt displays the warning.
+Training uses LibTorch on CPU or a selected GPU. Inference combines the selected weight with a compatible device and available executor. LibTorch and ONNX support CPU/GPU routes, OpenVINO supports CPU, and TensorRT supports GPU. Qt filters unsupported routes. Qt passes an available device and displays a warning when the device used by Core differs from the user selection.
 
 Qt sends task filtering inputs through InferenceRequest::config. Core produces the effective parameters, flags, predictions and metrics in task Result objects. SG previews use SgResult::render_interest_mask(). Classification rejection is -1 and displays as Unknown.
 

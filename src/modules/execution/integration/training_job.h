@@ -36,7 +36,7 @@ public:
     explicit TrainingJob(QObject* parent = nullptr);
     ~TrainingJob() override;
 
-    void start(jocelin::training::TrainingRequest request);
+    void start(jocelin::training::TrainingRequest request, int total_epochs);
     void request_stop();
     void request_pause();
     bool request_resume();
@@ -51,7 +51,7 @@ public:
 private:
     enum class Command { Run, Pausing, Paused, Stop };
 
-    TrainingOutcome run(const jocelin::training::TrainingRequest& request);
+    TrainingOutcome run(const jocelin::training::TrainingRequest& request, int total_epochs);
 
     QFutureWatcher<TrainingOutcome> watcher_;
     std::mutex command_mutex_;

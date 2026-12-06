@@ -1,5 +1,6 @@
 #include "modules/execution/integration/inference_job.h"
 #include <QtConcurrent/QtConcurrentRun>
+#include <runtime/device_service.h>
 
 #include <algorithm>
 #include <iterator>
@@ -30,12 +31,25 @@ void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::
         (!samples.targets.empty() && samples.targets.size() != total)) {
         throw std::invalid_argument("inference requires a positive batch size and aligned samples");
     }
-    watcher_.setFuture(QtConcurrent::run([this, request = std::move(request), samples = std::move(samples), total] {
+    const jocelin::config::Device selected = request.config.device;
+    if (!jocelin::runtime::device_is_available(selected)) {
+        request.config.device = jocelin::config::cpu_device();
+    }
+    watcher_.setFuture(QtConcurrent::run([this, selected, request = std::move(request), samples = std::move(samples), total] {
         InferenceOutcome outcome;
         ErrorDomain legacy_domain = ErrorDomain::Core;
         try {
             jocelin::inference::Inference job(request);
-            outcome.fallback = job.fallback();
+            const jocelin::config::Device device = job.device();
+            if (device != selected) {
+                const QString message = tr("Inference device fallback: %1 -> %2")
+                    .arg(QString::fromStdString(selected.id), QString::fromStdString(device.id));
+                QMetaObject::invokeMethod(this, [this, message] {
+                    if (warning) {
+                        warning(message);
+                    }
+                }, Qt::QueuedConnection);
+            }
             const size_t batch_size = static_cast<size_t>(request.config.batch_size);
             for (size_t start = 0; start < total;) {
                 const size_t count = std::min(batch_size, total - start);
