@@ -739,6 +739,37 @@ int main(int argc, char** argv) try {
         require(loaded.task().training.save_interval == service.task().training.save_interval,
                 "the training save interval did not survive reopening");
     }
+    // An SG patch run records the network execution size on its model row, and
+    // the checkpoint backfill restores that size when the run ends.
+    execution.status = [](const QString&, int) {};
+    execution.log = [](const QString&) {};
+    service.task().training.by_patch = true;
+    service.task().training.image_width = service.task().training.image_height = 512;
+    service.task().training.patch_size = {128, 256};
+    service.task().training.step_size = {64, 128};
+    service.task().training.epochs = 1;
+    service.task().training.save_interval = 1;
+    QEventLoop patch_finished;
+    execution.changed = [&] { patch_finished.quit(); };
+    studio::TrainingLaunchRequest patch_request;
+    execution.start_training(node, patch_request);
+    require(execution.is_running() && training_error.isEmpty(), "SG patch training did not start");
+    const QString patch_model_id = QString::fromStdString(service.task().runtime.training_model_id);
+    auto* patch_row = service.find_model(patch_model_id);
+    require(patch_row && patch_row->image_height == 128 && patch_row->image_width == 256,
+            "new SG patch model row did not record the patch execution size");
+    // Break the recorded size so only the checkpoint backfill can restore it.
+    patch_row->image_height = 1;
+    patch_row->image_width = 1;
+    patch_finished.exec();
+    patch_row = service.find_model(patch_model_id);
+    require(patch_row && patch_row->training_status == jocelin::model::ModelTrainingStatus::Completed &&
+                patch_row->image_height == 128 && patch_row->image_width == 256,
+            "SG patch checkpoint backfill did not restore the patch execution size");
+    service.task().training.by_patch = false;
+    service.task().training.image_width = service.task().training.image_height = 64;
+    service.task().training.epochs = 100;
+    service.task().training.save_interval = 1;
     execution.status = [](const QString&, int) {};
     QStringList inference_messages;
     execution.log = [&](const QString& text) { inference_messages.push_back(text); };

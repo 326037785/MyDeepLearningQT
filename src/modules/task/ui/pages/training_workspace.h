@@ -63,6 +63,7 @@ private:
     void update_model_compatibility();
     void update_advanced_presentation();
     void update_training_content_height();
+    void refresh_patch_controls();
     TaskWorkspaceService* service_ = nullptr;
     bool training_busy_ = false;
     QComboBox* model_index_ = nullptr;
@@ -71,6 +72,17 @@ private:
     QSpinBox* image_height_ = nullptr;
     QLabel* image_size_separator_ = nullptr;
     QComboBox* image_size_preset_ = nullptr;
+    QWidget* image_size_ = nullptr;
+    QLabel* size_label_ = nullptr;
+    QLabel* patch_size_label_ = nullptr;
+    QLabel* step_size_label_ = nullptr;
+    QWidget* patch_size_row_ = nullptr;
+    QWidget* step_size_row_ = nullptr;
+    QCheckBox* by_patch_ = nullptr;
+    QSpinBox* patch_height_ = nullptr;
+    QSpinBox* patch_width_ = nullptr;
+    QSpinBox* step_height_ = nullptr;
+    QSpinBox* step_width_ = nullptr;
     QSpinBox* batch_size_ = nullptr;
     QSpinBox* epochs_ = nullptr;
     QSpinBox* save_interval_ = nullptr;

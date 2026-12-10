@@ -10,6 +10,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -523,6 +526,148 @@ int main(int argc, char** argv) try {
         if (targets[1].annotation_state != "unannotated" || label_of(targets[0]) != first_label + 1 ||
             label_of(targets[2]) != first_label || (task_name == "od" && targets[2].bbox_comps.front().box.cx() != 12)) return 82;
     }
+
+    // SG patch training submits every selected, annotated and healthy source
+    // sample once, keeps explicit Test images out and never copies a sample
+    // into a derived validation split.
+    studio::WorkflowDocument patch_document;
+    const int patch_source_node_id =
+        patch_document.graph.add_node(studio::NodeKind::DatasetInput);
+    const int patch_node_id = patch_document.graph.add_task_node({"sg"});
+    patch_document.graph.connect(patch_source_node_id, 0, patch_node_id, 0);
+    auto& patch_dataset = std::get<studio::DatasetConfig>(
+        patch_document.graph.node(patch_source_node_id).config);
+    patch_dataset.directory = temporary.path().toStdString();
+    for (int index = 0; index < 3; ++index) {
+        const QString image_path = root.filePath(QString("images/patch-%1.png").arg(index));
+        QImage image(16, 12, QImage::Format_RGB888);
+        image.fill(Qt::green);
+        if (!image.save(image_path)) {
+            return 83;
+        }
+        patch_dataset.items.push_back(
+            {image_path.toStdString(), {}, true, QString("patch-%1").arg(index).toStdString()});
+    }
+    auto& patch_task = std::get<studio::TaskNodeConfig>(
+        patch_document.graph.node(patch_node_id).config);
+    patch_task.model_index = 0;
+    patch_task.model_scale = "s";
+    patch_task.training.output_directory = root.filePath("models").toStdString();
+    patch_task.inference_output_directory = root.filePath("results").toStdString();
+    patch_task.training.by_patch = true;
+    patch_task.training.patch_size = {128, 256};
+    patch_task.training.step_size = {64, 128};
+    patch_task.dataset_binding.split_settings.train_percent = 75;
+    patch_task.dataset_binding.split_settings.validation_percent = 25;
+    studio::TaskWorkspaceService patch_service(patch_document.graph, patch_node_id);
+    patch_service.synchronize();
+    patch_service.add_class("foreground");
+    for (int index = 0; index < 3; ++index) {
+        const std::string sample_id = QString("patch-%1").arg(index).toStdString();
+        patch_service.set_segmentation_sample_empty(sample_id);
+        patch_service.set_sample_split(sample_id,
+            index == 0 ? "unassigned" : index == 1 ? "train" : "test");
+    }
+    const auto patch_request =
+        patch_service.build_training_request(jocelin::config::cpu_device());
+    if (patch_request.samples.samples.size() != 2 ||
+        !patch_request.config.by_patch ||
+        patch_request.config.patch_size != std::array<int, 2>{128, 256} ||
+        patch_request.config.step_size != std::array<int, 2>{64, 128} ||
+        std::abs(patch_request.config.patch_train_ratio - 0.75) > 1e-9) {
+        return 84;
+    }
+    const auto patch_split = [&patch_request](const std::string& sample_id) {
+        for (const auto& sample : patch_request.samples.samples) {
+            if (sample.sample_id == sample_id) return sample.split;
+        }
+        throw std::runtime_error("patch request is missing " + sample_id);
+    };
+    if (patch_split("patch-0") != jocelin::meta::AiMetaData::Split::Unassigned ||
+        patch_split("patch-1") != jocelin::meta::AiMetaData::Split::Train ||
+        std::any_of(patch_request.samples.samples.begin(), patch_request.samples.samples.end(),
+            [](const jocelin::meta::AiMetaData& sample) { return sample.sample_id == "patch-2"; })) {
+        return 85;
+    }
+    // A single Unassigned source sample is enough for a patch run.
+    patch_service.set_sample_split("patch-1", "test");
+    const auto unassigned_only =
+        patch_service.build_training_request(jocelin::config::cpu_device());
+    if (unassigned_only.samples.samples.size() != 1 ||
+        unassigned_only.samples.samples.front().sample_id != "patch-0") {
+        return 86;
+    }
+    patch_service.set_sample_split("patch-1", "train");
+    const auto rejects_patch = [&patch_service] {
+        try {
+            (void)patch_service.build_training_request(jocelin::config::cpu_device());
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    patch_task.training.patch_size = {100, 256};
+    if (!rejects_patch()) return 87;
+    patch_task.training.patch_size = {128, 256};
+    patch_task.training.step_size = {256, 128};
+    if (!rejects_patch()) return 88;
+    patch_task.training.step_size = {64, 128};
+    patch_task.dataset_binding.split_settings.train_percent = 0;
+    patch_task.dataset_binding.split_settings.validation_percent = 0;
+    if (!rejects_patch()) return 89;
+    patch_task.dataset_binding.split_settings.train_percent = 75;
+    patch_task.dataset_binding.split_settings.validation_percent = 25;
+
+    // A model carries the patch settings of its own run; inference and disk
+    // Resume follow the model while a new job follows the Task.
+    jocelin::model::ModelEntry patch_model;
+    patch_model.id = "patch-model";
+    patch_model.task = jocelin::config::ToolType::Sg;
+    patch_model.model_index = 0;
+    patch_model.model_scale = jocelin::config::ModelScale::S;
+    patch_model.classes = patch_service.training_classes();
+    patch_model.image_width = 512;
+    patch_model.image_height = 512;
+    const QString patch_model_directory = root.filePath("models/patch-model");
+    if (!QDir().mkpath(patch_model_directory)) {
+        return 90;
+    }
+    patch_model.asset_directory = patch_model_directory.toStdString();
+    jocelin::model::ModelWeight patch_weight;
+    patch_weight.id = "libtorch_fp32";
+    patch_weight.path = root.filePath("models/patch-model/last.pt").toStdString();
+    patch_model.weights.push_back(patch_weight);
+    const auto whole_image_inference = patch_service.build_inference_request(
+        jocelin::config::cpu_device(), patch_model, patch_weight);
+    if (whole_image_inference.request.config.by_patch) return 91;
+    QFile run_record(QDir(patch_model_directory).filePath("run.json"));
+    if (!run_record.open(QIODevice::WriteOnly)) {
+        return 92;
+    }
+    run_record.write(QJsonDocument(QJsonObject{
+        {"format", "deep_learning_training_run"},
+        {"by_patch", true},
+        {"patch_size", QJsonArray{128, 256}},
+        {"step_size", QJsonArray{64, 128}}}).toJson());
+    run_record.close();
+    const auto patch_inference = patch_service.build_inference_request(
+        jocelin::config::cpu_device(), patch_model, patch_weight);
+    if (!patch_inference.request.config.by_patch ||
+        patch_inference.request.config.patch_size != std::array<int, 2>{128, 256} ||
+        patch_inference.request.config.step_size != std::array<int, 2>{128, 256}) {
+        return 93;
+    }
+    patch_task.training.by_patch = false;
+    const auto resumed = patch_service.build_training_request(
+        jocelin::config::cpu_device(),
+        {jocelin::config::WeightMode::Resume, patch_weight.path}, &patch_model);
+    if (!resumed.config.by_patch ||
+        resumed.config.patch_size != std::array<int, 2>{128, 256} ||
+        resumed.config.step_size != std::array<int, 2>{64, 128}) {
+        return 94;
+    }
+    const auto new_job = patch_service.build_training_request(jocelin::config::cpu_device());
+    if (new_job.config.by_patch) return 95;
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

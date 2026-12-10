@@ -17,6 +17,7 @@
 #include "modules/task/ui/filters/inference_filter_panel.h"
 #include "modules/task/ui/filters/task_inference_filter.h"
 #include "modules/task/ui/filters/od_inference_filter.h"
+#include "modules/task/ui/filters/sg_inference_filter.h"
 #include "modules/task/ui/pages/task_page_ui.h"
 
 #include <runtime/inference_route.h>
@@ -239,6 +240,12 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
         }
     };
     models_layout->addWidget(filter_panel_);
+    patch_info_ = new QLabel(models);
+    patch_info_->setObjectName("inferencePatchInfo");
+    patch_info_->setProperty("configReadOnly", true);
+    patch_info_->setWordWrap(true);
+    patch_info_->hide();
+    models_layout->addWidget(patch_info_);
     model_browser_ = new ProjectModelBrowser(models);
     model_browser_->setObjectName("inferenceProjectModelBrowser");
     model_browser_->set_branch_check_selection();
@@ -398,6 +405,7 @@ void InferenceWorkspace::set_service(TaskWorkspaceService* service) {
 
     filter_panel_->set_config({});
     od_filter_ = nullptr;
+    sg_filter_ = nullptr;
     filter_panel_->set_content(nullptr);
     model_browser_->set_models({});
     service_ = service;
@@ -414,6 +422,7 @@ void InferenceWorkspace::set_service(TaskWorkspaceService* service) {
 
     std::unique_ptr<InferenceFilterContent> content = spec->create_content();
     od_filter_ = dynamic_cast<OdInferenceFilterContent*>(content.get());
+    sg_filter_ = dynamic_cast<SgInferenceFilterContent*>(content.get());
     filter_panel_->set_content(std::move(content));
     // Project saves can replace the TaskNode configuration while this page stays bound.
     filter_panel_->set_config([this]() -> jocelin::config::AiConfig& {
@@ -807,6 +816,23 @@ void InferenceWorkspace::update_command_presentation() {
     const jocelin::runtime::ComputeDevice* compute = selected_device();
     const jocelin::model::ModelWeight* weight = selected_weight(checked);
     const jocelin::model::ModelEntry* checked_model = weight ? service_->find_model(checked.front().first) : nullptr;
+    // The checked model decides patch mode; Core slides inference without overlap.
+    const ModelPatchSettings patch = checked_model
+        ? service_->model_patch_settings(*checked_model) : ModelPatchSettings{};
+    const bool patch_mode = checked_model && service_->task().task == "sg" && patch.by_patch;
+    if (patch_info_) {
+        patch_info_->setVisible(patch_mode);
+        if (patch_mode) {
+            patch_info_->setText(
+                tr("Patch %1 × %2 (H × W) · No overlap; stride equals patch size")
+                    .arg(patch.patch_size[0])
+                    .arg(patch.patch_size[1]));
+        }
+    }
+    // Patch inference always applies morphology, so the filter locks its switch.
+    if (sg_filter_) {
+        sg_filter_->set_morphology_locked(patch_mode);
+    }
     if (od_filter_) {
         const jocelin::model::ModelEntry* model = checked_model ? checked_model : model_browser_->current_model();
         const ModelSpecOption* spec = model ? find_model_spec(jocelin::config::to_string(model->task),

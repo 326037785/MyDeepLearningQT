@@ -42,6 +42,22 @@ if(EXISTS "${VTK_DIR}/vtk-config.cmake" OR EXISTS "${VTK_DIR}/VTKConfig.cmake")
         CommonCore CommonDataModel InteractionStyle RenderingCore RenderingOpenGL2
         RenderingQt GUISupportQt)
 endif()
+# Core 的 DeepLearningConfig 会 find_dependency(Torch)，而 LibTorch 的 Caffe2Config
+# 无条件 enable_language(CUDA)，VS 生成器为此要求 CUDA 的 MSBuild 集成。本工程不编译
+# .cu，只需 cudart 目标；预先创建 torch::cudart，让 cuda.cmake 顶部的包含守卫返回。
+if(MSVC AND NOT TARGET torch::cudart AND Torch_DIR)
+    get_filename_component(_torch_prefix "${Torch_DIR}/../../.." ABSOLUTE)
+    find_package(CUDAToolkit QUIET)
+    add_library(torch::cudart INTERFACE IMPORTED)
+    if(TARGET CUDA::cudart)
+        set_target_properties(torch::cudart PROPERTIES
+            INTERFACE_LINK_LIBRARIES CUDA::cudart)
+    elseif(EXISTS "${_torch_prefix}/lib/cudart64_12.lib")
+        set_target_properties(torch::cudart PROPERTIES
+            INTERFACE_LINK_LIBRARIES "${_torch_prefix}/lib/cudart64_12.lib")
+    endif()
+endif()
+
 find_package(DeepLearning CONFIG REQUIRED)
 
 get_filename_component(LIBTORCH_INSTALL_PREFIX "${Torch_DIR}/../../.." ABSOLUTE)

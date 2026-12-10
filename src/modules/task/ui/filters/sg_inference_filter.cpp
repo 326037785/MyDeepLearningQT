@@ -162,9 +162,27 @@ void SgInferenceFilterContent::load(const jocelin::config::AiConfig& config) {
     min_aspect_->setText(QString::number(config.aspect_ratio_range.low, 'g', std::numeric_limits<double>::max_digits10));
     max_aspect_->setText(config.aspect_ratio_range.high == std::numeric_limits<double>::max()
         ? QString{} : QString::number(config.aspect_ratio_range.high, 'g', std::numeric_limits<double>::max_digits10));
+    saved_morphological_refine_ = config.morphological_refine;
     morphology_->setChecked(config.morphological_refine);
     iterations_->setValue(config.morph_iterations);
-    iterations_->setEnabled(config.morphological_refine);
+    show_morphology_state();
+}
+
+void SgInferenceFilterContent::set_morphology_locked(bool locked) {
+    if (morphology_locked_ == locked) {
+        return;
+    }
+    morphology_locked_ = locked;
+    show_morphology_state();
+}
+
+void SgInferenceFilterContent::show_morphology_state() {
+    const QSignalBlocker blocker(morphology_);
+    morphology_->setEnabled(!morphology_locked_);
+    morphology_->setChecked(morphology_locked_ || saved_morphological_refine_);
+    morphology_->setToolTip(morphology_locked_
+        ? tr("Patch inference always applies morphology.") : QString{});
+    iterations_->setEnabled(morphology_->isChecked());
 }
 
 bool SgInferenceFilterContent::apply_to(jocelin::config::AiConfig& config, QString& error) const {
@@ -190,7 +208,11 @@ bool SgInferenceFilterContent::apply_to(jocelin::config::AiConfig& config, QStri
     config.min_region_area = min_area_->value();
     config.max_region_area = max_area;
     config.aspect_ratio_range = {min_aspect, max_aspect};
-    config.morphological_refine = morphology_->isChecked();
+    // Locked morphology belongs to patch inference, not to the Task preference.
+    if (!morphology_locked_) {
+        config.morphological_refine = morphology_->isChecked();
+        saved_morphological_refine_ = config.morphological_refine;
+    }
     config.morph_iterations = iterations_->value();
     return true;
 }

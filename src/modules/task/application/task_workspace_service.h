@@ -10,6 +10,7 @@
 #include <QString>
 #include <QImage>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -36,6 +37,14 @@ struct TaskSplitStats {
     int shared_validation = 0;
     int test = 0;
     int unassigned = 0;
+};
+
+// Patch mode, size and stride recorded for one model when its run was submitted
+// to Core. Sizes follow Core and are ordered (height, width).
+struct ModelPatchSettings {
+    bool by_patch = false;
+    std::array<int, 2> patch_size{512, 512};
+    std::array<int, 2> step_size{512, 512};
 };
 
 // Application service for the single-Task product flow. Views consume this
@@ -105,6 +114,9 @@ public:
     std::vector<jocelin::model::ModelClass> training_classes() const;
     bool training_class_space_matches(const jocelin::model::ModelEntry& model) const;
     bool inference_class_space_matches(const jocelin::model::ModelEntry& model) const;
+    // Reads the patch settings recorded for this model. Models without a record
+    // (older runs and external imports) stay on the whole-image path.
+    ModelPatchSettings model_patch_settings(const jocelin::model::ModelEntry& model) const;
 
     jocelin::training::TrainingRequest build_training_request(
         const jocelin::config::Device& device,

@@ -362,6 +362,8 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     run_grid->setHorizontalSpacing(ThemeTokens::Space2);
     run_grid->setVerticalSpacing(ThemeTokens::Space1);
     auto* image_size = new QWidget(run_section);
+    image_size_ = image_size;
+    image_size_->setObjectName("trainingImageSizeRow");
     auto* image_size_layout = new QHBoxLayout(image_size);
     image_size_layout->setContentsMargins(0, 0, 0, 0);
     image_size_layout->setSpacing(ThemeTokens::Space1);
@@ -390,6 +392,74 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     compact_control(image_size_preset_);
     image_size_layout->addWidget(image_size_preset_);
     image_size_preset_->hide();
+    // Patch mode replaces the whole-image size in the same cells with two
+    // height/width rows; each mode keeps its own values.
+    const auto size_row = [this, &compact_control, &field_label](QWidget* parent,
+            const QString& height_name, const QString& width_name, QSpinBox*& height, QSpinBox*& width) {
+        auto* row = new QWidget(parent);
+        auto* layout = new QHBoxLayout(row);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(ThemeTokens::Space1);
+        height = new QSpinBox(row);
+        height->setObjectName(height_name);
+        width = new QSpinBox(row);
+        width->setObjectName(width_name);
+        for (auto* value : {height, width}) {
+            value->setButtonSymbols(QAbstractSpinBox::NoButtons);
+            compact_control(value);
+        }
+        layout->addWidget(field_label(tr("H"), row));
+        layout->addWidget(height, 1);
+        layout->addWidget(field_label(tr("W"), row));
+        layout->addWidget(width, 1);
+        row->hide();
+        return row;
+    };
+    auto* size_labels = new QWidget(run_section);
+    auto* size_labels_layout = new QVBoxLayout(size_labels);
+    size_labels_layout->setContentsMargins(0, 0, 0, 0);
+    size_labels_layout->setSpacing(ThemeTokens::Space1);
+    size_label_ = field_label(tr("Input size"), size_labels);
+    patch_size_label_ = field_label(tr("Patch size"), size_labels);
+    step_size_label_ = field_label(tr("Training stride"), size_labels);
+    patch_size_label_->hide();
+    step_size_label_->hide();
+    size_labels_layout->addWidget(size_label_);
+    size_labels_layout->addWidget(patch_size_label_);
+    size_labels_layout->addWidget(step_size_label_);
+    auto* size_values = new QWidget(run_section);
+    auto* size_values_layout = new QVBoxLayout(size_values);
+    size_values_layout->setContentsMargins(0, 0, 0, 0);
+    size_values_layout->setSpacing(ThemeTokens::Space1);
+    patch_size_row_ = size_row(size_values, "trainingPatchHeight", "trainingPatchWidth",
+                               patch_height_, patch_width_);
+    patch_size_row_->setObjectName("trainingPatchSizeRow");
+    step_size_row_ = size_row(size_values, "trainingStepHeight", "trainingStepWidth",
+                              step_height_, step_width_);
+    step_size_row_->setObjectName("trainingStepSizeRow");
+    for (auto* value : {patch_height_, patch_width_}) {
+        value->setRange(64, 8192);
+        value->setSingleStep(64);
+    }
+    for (auto* value : {step_height_, step_width_}) {
+        value->setRange(1, 8192);
+    }
+    patch_height_->setToolTip(tr("Patch height in pixels; at least 64 and aligned to 64."));
+    patch_width_->setToolTip(tr("Patch width in pixels; at least 64 and aligned to 64."));
+    step_height_->setToolTip(tr("Training stride height in pixels; greater than 0 and not above the patch height."));
+    step_width_->setToolTip(tr("Training stride width in pixels; greater than 0 and not above the patch width."));
+    patch_height_->setAccessibleName(tr("Patch height"));
+    patch_width_->setAccessibleName(tr("Patch width"));
+    step_height_->setAccessibleName(tr("Training stride height"));
+    step_width_->setAccessibleName(tr("Training stride width"));
+    size_values_layout->addWidget(image_size);
+    size_values_layout->addWidget(patch_size_row_);
+    size_values_layout->addWidget(step_size_row_);
+    by_patch_ = new QCheckBox(tr("Patch training"), size_values);
+    by_patch_->setObjectName("trainingByPatch");
+    by_patch_->setToolTip(tr("Train on fixed-size windows of the original resolution instead of whole images."));
+    by_patch_->hide();
+    size_values_layout->addWidget(by_patch_);
     batch_size_ = new QSpinBox(run_section);
     batch_size_->setObjectName("trainingBatchSize");
     batch_size_->setRange(1, 1024);
@@ -411,9 +481,9 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     use_gpu_->setObjectName("trainingUseGpu");
     use_gpu_->setToolTip(tr("Prefer GPU when an available training device supports it."));
     compact_control(use_gpu_);
-    run_grid->addWidget(field_label(tr("Input size"), run_section), 0, 0);
+    run_grid->addWidget(size_labels, 0, 0, Qt::AlignTop);
     run_grid->addWidget(field_label(tr("Device"), run_section), 0, 1);
-    run_grid->addWidget(image_size, 1, 0);
+    run_grid->addWidget(size_values, 1, 0, Qt::AlignTop);
     run_grid->addWidget(use_gpu_, 1, 1);
     run_grid->addWidget(field_label(tr("Batch"), run_section), 2, 0);
     run_grid->addWidget(field_label(tr("Epochs"), run_section), 2, 1);
@@ -674,6 +744,9 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
         auto& value = service_->task().training;
         value.image_width = image_width_->value();
         value.image_height = image_height_->value();
+        value.by_patch = by_patch_->isChecked();
+        value.patch_size = {patch_height_->value(), patch_width_->value()};
+        value.step_size = {step_height_->value(), step_width_->value()};
         value.batch_size = batch_size_->value();
         value.epochs = epochs_->value();
         value.save_interval = save_interval_->value();
@@ -690,6 +763,13 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     };
     connect(image_width_, qOverload<int>(&QSpinBox::valueChanged), this, [commit_settings](int) { commit_settings(); });
     connect(image_height_, qOverload<int>(&QSpinBox::valueChanged), this, [commit_settings](int) { commit_settings(); });
+    connect(by_patch_, &QCheckBox::toggled, this, [this, commit_settings](bool) {
+        refresh_patch_controls();
+        commit_settings();
+    });
+    for (auto* value : {patch_height_, patch_width_, step_height_, step_width_}) {
+        connect(value, qOverload<int>(&QSpinBox::valueChanged), this, [commit_settings](int) { commit_settings(); });
+    }
     connect(image_size_preset_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this, commit_settings](int index) {
         if (rebuilding_ || index < 0 || !service_ || service_->task().task != "od") {
@@ -790,6 +870,21 @@ void TrainingWorkspace::update_advanced_presentation() {
 void TrainingWorkspace::update_training_content_height() {
     if (!settings_panel_ || !settings_panel_->layout()) return;
     settings_panel_->layout()->activate();
+}
+
+void TrainingWorkspace::refresh_patch_controls() {
+    if (!by_patch_ || !image_size_ || !size_label_) {
+        return;
+    }
+    const bool segmentation = service_ && service_->task().task == "sg";
+    const bool patch = segmentation && by_patch_->isChecked();
+    by_patch_->setVisible(segmentation);
+    size_label_->setVisible(!patch);
+    image_size_->setVisible(!patch);
+    patch_size_label_->setVisible(patch);
+    patch_size_row_->setVisible(patch);
+    step_size_label_->setVisible(patch);
+    step_size_row_->setVisible(patch);
 }
 
 void TrainingWorkspace::set_service(TaskWorkspaceService* service) {
@@ -985,11 +1080,17 @@ void TrainingWorkspace::refresh() {
         std::max(0, model_index_->findData(task.model_index)));
     image_width_->setValue(task.training.image_width);
     image_height_->setValue(task.training.image_height);
+    by_patch_->setChecked(task.training.by_patch);
+    patch_height_->setValue(task.training.patch_size[0]);
+    patch_width_->setValue(task.training.patch_size[1]);
+    step_height_->setValue(task.training.step_size[0]);
+    step_width_->setValue(task.training.step_size[1]);
     const bool detection = task.task == "od";
     image_width_->setVisible(!detection);
     image_height_->setVisible(!detection);
     image_size_separator_->setVisible(!detection);
     image_size_preset_->setVisible(detection);
+    refresh_patch_controls();
     image_size_preset_->setCurrentIndex(image_size_preset_->findData(
         task.training.image_width == task.training.image_height ? task.training.image_width : 0));
     batch_size_->setValue(task.training.batch_size);
@@ -1078,6 +1179,11 @@ void TrainingWorkspace::set_busy(bool busy) {
             static_cast<QWidget*>(image_width_),
             static_cast<QWidget*>(image_height_),
             static_cast<QWidget*>(image_size_preset_),
+            static_cast<QWidget*>(by_patch_),
+            static_cast<QWidget*>(patch_height_),
+            static_cast<QWidget*>(patch_width_),
+            static_cast<QWidget*>(step_height_),
+            static_cast<QWidget*>(step_width_),
             static_cast<QWidget*>(batch_size_),
             static_cast<QWidget*>(epochs_),
             static_cast<QWidget*>(learning_rate_),

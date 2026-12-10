@@ -10,6 +10,7 @@
 #include <Result/od/od_result.h>
 #include <Result/sg/sg_result.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -114,6 +115,10 @@ struct TrainingSettings {
     float weight_decay = 0.0001f;
     int image_width = 512;
     int image_height = 512;
+    // SG patch mode. Sizes follow Core and are ordered (height, width).
+    bool by_patch = false;
+    std::array<int, 2> patch_size{512, 512};
+    std::array<int, 2> step_size{512, 512};
     int workers = 4;
     std::string optimizer = "adam";
     std::string scheduler = "cosine";

@@ -45,6 +45,8 @@ private:
     QLabel* benchmark_ = nullptr;
     QLabel* state_ = nullptr;
     QLabel* sample_detail_ = nullptr;
+    QLabel* matrix_caption_ = nullptr;
+    QTableWidget* matrix_ = nullptr;
     QStackedWidget* canvas_stack_ = nullptr;
     ImageResultCanvas* segmentation_canvas_ = nullptr;
     ClassificationCanvas* classification_canvas_ = nullptr;

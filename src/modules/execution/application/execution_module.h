@@ -5,6 +5,7 @@
 #include "modules/workflow/ui/node_workspace.h"
 #include <QCoreApplication>
 #include <QFutureWatcher>
+#include <array>
 #include <functional>
 #include <optional>
 namespace studio {
@@ -59,6 +60,10 @@ private:
     QString active_training_run_directory_;
     QString active_training_started_at_;
     QString active_training_log_path_;
+    // Patch settings actually submitted to Core for the active run.
+    bool active_training_by_patch_ = false;
+    std::array<int, 2> active_training_patch_size_{512, 512};
+    std::array<int, 2> active_training_step_size_{512, 512};
     int active_inference_node_id_ = 0;
     QString active_inference_model_id_;
     QString active_inference_weight_id_;

@@ -12,6 +12,7 @@
 #include "modules/workflow/ui/workflow_scene.h"
 #include <common/exception/pipeline_exception.h>
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <iostream>
 
@@ -32,6 +33,9 @@
 #include <QGraphicsView>
 #include <QImage>
 #include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -617,6 +621,43 @@ int main(int argc, char** argv) try {
     if (!advanced_panel->isVisible()) return 74;
     advanced_toggle->click();
 
+    // SG patch training replaces the whole-image size in place and keeps both
+    // modes' values.
+    auto* by_patch = window.findChild<QCheckBox*>("trainingByPatch");
+    auto* whole_image_row = window.findChild<QWidget*>("trainingImageSizeRow");
+    auto* patch_size_row = window.findChild<QWidget*>("trainingPatchSizeRow");
+    auto* step_size_row = window.findChild<QWidget*>("trainingStepSizeRow");
+    auto* patch_height = window.findChild<QSpinBox*>("trainingPatchHeight");
+    auto* patch_width = window.findChild<QSpinBox*>("trainingPatchWidth");
+    auto* step_height = window.findChild<QSpinBox*>("trainingStepHeight");
+    auto* step_width = window.findChild<QSpinBox*>("trainingStepWidth");
+    if (!by_patch || by_patch->isHidden() || !whole_image_row || !patch_size_row ||
+        !step_size_row || !patch_height || !patch_width || !step_height || !step_width ||
+        whole_image_row->isHidden() || !patch_size_row->isHidden() || !step_size_row->isHidden()) {
+        return 105;
+    }
+    patch_height->setValue(128);
+    patch_width->setValue(256);
+    step_height->setValue(64);
+    step_width->setValue(128);
+    by_patch->click();
+    application.processEvents();
+    if (!task_config.training.by_patch ||
+        task_config.training.patch_size != std::array<int, 2>{128, 256} ||
+        task_config.training.step_size != std::array<int, 2>{64, 128} ||
+        patch_size_row->isHidden() || step_size_row->isHidden() ||
+        !whole_image_row->isHidden()) {
+        return 106;
+    }
+    by_patch->click();
+    application.processEvents();
+    if (task_config.training.by_patch || !patch_size_row->isHidden() ||
+        whole_image_row->isHidden() ||
+        task_config.training.patch_size != std::array<int, 2>{128, 256} ||
+        task_config.training.image_width == 128) {
+        return 107;
+    }
+
     window.findChild<QPushButton*>("workspaceStep5Button")->click();
     application.processEvents();
     auto* inference_images = window.findChild<QListWidget*>("inferenceImageList");
@@ -750,6 +791,11 @@ int main(int argc, char** argv) try {
     application.processEvents();
     QListWidget* classification_classes = owned_workspace.findChild<QListWidget*>("classificationClassList");
     QTabWidget* classification_inspector = owned_workspace.findChild<QTabWidget*>("classificationAnnotationInspector");
+    // Only SG offers patch training.
+    QCheckBox* classification_patch = owned_workspace.findChild<QCheckBox*>("trainingByPatch");
+    if (!classification_patch || !classification_patch->isHidden()) {
+        throw std::runtime_error("CL training page offered patch training");
+    }
     if (classification_inspector) {
         classification_inspector->setCurrentIndex(0);
         application.processEvents();
@@ -809,6 +855,10 @@ int main(int argc, char** argv) try {
         component.label = 1; component.interest = true;
         component.region.vRun.emplace_back(1, 1, 3, 1);
         value.components.push_back(component);
+        if (branch == "libtorch_fp32") {
+            value.metrics.available = true;
+            value.metrics.confusion_matrix = {{5, 1}, {2, 7}};
+        }
         result.samples.push_back({sample.sample_id, value});
         result_task.runtime.results.push_back(result);
     }
@@ -862,6 +912,10 @@ int main(int argc, char** argv) try {
         !annotation_result->text().contains("0.5000") || result_confidence() != 0.5) {
         throw std::runtime_error("Results branch selection did not refresh the Annotation prediction");
     }
+    auto* confusion_matrix = owned_workspace.findChild<QTableWidget*>("resultsConfusionMatrix");
+    if (!confusion_matrix || !confusion_matrix->isHidden()) {
+        throw std::runtime_error("result without a pixel-count matrix still showed the table");
+    }
     annotation_weight->setCurrentIndex(annotation_weight->findData("no_result"));
     if (result_branch->currentData().toString() != "no_result" || result_table->rowCount() != 0 ||
         annotation_canvas->has_prediction_overlay() || !annotation_result->text().contains("No inference result")) {
@@ -877,6 +931,16 @@ int main(int argc, char** argv) try {
     QMetaObject::invokeMethod(result_cell_branch, "activated", Qt::DirectConnection, Q_ARG(int, saved_branch_index));
     if (saved_branch_index < 0 || result_branch->currentData().toString() != "libtorch_fp32" || result_confidence() != 0.25) {
         throw std::runtime_error("Results model cell did not select its exact branch");
+    }
+    if (confusion_matrix->isHidden() || confusion_matrix->rowCount() != 2 ||
+        confusion_matrix->columnCount() != 2 ||
+        confusion_matrix->horizontalHeaderItem(0)->text() != "background" ||
+        confusion_matrix->horizontalHeaderItem(1)->text() != "foreground" ||
+        confusion_matrix->verticalHeaderItem(1)->text() != "foreground" ||
+        confusion_matrix->item(0, 0)->text() != "5" ||
+        confusion_matrix->item(1, 0)->text() != "2" ||
+        confusion_matrix->item(1, 1)->text() != "7") {
+        throw std::runtime_error("SG confusion matrix did not show the selected labeled result");
     }
     const int alternate_index = inference_branch->findData("libtorch_alternate");
     inference_branch->setCurrentIndex(alternate_index);
@@ -935,6 +999,57 @@ int main(int argc, char** argv) try {
     if (!route_device_type || route_device_type->currentText() != "CPU" ||
         !route_start || route_start->isEnabled() || !route_onnx || !route_openvino || !route_tensorrt) {
         return 92;
+    }
+    // Checking a weight of a patch-trained model shows its read-only patch
+    // geometry and locks the morphology switch; switching back releases it.
+    // Whole-image first: turn morphology off and apply the Task preference.
+    const QString patch_assets = root.filePath("patch-model-assets");
+    QDir().mkpath(patch_assets);
+    QFile patch_record(QDir(patch_assets).filePath("run.json"));
+    if (!patch_record.open(QIODevice::WriteOnly)) {
+        throw std::runtime_error("cannot write the patch model record");
+    }
+    patch_record.write(QJsonDocument(QJsonObject{
+        {"by_patch", true},
+        {"patch_size", QJsonArray{128, 256}},
+        {"step_size", QJsonArray{64, 128}}}).toJson());
+    patch_record.close();
+    route_service.task().model_list.entries().front().asset_directory = patch_assets.toStdString();
+    QCheckBox* route_libtorch = branch_check(route_rows, 1);
+    QLabel* patch_info = route_workspace.findChild<QLabel*>("inferencePatchInfo");
+    QCheckBox* morphology_switch = route_workspace.findChild<QCheckBox*>("sgFilterMorphology");
+    QSpinBox* morphology_iterations = route_workspace.findChild<QSpinBox*>("sgFilterIterations");
+    QLineEdit* patch_confidence = route_workspace.findChild<QLineEdit*>("sgFilterPixelConfidence");
+    QPushButton* patch_apply = route_workspace.findChild<QPushButton*>("inferenceFilterApply");
+    if (!route_libtorch || !patch_info || !morphology_switch || !morphology_iterations ||
+        !patch_confidence || !patch_apply || !patch_info->isHidden() || !morphology_switch->isEnabled()) {
+        throw std::runtime_error("whole-image model showed patch geometry or locked morphology");
+    }
+    morphology_switch->setChecked(false);
+    patch_apply->click();
+    if (route_service.task().inference_config.morphological_refine) {
+        throw std::runtime_error("whole-image morphology preference was not applied");
+    }
+    route_libtorch->click();
+    application.processEvents();
+    if (patch_info->isHidden() || !patch_info->text().contains("128 × 256") ||
+        !morphology_switch->isChecked() || morphology_switch->isEnabled() ||
+        !morphology_iterations->isEnabled()) {
+        throw std::runtime_error("patch model did not show its patch geometry or lock morphology");
+    }
+    // Apply while locked commits the other parameters and leaves the Task preference alone.
+    patch_confidence->setText("0.875");
+    patch_apply->click();
+    if (route_service.task().inference_config.confidence_threshold != 0.875f ||
+        route_service.task().inference_config.morphological_refine) {
+        throw std::runtime_error("locked Apply changed the whole-image morphology preference");
+    }
+    route_libtorch->click();
+    application.processEvents();
+    if (!patch_info->isHidden() || morphology_switch->isChecked() ||
+        !morphology_switch->isEnabled() || route_start->isEnabled() ||
+        route_service.task().inference_config.confidence_threshold != 0.875f) {
+        throw std::runtime_error("returning to a whole-image model lost the saved preferences");
     }
     for (QCheckBox* unavailable : {route_openvino, route_tensorrt}) {
         unavailable->click();

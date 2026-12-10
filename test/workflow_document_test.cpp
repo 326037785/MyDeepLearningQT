@@ -11,6 +11,9 @@
 #include <cmath>
 #include <stdexcept>
 #include <limits>
+#include <array>
+#include <cstdint>
+#include <vector>
 
 int main() {
     studio::WorkflowGraph empty;
@@ -244,6 +247,10 @@ int main() {
     segmentation.present_labels = {1};
     segmentation.predicted_area = 2;
     segmentation.mean_confidence = 0.9;
+    segmentation.metrics.confusion_matrix = {{10, 2}, {3, 20}};
+    sg_task.training.by_patch = true;
+    sg_task.training.patch_size = {128, 256};
+    sg_task.training.step_size = {64, 128};
     sg_task.runtime.results.front().samples.front().result = segmentation;
     QTemporaryDir sg_assets;
     const auto sg_serialized = studio::serialize_workflow(graph, positions);
@@ -289,6 +296,63 @@ int main() {
         restored.metrics.mean_iou != 0.6 ||
         cv::norm(restored.render_interest_mask(), segmentation.render_interest_mask(), cv::NORM_INF) != 0)
         return 8;
+    // Patch sizes keep the Core (height, width) order across save and reopen.
+    const auto& restored_training =
+        std::get<studio::TaskNodeConfig>(sg_decoded.graph.node(node_id).config).training;
+    if (!restored_training.by_patch ||
+        restored_training.patch_size != std::array<int, 2>{128, 256} ||
+        restored_training.step_size != std::array<int, 2>{64, 128}) {
+        return 61;
+    }
+    if (restored.metrics.confusion_matrix !=
+        std::vector<std::vector<std::uint64_t>>{{10, 2}, {3, 20}}) {
+        return 62;
+    }
+
+    // Projects saved before patch settings and before the pixel-count matrix
+    // still open, with whole-image defaults and an empty matrix.
+    QTemporaryDir retired_assets;
+    for (const auto& [path, data] : sg_serialized.inference_assets) {
+        const QString file = QDir(retired_assets.path()).filePath(path);
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        QJsonObject result = QJsonDocument::fromJson(data).object();
+        QJsonArray result_samples = result.value("samples").toArray();
+        QJsonObject result_sample = result_samples.at(0).toObject();
+        QJsonObject payload = result_sample.value("result").toObject();
+        QJsonObject payload_metrics = payload.value("metrics").toObject();
+        payload_metrics.remove("confusion_matrix");
+        payload["metrics"] = payload_metrics;
+        result_sample["result"] = payload;
+        result_samples[0] = result_sample;
+        result["samples"] = result_samples;
+        studio::ProjectStorage::write_atomic(file, QJsonDocument(result).toJson(QJsonDocument::Indented));
+    }
+    QJsonObject retired = QJsonDocument::fromJson(sg_serialized.json).object();
+    QJsonArray retired_nodes = retired.value("nodes").toArray();
+    QJsonObject retired_task = retired_nodes.at(1).toObject();
+    QJsonObject retired_config = retired_task.value("config").toObject();
+    QJsonObject retired_training = retired_config.value("training").toObject();
+    retired_training.remove("by_patch");
+    retired_training.remove("patch_size");
+    retired_training.remove("step_size");
+    retired_config["training"] = retired_training;
+    retired_task["config"] = retired_config;
+    retired_nodes[1] = retired_task;
+    retired["nodes"] = retired_nodes;
+    const studio::WorkflowDocument retired_decoded =
+        studio::parse_workflow(QJsonDocument(retired).toJson(), retired_assets.path());
+    const auto& retired_task_config =
+        std::get<studio::TaskNodeConfig>(retired_decoded.graph.node(node_id).config);
+    if (retired_task_config.training.by_patch ||
+        retired_task_config.training.patch_size != std::array<int, 2>{512, 512} ||
+        retired_task_config.training.step_size != std::array<int, 2>{512, 512}) {
+        return 63;
+    }
+    if (!std::get<jocelin::result::sg::SgResult>(
+            retired_task_config.runtime.results.front().samples.front().result)
+            .metrics.confusion_matrix.empty()) {
+        return 64;
+    }
 
     const auto rejects = [&assets](const QJsonObject& value) {
         try {

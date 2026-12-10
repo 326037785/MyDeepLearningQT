@@ -20,6 +20,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMessageBox>
@@ -193,6 +194,7 @@ void ExecutionModule::training_completed(const TrainingOutcome& result) {
         const QString history = QString::fromLatin1(jocelin::training::training_history_filename);
         if ((directory.exists(history) && !directory.remove(history)) ||
             (directory.exists("training.log") && !directory.remove("training.log")) ||
+            (directory.exists("run.json") && !directory.remove("run.json")) ||
             !QDir().rmdir(directory.absolutePath())) {
             error = ErrorInfo{ErrorDomain::Studio, static_cast<std::int32_t>(ErrorCode::ProjectWriteFailed),
                 tr("Cannot remove stopped training directory: %1").arg(directory.absolutePath())};
@@ -219,7 +221,12 @@ void ExecutionModule::training_completed(const TrainingOutcome& result) {
             error = ErrorInfo{ErrorDomain::Studio, static_cast<std::int32_t>(ErrorCode::TrainingCheckpointUnavailable),
                 tr("Training ended without an available checkpoint: %1").arg(QString::fromStdString(weight_path))};
         }
-        if (!error && has_weight && model->task == jocelin::config::ToolType::Od) {
+        // The model row records the network execution size. Patch runs execute at
+        // patch_size (height, width); OD already backfills its checkpoint size.
+        const bool backfill_checkpoint_size =
+            model->task == jocelin::config::ToolType::Od ||
+            (active_training_by_patch_ && model->task == jocelin::config::ToolType::Sg);
+        if (!error && has_weight && backfill_checkpoint_size) {
             try {
                 const auto checkpoint = jocelin::checkpoint::inspect_checkpoint(weight_path);
                 model->image_width = checkpoint.image_width;
@@ -283,6 +290,9 @@ void ExecutionModule::training_completed(const TrainingOutcome& result) {
             {"status", error ? "error" : (result.stopped ? "stopped" : "completed")},
             {"error", error ? error->diagnostic : QString{}},
             {"started_at", active_training_started_at_},
+            {"by_patch", active_training_by_patch_},
+            {"patch_size", QJsonArray{active_training_patch_size_[0], active_training_patch_size_[1]}},
+            {"step_size", QJsonArray{active_training_step_size_[0], active_training_step_size_[1]}},
             {"completed_at", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}};
         if (active_training_node_id_ != 0 &&
             graph().nodes().count(active_training_node_id_) != 0) {
@@ -329,6 +339,9 @@ void ExecutionModule::training_completed(const TrainingOutcome& result) {
     active_training_run_directory_.clear();
     active_training_started_at_.clear();
     active_training_log_path_.clear();
+    active_training_by_patch_ = false;
+    active_training_patch_size_ = {512, 512};
+    active_training_step_size_ = {512, 512};
     editing_changed(true);
     if (error) {
         runtime_status(tr("Error"), "error");
@@ -758,6 +771,12 @@ void ExecutionModule::start_training(
             model.classes = job_classes;
             model.image_width = task.training.image_width;
             model.image_height = task.training.image_height;
+            if (tool_type == jocelin::config::ToolType::Sg && request.config.by_patch) {
+                // Patch runs execute at patch_size (height, width), not at the
+                // whole-image size the Task still keeps for whole-image mode.
+                model.image_height = request.config.patch_size[0];
+                model.image_width = request.config.patch_size[1];
+            }
             model.asset_directory = run_directory.toStdString();
             model.creation_mode = launch.mode == "inherit"
                 ? jocelin::model::ModelCreationMode::InheritTraining
@@ -797,6 +816,25 @@ void ExecutionModule::start_training(
         append_log_file(active_training_log_path_, start_message);
         const int total_epochs = request.weight_source.mode == jocelin::config::WeightMode::Resume
             ? resume_metadata.num_epochs : request.config.num_epochs;
+        // Record what Core receives before the first epoch, so a run that is
+        // paused and later resumed from disk keeps its patch geometry.
+        active_training_by_patch_ = request.config.by_patch;
+        active_training_patch_size_ = request.config.patch_size;
+        active_training_step_size_ = request.config.step_size;
+        write_json_file(QDir(run_directory).filePath("run.json"), QJsonObject{
+            {"format", "deep_learning_training_run"},
+            {"run_id", run_id},
+            {"run_number", run_number},
+            {"model_id", active_training_model_id_},
+            {"source_mode", launch.mode},
+            {"task", QString::fromStdString(task.task)},
+            {"capacity", QString::fromStdString(task.model_scale)},
+            {"model_index", task.model_index},
+            {"status", "running"},
+            {"started_at", active_training_started_at_},
+            {"by_patch", active_training_by_patch_},
+            {"patch_size", QJsonArray{active_training_patch_size_[0], active_training_patch_size_[1]}},
+            {"step_size", QJsonArray{active_training_step_size_[0], active_training_step_size_[1]}}});
         training_job_.start(std::move(request), total_epochs);
     } catch (const std::exception& error) {
         if (!training_job_.is_running()) {
@@ -823,6 +861,9 @@ void ExecutionModule::start_training(
             active_training_run_directory_.clear();
             active_training_started_at_.clear();
             active_training_log_path_.clear();
+            active_training_by_patch_ = false;
+            active_training_patch_size_ = {512, 512};
+            active_training_step_size_ = {512, 512};
             editing_changed(true);
             workspace_.set_runtime_busy(false);
         }

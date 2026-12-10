@@ -616,6 +616,12 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime, const std::string& 
                     }
                     QJsonArray labels;
                     for (int label : result.present_labels) labels.append(label);
+                    QJsonArray matrix;
+                    for (const auto& row : result.metrics.confusion_matrix) {
+                        QJsonArray counts;
+                        for (std::uint64_t count : row) counts.append(static_cast<double>(count));
+                        matrix.append(counts);
+                    }
                     data.insert("components", components);
                     data.insert("present_labels", labels);
                     data.insert("image_width", result.image_width);
@@ -634,7 +640,8 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime, const std::string& 
                     data.insert("predicted_area", static_cast<double>(result.predicted_area));
                     data.insert("metrics", QJsonObject{
                         {"available", result.metrics.available}, {"precision", result.metrics.precision},
-                        {"recall", result.metrics.recall}, {"f1", result.metrics.f1}, {"mean_iou", result.metrics.mean_iou}});
+                        {"recall", result.metrics.recall}, {"f1", result.metrics.f1}, {"mean_iou", result.metrics.mean_iou},
+                        {"confusion_matrix", matrix}});
                     data.insert("mask_path", QString::fromStdString(result.mask_path));
                     data.insert("visualization_path", QString::fromStdString(result.visualization_path));
                 } else {
@@ -829,10 +836,27 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                     value.mask_path = required_string(data, "mask_path", sample_context).toStdString();
                     value.visualization_path = required_string(data, "visualization_path", sample_context).toStdString();
                     const auto metrics = required_object(data, "metrics", sample_context);
-                    require_exact_fields(metrics, {"available", "precision", "recall", "f1", "mean_iou"}, sample_context);
+                    QJsonObject metric_fields = metrics;
+                    // Older results were saved before the pixel-count matrix existed.
+                    metric_fields.remove("confusion_matrix");
+                    require_exact_fields(metric_fields, {"available", "precision", "recall", "f1", "mean_iou"}, sample_context);
                     value.metrics = {required_bool(metrics, "available", sample_context),
                         required_number(metrics, "precision", sample_context), required_number(metrics, "recall", sample_context),
                         required_number(metrics, "f1", sample_context), required_number(metrics, "mean_iou", sample_context)};
+                    if (metrics.contains("confusion_matrix")) {
+                        for (const auto& row : required_array(metrics, "confusion_matrix", sample_context)) {
+                            if (!row.isArray()) invalid_document(sample_context, "confusion_matrix rows must be arrays");
+                            std::vector<std::uint64_t> counts;
+                            for (const auto& count : row.toArray()) {
+                                const double pixels = count.toDouble();
+                                if (!count.isDouble() || !std::isfinite(pixels) || pixels < 0 ||
+                                    std::trunc(pixels) != pixels || pixels >= 18446744073709551616.0)
+                                    invalid_document(sample_context, "confusion_matrix must contain nonnegative integer pixel counts");
+                                counts.push_back(static_cast<std::uint64_t>(pixels));
+                            }
+                            value.metrics.confusion_matrix.push_back(std::move(counts));
+                        }
+                    }
                     for (const auto& label : required_array(data, "present_labels", sample_context)) {
                         if (!label.isDouble() || label.toDouble() < 1 || label.toDouble() > 255 ||
                             std::trunc(label.toDouble()) != label.toDouble())
@@ -1011,6 +1035,9 @@ QJsonObject config_to_json(const Node& node, std::vector<std::pair<QString, QByt
                 {"weight_decay", training.weight_decay},
                 {"image_width", training.image_width},
                 {"image_height", training.image_height},
+                {"by_patch", training.by_patch},
+                {"patch_size", QJsonArray{training.patch_size[0], training.patch_size[1]}},
+                {"step_size", QJsonArray{training.step_size[0], training.step_size[1]}},
                 {"workers", training.workers},
                 {"optimizer", QString::fromStdString(training.optimizer)},
                 {"scheduler", QString::fromStdString(training.scheduler)},
@@ -1103,6 +1130,10 @@ void config_from_json(Node& node, const QJsonObject& object, const QString& node
             required_object(object, "training", context);
         QJsonObject training_fields = training;
         training_fields.remove("save_interval");
+        // Patch settings were added later; older projects keep their defaults.
+        training_fields.remove("by_patch");
+        training_fields.remove("patch_size");
+        training_fields.remove("step_size");
         require_exact_fields(
             training_fields,
             {"batch_size", "epochs", "learning_rate",
@@ -1205,6 +1236,28 @@ void config_from_json(Node& node, const QJsonObject& object, const QString& node
             required_integer(
                 training, "image_height",
                 "Task training");
+        if (training.contains("by_patch")) {
+            config.training.by_patch =
+                required_bool(training, "by_patch", "Task training");
+        }
+        const auto read_size_pair = [&training](const char* field, std::array<int, 2>& target) {
+            if (!training.contains(field)) {
+                return;
+            }
+            const QJsonArray values =
+                required_array(training, field, "Task training");
+            if (values.size() != 2) {
+                invalid_document(
+                    "Task training",
+                    QString("field '%1' must contain height and width")
+                        .arg(QString::fromLatin1(field)));
+            }
+            target = {
+                required_integer(QJsonObject{{"value", values[0]}}, "value", "Task training"),
+                required_integer(QJsonObject{{"value", values[1]}}, "value", "Task training")};
+        };
+        read_size_pair("patch_size", config.training.patch_size);
+        read_size_pair("step_size", config.training.step_size);
         config.training.workers =
             required_integer(
                 training, "workers",

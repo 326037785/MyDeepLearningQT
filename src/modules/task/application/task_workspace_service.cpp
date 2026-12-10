@@ -17,6 +17,9 @@
 #include <QHash>
 #include <QImage>
 #include <QImageReader>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QStringList>
 #include <QUuid>
 
@@ -832,6 +835,32 @@ bool TaskWorkspaceService::inference_class_space_matches(const jocelin::model::M
     return trusted && class_permutation(model.classes, training_classes()).has_value();
 }
 
+ModelPatchSettings TaskWorkspaceService::model_patch_settings(const jocelin::model::ModelEntry& model) const {
+    ModelPatchSettings settings;
+    if (model.asset_directory.empty()) {
+        return settings;
+    }
+    QFile run(QDir(QString::fromStdString(model.asset_directory)).filePath("run.json"));
+    if (!run.open(QIODevice::ReadOnly)) {
+        return settings;
+    }
+    const QJsonDocument document = QJsonDocument::fromJson(run.readAll());
+    if (!document.isObject()) {
+        return settings;
+    }
+    const QJsonObject record = document.object();
+    settings.by_patch = record.value("by_patch").toBool(false);
+    // A record that announces patch mode without usable sizes must fail in Core
+    // instead of silently running the weights at another geometry.
+    const QJsonArray patch = record.value("patch_size").toArray();
+    const QJsonArray step = record.value("step_size").toArray();
+    settings.patch_size = {patch.size() == 2 ? patch[0].toInt() : 0,
+                           patch.size() == 2 ? patch[1].toInt() : 0};
+    settings.step_size = {step.size() == 2 ? step[0].toInt() : 0,
+                          step.size() == 2 ? step[1].toInt() : 0};
+    return settings;
+}
+
 jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     const jocelin::config::Device& device,
     jocelin::config::WeightSource weight_source,
@@ -861,6 +890,37 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
         throw std::runtime_error("resume model class space does not match the current Task");
     }
 
+    // A resumed run keeps the patch settings its weights were trained with;
+    // a new run uses the current Task settings.
+    ModelPatchSettings patch;
+    if (resume_model) {
+        patch = model_patch_settings(*resume_model);
+    } else {
+        patch.by_patch = config.training.by_patch;
+        patch.patch_size = config.training.patch_size;
+        patch.step_size = config.training.step_size;
+    }
+    const bool patch_mode = tool_type == jocelin::config::ToolType::Sg && patch.by_patch;
+    int patch_percent_total = 0;
+    if (patch_mode) {
+        for (int index = 0; index < 2; ++index) {
+            if (patch.patch_size[index] < 64 || patch.patch_size[index] % 64 != 0) {
+                throw std::runtime_error(
+                    "SG patch size requires each dimension of at least 64 aligned to 64");
+            }
+            if (patch.step_size[index] <= 0 || patch.step_size[index] > patch.patch_size[index]) {
+                throw std::runtime_error(
+                    "SG patch stride requires 0 < stride <= patch size in each dimension");
+            }
+        }
+        patch_percent_total =
+            binding().split_settings.train_percent + binding().split_settings.validation_percent;
+        if (patch_percent_total <= 0) {
+            throw std::runtime_error(
+                "SG patch training requires a positive train or validation split percentage");
+        }
+    }
+
     jocelin::meta::SampleSet samples;
     samples.dataset_root = source_dataset().directory;
     samples.dataset_name =
@@ -875,7 +935,11 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
             refresh_classification_annotation(binding().classes, verified);
         if (verified.annotation_state != "annotated") continue;
         const std::string split = normalized_split(sample_binding.split);
-        if (split != "train" && split != "validation") {
+        // Patch training builds its own window split from every source image;
+        // only an explicit Test assignment stays out of training.
+        if (patch_mode) {
+            if (split == "test") continue;
+        } else if (split != "train" && split != "validation") {
             continue;
         }
         if (!sample_binding.quality_issues.empty()) {
@@ -885,9 +949,13 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
         jocelin::meta::AiMetaData sample;
         sample.dataset_id = samples.dataset_name;
         sample.sample_id = sample_binding.sample_id;
-        sample.split = split == "validation"
-            ? jocelin::meta::AiMetaData::Split::Validation
-            : jocelin::meta::AiMetaData::Split::Train;
+        if (split == "validation") {
+            sample.split = jocelin::meta::AiMetaData::Split::Validation;
+        } else if (split == "train" || !patch_mode) {
+            sample.split = jocelin::meta::AiMetaData::Split::Train;
+        } else {
+            sample.split = jocelin::meta::AiMetaData::Split::Unassigned;
+        }
         sample.image_paths = sample_binding.image_paths;
         sample.annotation_state = jocelin::meta::AiMetaData::AnnotationState::Annotated;
         if (!detection) {
@@ -914,14 +982,15 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
             "selected split contains a malformed sample; first: " +
             malformed.front());
     if (samples.empty()) throw std::runtime_error("selected Task data produced no trainable samples");
-    if (!has_train) throw std::runtime_error("assign at least one selected sample to the train split");
+    if (!patch_mode && !has_train) throw std::runtime_error("assign at least one selected sample to the train split");
 
     const bool has_explicit_validation = std::any_of(
         samples.samples.begin(), samples.samples.end(),
         [](const jocelin::meta::AiMetaData& sample) {
             return sample.split == jocelin::meta::AiMetaData::Split::Validation;
         });
-    if (!has_explicit_validation) {
+    // Core splits the patch windows itself, so no sample is copied into validation.
+    if (!patch_mode && !has_explicit_validation) {
         std::map<std::string, std::vector<size_t>> validation_strata;
         for (size_t index = 0; index < samples.samples.size(); ++index) {
             if (samples.samples[index].split != jocelin::meta::AiMetaData::Split::Train) continue;
@@ -1026,6 +1095,13 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     backend.augment = config.training.augment;
     backend.normalize = !detection && binding().preprocessing.normalize;
     backend.bgr_to_rgb = true;
+    if (patch_mode) {
+        backend.by_patch = true;
+        backend.patch_size = patch.patch_size;
+        backend.step_size = patch.step_size;
+        backend.patch_train_ratio =
+            static_cast<double>(binding().split_settings.train_percent) / patch_percent_total;
+    }
 
     jocelin::training::TrainingRequest request;
     request.config = backend;
@@ -1111,6 +1187,13 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
     backend.use_checkpoint_config = true;
     // Core restores this model's normalization when it loads the selected asset.
     backend.morph_kernel_size = 5;
+    // The selected weight decides the mode; inference slides without overlap.
+    const ModelPatchSettings patch = model_patch_settings(model);
+    if (task_type == jocelin::config::ToolType::Sg && patch.by_patch) {
+        backend.by_patch = true;
+        backend.patch_size = patch.patch_size;
+        backend.step_size = patch.patch_size;
+    }
 
     jocelin::inference::InferenceRequest request;
     request.config = backend;

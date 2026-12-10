@@ -27,6 +27,7 @@ class ClassificationCanvas;
 class ImageResultCanvas;
 class InferenceFilterPanel;
 class OdInferenceFilterContent;
+class SgInferenceFilterContent;
 class ProjectModelBrowser;
 class TaskWorkspaceService;
 
@@ -67,6 +68,7 @@ private:
     ProjectModelBrowser* model_browser_ = nullptr;
     InferenceFilterPanel* filter_panel_ = nullptr;
     OdInferenceFilterContent* od_filter_ = nullptr; // Owned by the filter panel.
+    SgInferenceFilterContent* sg_filter_ = nullptr; // Owned by the filter panel.
     QListWidget* images_ = nullptr;
     QComboBox* sample_split_filter_ = nullptr;
     QLineEdit* sample_search_ = nullptr;
@@ -77,6 +79,7 @@ private:
     QComboBox* device_type_ = nullptr;
     QComboBox* device_ = nullptr;
     QLabel* checked_target_ = nullptr;
+    QLabel* patch_info_ = nullptr;
     QSpinBox* batch_size_ = nullptr;
     QLabel* batch_label_ = nullptr;
     QPushButton* start_ = nullptr;

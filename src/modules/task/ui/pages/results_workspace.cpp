@@ -28,6 +28,7 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QStackedWidget>
+#include <QStringList>
 #include <QTableWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -238,6 +239,23 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
     sample_detail_->setWordWrap(true);
     sample_detail_->setProperty("meta", true);
     detail_layout->addWidget(sample_detail_);
+    matrix_caption_ = new QLabel(detail);
+    matrix_caption_->setObjectName("resultsConfusionMatrixCaption");
+    matrix_caption_->setProperty("meta", true);
+    matrix_caption_->setText(tr("Confusion matrix · rows: actual · columns: predicted"));
+    matrix_caption_->hide();
+    detail_layout->addWidget(matrix_caption_);
+    matrix_ = new QTableWidget(detail);
+    matrix_->setObjectName("resultsConfusionMatrix");
+    matrix_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    matrix_->setSelectionMode(QAbstractItemView::NoSelection);
+    matrix_->setCornerButtonEnabled(false);
+    matrix_->setWordWrap(false);
+    matrix_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    matrix_->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    matrix_->setMaximumHeight(220);
+    matrix_->hide();
+    detail_layout->addWidget(matrix_);
     detail_layout->addStretch();
 
     content_split->addWidget(samples_panel);
@@ -332,6 +350,12 @@ void ResultsWorkspace::refresh_selected_result() {
     if (segmentation_canvas_) segmentation_canvas_->clear();
     if (classification_canvas_) classification_canvas_->clear_canvas();
     sample_detail_->setText(tr("Select a result sample."));
+    if (matrix_) {
+        matrix_->hide();
+    }
+    if (matrix_caption_) {
+        matrix_caption_->hide();
+    }
     const auto* result_set = selected_result_set();
     const auto metric_text = [](bool available, double value) {
         return available ? QString::number(value, 'f', 4) : QStringLiteral("—");
@@ -452,6 +476,12 @@ void ResultsWorkspace::refresh_sample_detail() {
     if (!result_set || table_->currentRow() < 0 ||
         table_->currentRow() >= static_cast<int>(result_set->samples.size())) {
         sample_detail_->setText(tr("Select a result sample."));
+        if (matrix_) {
+            matrix_->hide();
+        }
+        if (matrix_caption_) {
+            matrix_caption_->hide();
+        }
         if (segmentation_canvas_) segmentation_canvas_->clear();
         if (classification_canvas_) classification_canvas_->clear_canvas();
         return;
@@ -484,6 +514,34 @@ void ResultsWorkspace::refresh_sample_detail() {
         : od ? detection_result_summary(*od)
         : tr("Confidence: %1\nPredicted area: %2 px")
               .arg(sg->mean_confidence, 0, 'f', 4).arg(sg->predicted_area));
+
+    const bool has_matrix = sg && !sg->metrics.confusion_matrix.empty();
+    matrix_->setVisible(has_matrix);
+    matrix_caption_->setVisible(has_matrix);
+    if (has_matrix) {
+        const auto& matrix = sg->metrics.confusion_matrix;
+        const int size = static_cast<int>(matrix.size());
+        QStringList names;
+        for (int index = 0; index < size; ++index) {
+            names.push_back(model && static_cast<size_t>(index) < model->classes.size()
+                ? QString::fromStdString(model->classes[static_cast<size_t>(index)].name)
+                : tr("Class %1").arg(index));
+        }
+        matrix_->clear();
+        matrix_->setRowCount(size);
+        matrix_->setColumnCount(size);
+        matrix_->setHorizontalHeaderLabels(names);
+        matrix_->setVerticalHeaderLabels(names);
+        for (int row = 0; row < size; ++row) {
+            for (int column = 0; column < static_cast<int>(matrix[static_cast<size_t>(row)].size()); ++column) {
+                auto* cell = new QTableWidgetItem(QString::number(
+                    static_cast<qulonglong>(matrix[static_cast<size_t>(row)][static_cast<size_t>(column)])));
+                cell->setFlags(cell->flags() & ~Qt::ItemIsEditable);
+                cell->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                matrix_->setItem(row, column, cell);
+            }
+        }
+    }
 
     if (!canvas_stack_ || !segmentation_canvas_ || !classification_canvas_) return;
     const QString source = std::visit([](const auto& value) {
