@@ -10,6 +10,7 @@
 #include "modules/workflow/storage/workflow_document.h"
 
 #include <common/config/ai_config.h>
+#include <segmentation/sg_preprocessor.h>
 
 #include <QDir>
 #include <QFile>
@@ -904,9 +905,9 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     int patch_percent_total = 0;
     if (patch_mode) {
         for (int index = 0; index < 2; ++index) {
-            if (patch.patch_size[index] < 64 || patch.patch_size[index] % 64 != 0) {
-                throw std::runtime_error(
-                    "SG patch size requires each dimension of at least 64 aligned to 64");
+            if (!resume_model) {
+                patch.patch_size[index] =
+                    jocelin::seg_net::SgPreprocessor::canonicalize_dimension(patch.patch_size[index]);
             }
             if (patch.step_size[index] <= 0 || patch.step_size[index] > patch.patch_size[index]) {
                 throw std::runtime_error(

@@ -606,8 +606,14 @@ int main(int argc, char** argv) try {
         }
         return false;
     };
-    patch_task.training.patch_size = {100, 256};
-    if (!rejects_patch()) return 87;
+    patch_task.training.patch_size = {100, 33};
+    patch_task.training.step_size = {64, 32};
+    const auto aligned_patch = patch_service.build_training_request(jocelin::config::cpu_device());
+    if (aligned_patch.config.patch_size != std::array<int, 2>{128, 64} ||
+        aligned_patch.config.step_size != std::array<int, 2>{64, 32} ||
+        patch_task.training.patch_size != std::array<int, 2>{100, 33}) {
+        return 87;
+    }
     patch_task.training.patch_size = {128, 256};
     patch_task.training.step_size = {256, 128};
     if (!rejects_patch()) return 88;

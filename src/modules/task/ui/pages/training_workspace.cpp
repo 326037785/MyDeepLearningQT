@@ -437,15 +437,15 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     step_size_row_ = size_row(size_values, "trainingStepHeight", "trainingStepWidth",
                               step_height_, step_width_);
     step_size_row_->setObjectName("trainingStepSizeRow");
-    for (auto* value : {patch_height_, patch_width_}) {
-        value->setRange(64, 8192);
-        value->setSingleStep(64);
+    for (QSpinBox* value : {patch_height_, patch_width_}) {
+        value->setRange(1, 8192);
+        value->setSingleStep(1);
     }
     for (auto* value : {step_height_, step_width_}) {
         value->setRange(1, 8192);
     }
-    patch_height_->setToolTip(tr("Patch height in pixels; at least 64 and aligned to 64."));
-    patch_width_->setToolTip(tr("Patch width in pixels; at least 64 and aligned to 64."));
+    patch_height_->setToolTip(tr("Patch height in pixels."));
+    patch_width_->setToolTip(tr("Patch width in pixels."));
     step_height_->setToolTip(tr("Training stride height in pixels; greater than 0 and not above the patch height."));
     step_width_->setToolTip(tr("Training stride width in pixels; greater than 0 and not above the patch width."));
     patch_height_->setAccessibleName(tr("Patch height"));
