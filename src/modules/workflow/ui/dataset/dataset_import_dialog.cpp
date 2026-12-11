@@ -24,12 +24,14 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
+#include <QPoint>
 #include <QPushButton>
 #include <QScreen>
 #include <QStyle>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWhatsThis>
 
 #include <functional>
 
@@ -158,13 +160,25 @@ DatasetImportDialog::DatasetImportDialog(const DatasetConfig& current, QWidget* 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(16, 16, 16, 12);
     root->setSpacing(10);
-    auto* title = new QLabel(tr("Dataset image resources"), this);
+    QHBoxLayout* title_row = new QHBoxLayout;
+    QLabel* title = new QLabel(tr("Dataset image resources"), this);
     title->setProperty("heading", true);
-    root->addWidget(title);
-    auto* helper = new QLabel(
-        tr("Import a folder, multiple images, or drop files here. Import is independent of Task nodes; task-specific labels are validated only when training or inference starts."), this);
-    helper->setWordWrap(true);
-    root->addWidget(helper);
+    QToolButton* help = new QToolButton(this);
+    help->setObjectName("datasetImportHelp");
+    help->setIcon(style()->standardIcon(QStyle::SP_MessageBoxQuestion));
+    help->setAutoRaise(true);
+    help->setAccessibleName(tr("Dataset resources help"));
+    help->setToolTip(
+        QStringLiteral("<p>%1</p>").arg(
+            tr("Import a folder, multiple images, or drop files here. Import is independent of Task nodes; task-specific labels are validated only when training or inference starts.").toHtmlEscaped()));
+    help->setWhatsThis(help->toolTip());
+    connect(help, &QToolButton::clicked, this, [help] {
+        QWhatsThis::showText(help->mapToGlobal(QPoint(0, help->height())), help->whatsThis(), help);
+    });
+    title_row->addWidget(title);
+    title_row->addStretch();
+    title_row->addWidget(help);
+    root->addLayout(title_row);
 
     auto* path_row = new QHBoxLayout;
     auto* path = new QLineEdit(this);
@@ -277,9 +291,10 @@ void DatasetImportDialog::choose_folder() {
 
 void DatasetImportDialog::choose_files() {
     const QStringList paths = QFileDialog::getOpenFileNames(
-        this, tr("Add images"), {}, tr("Images and files (*.*)"), nullptr,
-        QFileDialog::DontUseNativeDialog);
-    if (!paths.isEmpty()) import_paths(paths, true);
+        this, tr("Add images"), {}, tr("Images and files (*.*)"));
+    if (!paths.isEmpty()) {
+        import_paths(paths, true);
+    }
 }
 
 void DatasetImportDialog::import_paths(const QStringList& paths, bool append) {

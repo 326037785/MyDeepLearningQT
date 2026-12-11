@@ -399,7 +399,7 @@ int main(int argc, char** argv) try {
         QFile history(QDir(model_directory).filePath(jocelin::training::training_history_filename));
         require(history.open(QIODevice::WriteOnly), "cannot write training history fixture");
         const QByteArray csv = QByteArray(jocelin::training::training_history_header) +
-            "\n1,1.2,,Mean IoU,,0.3\n3,0.7,0.8,Mean IoU,0,\n";
+            "\n1,1.2,,Mean IoU,0.3\n3,0.7,0.8,Mean IoU,\n";
         require(history.write(csv) == csv.size(), "cannot write training history rows");
         history.close();
         studio::ProjectModel without_history = source;

@@ -16,7 +16,7 @@ public:
     void load(const jocelin::config::AiConfig& config) override;
     bool apply_to(jocelin::config::AiConfig& config, QString& error) const override;
     // Patch inference always applies morphology. Locking forces the switch on and
-    // disables it while iterations stay editable; unlocking shows the Task's
+    // disables it while radius and iterations stay editable; unlocking shows the Task's
     // saved whole-image preference again.
     void set_morphology_locked(bool locked);
 
@@ -38,6 +38,7 @@ private:
     QLineEdit* max_aspect_ = nullptr;
     QCheckBox* morphology_ = nullptr;
     QSpinBox* iterations_ = nullptr;
+    QSpinBox* radius_ = nullptr;
     bool morphology_locked_ = false;
     // Task preference shown while unlocked. apply_to() is const and still records
     // what an unlocked Apply wrote.

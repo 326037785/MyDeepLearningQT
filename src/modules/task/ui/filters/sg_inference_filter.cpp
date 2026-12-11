@@ -131,10 +131,17 @@ void SgInferenceFilterContent::build_morphology_controls(QGridLayout* fields) {
     fields->addWidget(new QLabel(tr("Morphology"), this), 4, 0);
     fields->addWidget(morphology_, 4, 1);
     fields->addWidget(iteration_row, 4, 2);
+    radius_ = new QSpinBox(this);
+    radius_->setObjectName("sgFilterMorphRadius");
+    radius_->setRange(1, (std::numeric_limits<int>::max() - 1) / 2);
+    radius_->setMinimumWidth(0);
+    fields->addWidget(new QLabel(tr("Radius (px)"), this), 5, 0);
+    fields->addWidget(radius_, 5, 1, 1, 2);
 }
 
 void SgInferenceFilterContent::connect_controls() {
     connect(morphology_, &QCheckBox::toggled, iterations_, &QSpinBox::setEnabled);
+    connect(morphology_, &QCheckBox::toggled, radius_, &QSpinBox::setEnabled);
     for (const std::pair<QLineEdit*, QSlider*>& pair : {
              std::pair<QLineEdit*, QSlider*>{pixel_confidence_, pixel_slider_},
              std::pair<QLineEdit*, QSlider*>{region_confidence_, region_slider_}}) {
@@ -165,6 +172,7 @@ void SgInferenceFilterContent::load(const jocelin::config::AiConfig& config) {
     saved_morphological_refine_ = config.morphological_refine;
     morphology_->setChecked(config.morphological_refine);
     iterations_->setValue(config.morph_iterations);
+    radius_->setValue(config.morph_radius);
     show_morphology_state();
 }
 
@@ -183,6 +191,7 @@ void SgInferenceFilterContent::show_morphology_state() {
     morphology_->setToolTip(morphology_locked_
         ? tr("Patch inference always applies morphology.") : QString{});
     iterations_->setEnabled(morphology_->isChecked());
+    radius_->setEnabled(morphology_->isChecked());
 }
 
 bool SgInferenceFilterContent::apply_to(jocelin::config::AiConfig& config, QString& error) const {
@@ -214,6 +223,7 @@ bool SgInferenceFilterContent::apply_to(jocelin::config::AiConfig& config, QStri
         saved_morphological_refine_ = config.morphological_refine;
     }
     config.morph_iterations = iterations_->value();
+    config.morph_radius = radius_->value();
     return true;
 }
 

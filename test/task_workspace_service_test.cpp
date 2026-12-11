@@ -198,6 +198,14 @@ int main(int argc, char** argv) try {
     task.inference_config.aspect_ratio_range = {0.125, 3.25};
     task.inference_config.morphological_refine = false;
     task.inference_config.morph_iterations = 7;
+    const auto default_radius_request =
+        service.build_inference_request(
+            jocelin::config::cpu_device(), inference_model, inference_weight);
+    if (default_radius_request.request.config.morph_radius != 1 ||
+        default_radius_request.request.config.morph_kernel_size != 3) {
+        return 130;
+    }
+    task.inference_config.morph_radius = 3;
     const auto inference_request =
         service.build_inference_request(
             jocelin::config::cpu_device(), inference_model, inference_weight);
@@ -214,6 +222,8 @@ int main(int argc, char** argv) try {
         inference_request.request.config.aspect_ratio_range.high != 3.25 ||
         inference_request.request.config.morphological_refine ||
         inference_request.request.config.morph_iterations != 7 ||
+        inference_request.request.config.morph_radius != 3 ||
+        inference_request.request.config.morph_kernel_size != 7 ||
         inference_request.request.weight_path != "same-task-medium.pt" ||
         inference_request.samples.image_paths.empty() ||
         std::count_if(inference_request.samples.targets.begin(), inference_request.samples.targets.end(),
@@ -256,10 +266,17 @@ int main(int argc, char** argv) try {
         decoded_task.inference_config.aspect_ratio_range.low != 0.125 ||
         decoded_task.inference_config.aspect_ratio_range.high != 3.25 ||
         decoded_task.inference_config.morphological_refine ||
-        decoded_task.inference_config.morph_iterations != 7) {
+        decoded_task.inference_config.morph_iterations != 7 ||
+        decoded_task.inference_config.morph_radius != 3) {
         return 14;
     }
     studio::TaskWorkspaceService reopened_sg(decoded.graph, node_id);
+    const auto reopened_inference = reopened_sg.build_inference_request(
+        jocelin::config::cpu_device(), inference_model, inference_weight);
+    if (reopened_inference.request.config.morph_radius != 3 ||
+        reopened_inference.request.config.morph_kernel_size != 7) {
+        return 131;
+    }
     const auto reopened_training = reopened_sg.build_training_request(jocelin::config::cpu_device());
     if (reopened_training.config.num_classes != request.config.num_classes ||
         reopened_training.samples.samples.size() != request.samples.samples.size()) {

@@ -68,7 +68,7 @@ Core 的 `pipeline_contract` 覆盖来源设置恢复、缺失信息报错和显
 
 执行 **Resume** 时，当前内存中已暂停的作业从下一轮继续。停止后可通过 Last 恢复同一模型行。历史项目已登记 Last 的暂停行仍可恢复。Core 读取 Checkpoint 的原始总 Epoch 和保存位置，并从下一轮恢复训练。
 
-**训练历史**：模型资产目录下的 `training_history.csv` 每个已完成 epoch 保存一行，包含训练和验证 loss、由 Core 对应 Task 提供的主指标名称及两组指标值。Qt 按记录中的指标名称和数值显示趋势，不在 Qt 中定义或选择各 Task 的评价标准。没有验证集时，验证字段为空。磁盘 Resume 按 Checkpoint 位置延续同一模型的 CSV。Checkpoint 沿用恢复权重所在目录。执行日志写入本次运行目录。Training 页选中模型行时读取 CSV 并显示趋势。缺少 CSV 的模型显示空曲线。
+**训练历史**：模型资产目录下的 `training_history.csv` 每个已完成 epoch 保存一行，包含轮次、训练 Loss、验证 Loss、Core Task 主指标名称和验证指标值。Training 页选中模型行时读取五列 CSV，绘制训练 Loss、验证 Loss 和验证指标。没有验证集时，验证 Loss 和验证指标值为空。磁盘 Resume 按 Checkpoint 位置延续同一模型的五列 CSV。Checkpoint 沿用恢复权重所在目录。执行日志写入本次运行目录。缺少 CSV 或表头不符时，模型显示空曲线。
 
 TaskNode 的任务类型决定清单范围。各行以 Task、Capacity、Index 共同标识模型规格，并可保存不同的输入尺寸和类别 schema。每个 Task 与 Capacity 组合独立从 0 编号。Qt 选择、导入、读取及执行模型时校验完整规格。[模型规格表](inference_model_weight_handle.md#62-网络文件命名)
 
@@ -149,15 +149,15 @@ Filter 的 Task 类型由当前 Node 确定。配置保存在该 TaskNode 的 Co
 | SG | Region confidence | `min_component_confidence` |
 | SG | Region area | `min_region_area`、`max_region_area` |
 | SG | Aspect ratio | `aspect_ratio_range` |
-| SG | Morphology、Iterations | `morphological_refine`、`morph_iterations` |
+| SG | Morphology、Iterations、Radius | `morphological_refine`、`morph_iterations`、`morph_radius` |
 | CL | Confidence | `cls_confidence_threshold` |
 | OD | Confidence | `od_confidence_threshold` |
 | OD / Nano / 00 | NMS IoU | `od_nms_iou_threshold` |
 | OD | Maximum detections | `od_max_detections` |
 
-单值范围由控件约束，SG 的 Area 和 Aspect ratio 最小值不得大于最大值。关闭 Morphology 时禁用 Iterations。Qt 将当前配置传入 `InferenceRequest::config`，Core 按任务应用过滤配置并记录本次生效的设置。OD / Nano / 01 使用 Top-K，结果中的 NMS IoU 为空。
+单值范围由控件约束，SG 的 Area 和 Aspect ratio 最小值不得大于最大值。关闭 Morphology 时禁用 Iterations 和 Radius。Radius 的默认值和最小值为 1；Qt 构造推理请求时将其换算为椭圆核尺寸 `2 × radius + 1`。Qt 将当前配置传入 `InferenceRequest::config`，Core 按任务应用过滤配置并记录本次生效的设置。OD / Nano / 01 使用 Top-K，结果中的 NMS IoU 为空。
 
-Workflow 以 `sg_filter`、`cls_filter` 和 `od_filter` 保存对应 Task 的字段；未保存过滤设置时使用 Core 默认值。SG 的 `max_region_area` 使用 int64 字符串保存，`aspect_ratio_range` 保存为最小值和最大值的数组。
+Workflow 以 `sg_filter`、`cls_filter` 和 `od_filter` 保存对应 Task 的字段；未保存过滤设置时使用 Core 默认值。旧项目的 `sg_filter` 缺少 `morph_radius` 时使用默认值 1。SG 的 `max_region_area` 使用 int64 字符串保存，`aspect_ratio_range` 保存为最小值和最大值的数组。
 
 `InferenceWorkspace` 根据当前 Task 从 [Task Filter 组合表](../src/modules/task/ui/filters/task_inference_filter.cpp)取得对应的 `InferenceFilterContent`，并绑定当前 Node 的配置。各 Task content 只负责自己的控件和字段映射；[InferenceFilterPanel](../src/modules/task/ui/filters/inference_filter_panel.h)负责折叠、Apply、Reset、错误显示和内容挂载。content 创建时由 `std::unique_ptr` 持有，加入 Qt 控件树后由 Qt 父对象管理。新增 Task Filter 时提供自己的 content 并加入组合表。
 

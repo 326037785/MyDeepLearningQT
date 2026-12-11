@@ -824,7 +824,7 @@ void InferenceWorkspace::update_command_presentation() {
         patch_info_->setVisible(patch_mode);
         if (patch_mode) {
             patch_info_->setText(
-                tr("Patch %1 × %2 (H × W) · No overlap; stride equals patch size")
+                tr("Patch %1 × %2 (H × W)")
                     .arg(patch.patch_size[0])
                     .arg(patch.patch_size[1]));
         }

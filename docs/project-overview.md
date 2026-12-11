@@ -172,7 +172,7 @@ Training uses LibTorch on CPU or a selected GPU. Inference combines the selected
 
 Qt sends task filtering inputs through InferenceRequest::config. Core produces the effective parameters, flags, predictions and metrics in task Result objects. SG previews use SgResult::render_interest_mask(). Classification rejection is -1 and displays as Unknown.
 
-Training history and inference consume the evaluation criteria and metric values defined by the owning Core Task. Qt displays the metric names and values supplied by Core; it does not select, define, or recalculate task evaluation criteria. Label-dependent metrics require valid supervision, and unavailable metrics remain unavailable.
+The Training chart displays training Loss, validation Loss and the Core Task's primary metric on the Validation split. Qt displays the metric names and values supplied by Core for training and inference. Label-dependent metrics require valid supervision, and unavailable metrics remain unavailable.
 
 Studio preserves the original error domain, code and diagnostic across the Core boundary. Studio's own error codes and integration rules are in [error_inventory.md](error_inventory.md). Studio owns the training lifecycle states. Extension rules are in [adding-modules.md](adding-modules.md).
 

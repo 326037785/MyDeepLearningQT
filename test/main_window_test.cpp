@@ -227,6 +227,28 @@ int main(int argc, char** argv) try {
     if (!data_table->item(0, 1)->text().startsWith("img_00001.png") ||
         !data_table->item(0, 1)->toolTip().contains("Original name: sample.png"))
         return 25;
+    QLabel* data_preview = window.findChild<QLabel*>("taskDataPreview");
+    QLabel* data_position = window.findChild<QLabel*>("taskDataImagePosition");
+    QLabel* data_filename = window.findChild<QLabel*>("taskDataImageFilename");
+    QToolButton* previous_image = window.findChild<QToolButton*>("taskDataPreviousImage");
+    QToolButton* next_image = window.findChild<QToolButton*>("taskDataNextImage");
+    if (!data_preview || !data_position || !data_filename || !previous_image || !next_image ||
+        data_preview->pixmap(Qt::ReturnByValue).isNull() || data_position->text() != "1 / 1" ||
+        data_filename->text() != "sample.png" || previous_image->isEnabled() || next_image->isEnabled()) {
+        return 120;
+    }
+    data_table->item(0, 0)->setCheckState(Qt::Unchecked);
+    if (std::get<studio::TaskNodeConfig>(scene->model()->node(2).config)
+            .dataset_binding.samples.front().selected ||
+        data_table->currentRow() != 0 || data_filename->text() != "sample.png") {
+        return 121;
+    }
+    data_table->item(0, 0)->setCheckState(Qt::Checked);
+    search->setText("no-such-sample");
+    application.processEvents();
+    if (!data_table->isRowHidden(0) || data_position->text() != "0 / 0") {
+        return 122;
+    }
     search->setText("sample");
     application.processEvents();
     if (data_table->isRowHidden(0)) return 13;
@@ -1019,13 +1041,24 @@ int main(int argc, char** argv) try {
     QLabel* patch_info = route_workspace.findChild<QLabel*>("inferencePatchInfo");
     QCheckBox* morphology_switch = route_workspace.findChild<QCheckBox*>("sgFilterMorphology");
     QSpinBox* morphology_iterations = route_workspace.findChild<QSpinBox*>("sgFilterIterations");
+    QSpinBox* morphology_radius = route_workspace.findChild<QSpinBox*>("sgFilterMorphRadius");
     QLineEdit* patch_confidence = route_workspace.findChild<QLineEdit*>("sgFilterPixelConfidence");
     QPushButton* patch_apply = route_workspace.findChild<QPushButton*>("inferenceFilterApply");
-    if (!route_libtorch || !patch_info || !morphology_switch || !morphology_iterations ||
+    QPushButton* patch_reset = route_workspace.findChild<QPushButton*>("inferenceFilterReset");
+    if (!route_libtorch || !patch_info || !morphology_switch || !morphology_iterations || !morphology_radius ||
+        !patch_reset || morphology_radius->minimum() != 1 || morphology_radius->value() != 1 ||
         !patch_confidence || !patch_apply || !patch_info->isHidden() || !morphology_switch->isEnabled()) {
         throw std::runtime_error("whole-image model showed patch geometry or locked morphology");
     }
+    morphology_radius->setValue(2);
+    patch_reset->click();
+    if (morphology_radius->value() != 1) {
+        throw std::runtime_error("filter reset did not restore the default morphology radius");
+    }
     morphology_switch->setChecked(false);
+    if (morphology_radius->isEnabled()) {
+        throw std::runtime_error("morphology radius remained enabled while morphology was off");
+    }
     patch_apply->click();
     if (route_service.task().inference_config.morphological_refine) {
         throw std::runtime_error("whole-image morphology preference was not applied");
@@ -1034,14 +1067,16 @@ int main(int argc, char** argv) try {
     application.processEvents();
     if (patch_info->isHidden() || !patch_info->text().contains("128 × 256") ||
         !morphology_switch->isChecked() || morphology_switch->isEnabled() ||
-        !morphology_iterations->isEnabled()) {
+        !morphology_iterations->isEnabled() || !morphology_radius->isEnabled()) {
         throw std::runtime_error("patch model did not show its patch geometry or lock morphology");
     }
     // Apply while locked commits the other parameters and leaves the Task preference alone.
     patch_confidence->setText("0.875");
+    morphology_radius->setValue(2);
     patch_apply->click();
     if (route_service.task().inference_config.confidence_threshold != 0.875f ||
-        route_service.task().inference_config.morphological_refine) {
+        route_service.task().inference_config.morphological_refine ||
+        route_service.task().inference_config.morph_radius != 2) {
         throw std::runtime_error("locked Apply changed the whole-image morphology preference");
     }
     route_libtorch->click();

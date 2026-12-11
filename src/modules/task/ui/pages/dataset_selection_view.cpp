@@ -1,5 +1,7 @@
 #include "modules/task/ui/pages/dataset_selection_view.h"
 
+#include "common/processor/height_image.h"
+#include "common/ui/icon_provider.h"
 #include "common/ui/ui_metrics.h"
 #include "modules/task/application/task_dataset_binding.h"
 #include "modules/task/application/task_workspace_service.h"
@@ -7,20 +9,30 @@
 #include "modules/task/presentation/sample_presentation.h"
 #include "modules/task/ui/pages/task_page_ui.h"
 
+#include <opencv2/imgproc.hpp>
+
 #include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
+#include <QImageReader>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPixmap>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QSplitter>
 #include <QStringList>
 #include <QTableWidget>
+#include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -95,21 +107,30 @@ DatasetSelectionView::DatasetSelectionView(QWidget* parent) : QWidget(parent) {
     issue_banner_->hide();
     root->addWidget(issue_banner_);
 
-    auto* filters = new QHBoxLayout;
-    search_ = new QLineEdit(this);
+    QSplitter* content = new QSplitter(Qt::Horizontal, this);
+    content->setObjectName("taskDataContentSplitter");
+    QFrame* sample_panel = new QFrame(content);
+    sample_panel->setProperty("sectionPanel", true);
+    QVBoxLayout* sample_layout = new QVBoxLayout(sample_panel);
+    sample_layout->setContentsMargins(
+        ThemeTokens::Space2, ThemeTokens::Space2,
+        ThemeTokens::Space2, ThemeTokens::Space2);
+    sample_layout->setSpacing(ThemeTokens::Space1);
+
+    search_ = new QLineEdit(sample_panel);
     search_->setObjectName("taskDataSearch");
-    search_->setPlaceholderText(tr("Search sample id, file, split, or issue"));
-    filter_ = new QComboBox(this);
+    search_->setPlaceholderText(tr("Search samples..."));
+    search_->setToolTip(tr("Search sample id, filename, split, or issue"));
+    filter_ = new QComboBox(sample_panel);
     filter_->setObjectName("taskDataFilter");
     filter_->addItem(tr("All samples"), "all");
     filter_->addItem(tr("Selected"), "selected");
     filter_->addItem(tr("Annotated"), "annotated");
     filter_->addItem(tr("Needs review"), "issues");
-    filters->addWidget(search_, 1);
-    filters->addWidget(filter_);
-    root->addLayout(filters);
+    sample_layout->addWidget(search_);
+    sample_layout->addWidget(filter_);
 
-    table_ = new QTableWidget(this);
+    table_ = new QTableWidget(sample_panel);
     table_->setObjectName("taskDataTable");
     table_->setColumnCount(6);
     table_->setHorizontalHeaderLabels(
@@ -120,14 +141,89 @@ DatasetSelectionView::DatasetSelectionView(QWidget* parent) : QWidget(parent) {
     table_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     table_->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
     table_->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);
+    table_->horizontalHeader()->hide();
     table_->verticalHeader()->hide();
     table_->setAlternatingRowColors(true);
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    root->addWidget(table_, 1);
+    table_->setSelectionMode(QAbstractItemView::SingleSelection);
+    table_->setShowGrid(false);
+    table_->setIconSize(QSize(72, 54));
+    for (int column = 2; column < table_->columnCount(); ++column) {
+        table_->setColumnHidden(column, true);
+    }
+    sample_layout->addWidget(table_, 1);
+
+    QFrame* preview_panel = new QFrame(content);
+    preview_panel->setProperty("sectionPanel", true);
+    QVBoxLayout* preview_layout = new QVBoxLayout(preview_panel);
+    preview_layout->setContentsMargins(
+        ThemeTokens::Space2, ThemeTokens::Space2,
+        ThemeTokens::Space2, ThemeTokens::Space2);
+    preview_layout->setSpacing(ThemeTokens::Space1);
+    preview_ = new QLabel(tr("Select a sample"), preview_panel);
+    preview_->setObjectName("taskDataPreview");
+    preview_->setAlignment(Qt::AlignCenter);
+    preview_->setMinimumSize(200, 150);
+    preview_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    preview_->setProperty("imagePreview", true);
+    preview_layout->addWidget(preview_, 1);
+
+    QHBoxLayout* image_navigation = new QHBoxLayout;
+    previous_image_ = new QToolButton(preview_panel);
+    previous_image_->setObjectName("taskDataPreviousImage");
+    IconProvider::configure(previous_image_, "previous", tr("Previous image"), 16);
+    previous_image_->setEnabled(false);
+    preview_position_ = new QLabel(tr("0 / 0"), preview_panel);
+    preview_position_->setObjectName("taskDataImagePosition");
+    preview_position_->setAlignment(Qt::AlignCenter);
+    next_image_ = new QToolButton(preview_panel);
+    next_image_->setObjectName("taskDataNextImage");
+    IconProvider::configure(next_image_, "next", tr("Next image"), 16);
+    next_image_->setEnabled(false);
+    image_navigation->addStretch();
+    image_navigation->addWidget(previous_image_);
+    image_navigation->addWidget(preview_position_);
+    image_navigation->addWidget(next_image_);
+    image_navigation->addStretch();
+    preview_layout->addLayout(image_navigation);
+    preview_filename_ = new QLabel(preview_panel);
+    preview_filename_->setObjectName("taskDataImageFilename");
+    preview_filename_->setAlignment(Qt::AlignCenter);
+    preview_filename_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    preview_layout->addWidget(preview_filename_);
+
+    content->addWidget(sample_panel);
+    content->addWidget(preview_panel);
+    content->setCollapsible(0, false);
+    content->setCollapsible(1, false);
+    content->setStretchFactor(0, 0);
+    content->setStretchFactor(1, 1);
+    content->setSizes({300, 700});
+    root->addWidget(content, 1);
 
     connect(search_, &QLineEdit::textChanged, this, [this] { apply_filter(); });
     connect(filter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this] { apply_filter(); });
+    connect(content, &QSplitter::splitterMoved, this, [this] {
+        refresh_bucket_preview(false);
+    });
+    connect(table_, &QTableWidget::currentCellChanged, this,
+            [this](int row, int, int previous_row, int) {
+        if (!rebuilding_ && row != previous_row) {
+            preview_image_index_ = 0;
+            refresh_bucket_preview();
+        }
+    });
+    connect(previous_image_, &QToolButton::clicked, this, [this] {
+        if (preview_image_index_ > 0) {
+            --preview_image_index_;
+            refresh_bucket_preview();
+        }
+    });
+    connect(next_image_, &QToolButton::clicked, this, [this] {
+        ++preview_image_index_;
+        refresh_bucket_preview();
+    });
     connect(open_dataset, &QPushButton::clicked, this, [this] {
         if (service_ && open_dataset_requested)
             open_dataset_requested(service_->source_node_id());
@@ -225,18 +321,24 @@ void DatasetSelectionView::set_service(TaskWorkspaceService* service) {
 
 void DatasetSelectionView::refresh() {
     rebuilding_ = true;
+    QString current_sample_id;
+    if (QTableWidgetItem* current = table_->item(table_->currentRow(), 1)) {
+        current_sample_id = current->data(Qt::UserRole).toString();
+    }
     table_->setRowCount(0);
     if (!service_) {
         sample_value_->setText("0");
         image_value_->setText("0");
         selected_value_->setText("0");
         quality_value_->setText("0");
+        preview_image_index_ = 0;
         rebuilding_ = false;
+        refresh_bucket_preview();
         return;
     }
     try {
         service_->refresh_quality();
-        const auto stats = service_->dataset_stats();
+        const TaskDatasetStats stats = service_->dataset_stats();
         sample_value_->setText(QString::number(stats.samples));
         image_value_->setText(QString::number(stats.images));
         selected_value_->setText(tr("%1 / %2").arg(stats.selected).arg(stats.samples));
@@ -246,37 +348,75 @@ void DatasetSelectionView::refresh() {
                                   "Bucket capacity is %3 image(s) per sample.")
                                    .arg(stats.invalid).arg(stats.quality_issues)
                                    .arg(stats.bucket_capacity));
-        const auto& samples = service_->binding().samples;
+        const std::vector<TaskSampleBinding>& samples = service_->binding().samples;
         table_->setRowCount(static_cast<int>(samples.size()));
+        int current_row = -1;
         for (int row = 0; row < static_cast<int>(samples.size()); ++row) {
-            const auto& sample = samples[static_cast<size_t>(row)];
+            const TaskSampleBinding& sample = samples[static_cast<size_t>(row)];
             const QString display_name = image_display_name(row, sample);
             const QString annotation_text = annotation_label(sample);
             const QString tooltip = sample_image_tooltip(
                 display_name, sample, annotation_text);
-            auto* use = new QTableWidgetItem;
+            QStringList issues;
+            for (const std::string& issue : sample.quality_issues) {
+                issues.push_back(QString::fromStdString(issue));
+            }
+            const QString split_text = split_label(normalized_split(sample.split));
+            const QString image_count = sample.image_paths.size() == 1
+                ? tr("1 image")
+                : tr("%1 images").arg(sample.image_paths.size());
+            QString row_text = display_name + "\n" +
+                tr("%1 · %2").arg(image_count, split_text) +
+                "\n" + annotation_text;
+            if (!issues.isEmpty()) {
+                row_text += "\n" + tr("Needs review");
+            }
+
+            QTableWidgetItem* use = new QTableWidgetItem;
             use->setFlags((use->flags() | Qt::ItemIsUserCheckable) & ~Qt::ItemIsEditable);
             use->setCheckState(sample.selected ? Qt::Checked : Qt::Unchecked);
-            auto* id = new QTableWidgetItem(display_name);
+            QTableWidgetItem* id = new QTableWidgetItem(row_text);
             id->setData(Qt::UserRole, QString::fromStdString(sample.sample_id));
-            id->setToolTip(tooltip);
-            auto* images = new QTableWidgetItem(QString::number(sample.image_paths.size()));
+            id->setToolTip(issues.isEmpty() ? tooltip : tooltip + "\n" + issues.join("\n"));
+            if (!sample.image_paths.empty()) {
+                QImageReader reader(QString::fromStdString(sample.image_paths.front()));
+                reader.setAutoTransform(true);
+                QSize thumbnail_size = reader.size();
+                if (thumbnail_size.isValid()) {
+                    thumbnail_size.scale(QSize(72, 54), Qt::KeepAspectRatio);
+                    reader.setScaledSize(thumbnail_size);
+                }
+                const QImage thumbnail = reader.read();
+                if (!thumbnail.isNull()) {
+                    id->setIcon(QIcon(QPixmap::fromImage(thumbnail)));
+                }
+            }
+            QTableWidgetItem* images = new QTableWidgetItem(QString::number(sample.image_paths.size()));
             images->setToolTip(tooltip);
-            auto* split = new QTableWidgetItem(split_label(normalized_split(sample.split)));
-            auto* annotation = new QTableWidgetItem(annotation_text);
-            QStringList issues;
-            for (const auto& issue : sample.quality_issues)
-                issues.push_back(QString::fromStdString(issue));
-            auto* issue = new QTableWidgetItem(issues.join("; "));
+            QTableWidgetItem* split = new QTableWidgetItem(split_text);
+            QTableWidgetItem* annotation = new QTableWidgetItem(annotation_text);
+            QTableWidgetItem* issue = new QTableWidgetItem(issues.join("; "));
             issue->setToolTip(issues.join("\n"));
-            for (auto* value : {id, images, split, annotation, issue})
+            for (QTableWidgetItem* value : {id, images, split, annotation, issue}) {
                 value->setFlags(value->flags() & ~Qt::ItemIsEditable);
+            }
             table_->setItem(row, 0, use);
             table_->setItem(row, 1, id);
             table_->setItem(row, 2, images);
             table_->setItem(row, 3, split);
             table_->setItem(row, 4, annotation);
             table_->setItem(row, 5, issue);
+            table_->setRowHeight(row, issues.isEmpty() ? 72 : 88);
+            if (id->data(Qt::UserRole).toString() == current_sample_id) {
+                current_row = row;
+            }
+        }
+        if (current_row < 0 && !samples.empty()) {
+            current_row = 0;
+            preview_image_index_ = 0;
+        }
+        if (current_row >= 0) {
+            table_->setCurrentCell(current_row, 1);
         }
     } catch (const std::exception& error) {
         issue_banner_->setText(QString::fromUtf8(error.what()));
@@ -284,18 +424,30 @@ void DatasetSelectionView::refresh() {
     }
     rebuilding_ = false;
     apply_filter();
+    refresh_bucket_preview();
 }
 
 void DatasetSelectionView::apply_filter() {
-    if (!table_) return;
+    if (!table_) {
+        return;
+    }
     const QString needle = search_->text().trimmed();
     const QString mode = filter_->currentData().toString();
     for (int row = 0; row < table_->rowCount(); ++row) {
         QString haystack;
-        for (int column = 1; column < table_->columnCount(); ++column)
-            if (table_->item(row, column)) haystack += " " + table_->item(row, column)->text();
-        if (table_->item(row, 1))
+        for (int column = 1; column < table_->columnCount(); ++column) {
+            if (table_->item(row, column)) {
+                haystack += " " + table_->item(row, column)->text();
+            }
+        }
+        if (table_->item(row, 1)) {
             haystack += " " + table_->item(row, 1)->data(Qt::UserRole).toString();
+            haystack += " " + table_->item(row, 1)->toolTip();
+        }
+        if (!table_->item(row, 0) || !table_->item(row, 4) || !table_->item(row, 5)) {
+            table_->setRowHidden(row, true);
+            continue;
+        }
         const bool text_match = needle.isEmpty() ||
             haystack.contains(needle, Qt::CaseInsensitive);
         const bool selected = table_->item(row, 0)->checkState() == Qt::Checked;
@@ -307,6 +459,97 @@ void DatasetSelectionView::apply_filter() {
              annotation == tr("Annotated")) ||
             (mode == "issues" && has_issue);
         table_->setRowHidden(row, !text_match || !mode_match);
+    }
+    if (table_->currentRow() >= 0 && table_->isRowHidden(table_->currentRow())) {
+        int visible_row = -1;
+        for (int row = 0; row < table_->rowCount(); ++row) {
+            if (!table_->isRowHidden(row)) {
+                visible_row = row;
+                break;
+            }
+        }
+        table_->setCurrentCell(visible_row, visible_row >= 0 ? 1 : -1);
+    } else if (table_->currentRow() < 0) {
+        for (int row = 0; row < table_->rowCount(); ++row) {
+            if (!table_->isRowHidden(row)) {
+                table_->setCurrentCell(row, 1);
+                break;
+            }
+        }
+    }
+}
+
+void DatasetSelectionView::refresh_bucket_preview(bool reload_image) {
+    const QTableWidgetItem* selected = table_->item(table_->currentRow(), 1);
+    const TaskSampleBinding* sample = nullptr;
+    if (service_ && selected) {
+        const std::string sample_id = selected->data(Qt::UserRole).toString().toStdString();
+        for (const TaskSampleBinding& candidate : service_->binding().samples) {
+            if (candidate.sample_id == sample_id) {
+                sample = &candidate;
+                break;
+            }
+        }
+    }
+    if (!sample || sample->image_paths.empty()) {
+        preview_image_ = {};
+        preview_->clear();
+        preview_->setText(sample ? tr("No images in this sample") : tr("Select a sample"));
+        preview_position_->setText(tr("0 / 0"));
+        preview_filename_->clear();
+        preview_filename_->setToolTip({});
+        previous_image_->setEnabled(false);
+        next_image_->setEnabled(false);
+        return;
+    }
+
+    const int count = static_cast<int>(sample->image_paths.size());
+    preview_image_index_ = std::clamp(preview_image_index_, 0, count - 1);
+    const std::string& image_path = sample->image_paths[static_cast<size_t>(preview_image_index_)];
+    const QString path = QString::fromStdString(image_path);
+    preview_position_->setText(tr("%1 / %2").arg(preview_image_index_ + 1).arg(count));
+    preview_filename_->setText(QFileInfo(path).fileName());
+    preview_filename_->setToolTip(path);
+    previous_image_->setEnabled(preview_image_index_ > 0);
+    next_image_->setEnabled(preview_image_index_ + 1 < count);
+
+    if (reload_image) {
+        preview_image_ = {};
+        if (jocelin::processor::is_height_tiff_path(image_path)) {
+            const cv::Mat height = jocelin::processor::read_height_image_tiff(image_path);
+            if (!height.empty()) {
+                const jocelin::processor::NormalizedHeight normalized =
+                    jocelin::processor::NormalizedHeightImage(height);
+                cv::Mat gray;
+                cv::Mat rgba;
+                normalized.values.convertTo(gray, CV_8U, 255.0);
+                cv::cvtColor(gray, rgba, cv::COLOR_GRAY2RGBA);
+                cv::insertChannel(normalized.valid_mask, rgba, 3);
+                preview_image_ = QImage(rgba.data, rgba.cols, rgba.rows, QImage::Format_RGBA8888).copy();
+            }
+        } else {
+            QImageReader reader(path);
+            reader.setAutoTransform(true);
+            preview_image_ = reader.read();
+        }
+    }
+    if (preview_image_.isNull()) {
+        preview_->clear();
+        preview_->setText(tr("Cannot decode this image"));
+    } else {
+        preview_->setPixmap(QPixmap::fromImage(preview_image_.scaled(
+            preview_->contentsRect().size(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+    }
+}
+
+void DatasetSelectionView::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    if (preview_ && !preview_image_.isNull()) {
+        QTimer::singleShot(0, this, [this] {
+            if (!preview_image_.isNull()) {
+                refresh_bucket_preview(false);
+            }
+        });
     }
 }
 

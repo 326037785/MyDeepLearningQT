@@ -12,10 +12,14 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMetaObject>
+#include <QPoint>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QStyle>
+#include <QToolButton>
 #include <QVariant>
 #include <QVBoxLayout>
+#include <QWhatsThis>
 
 #include <algorithm>
 #include <set>
@@ -151,7 +155,7 @@ QWidget* NodeWorkspace::dataset_page() {
     const int samples = raw_sample_count(config);
     const int bucket = std::max(1, config.bucket_capacity);
 
-    auto* intro = new QLabel(
+    QLabel* intro = new QLabel(
         tr("This node owns raw assets and stable sample structure. "
            "Selection, classes, annotation, split, and runtime artifacts "
            "belong to the connected Task."),
@@ -159,7 +163,24 @@ QWidget* NodeWorkspace::dataset_page() {
     intro->setObjectName("datasetWorkspaceDescription");
     intro->setProperty("meta", true);
     intro->setWordWrap(true);
-    layout->addWidget(intro);
+    // Preserve the named label for existing UI lookups.
+    intro->hide();
+
+    QToolButton* help = new QToolButton(page);
+    help->setObjectName("datasetWorkspaceHelp");
+    help->setIcon(style()->standardIcon(QStyle::SP_MessageBoxQuestion));
+    help->setAutoRaise(true);
+    help->setAccessibleName(tr("Dataset help"));
+    help->setToolTip(
+        QStringLiteral("<p>%1</p><p>%2</p>")
+            .arg(intro->text().toHtmlEscaped(),
+                 tr("Connect this Dataset to one or more Tasks, then open a Task to inspect "
+                    "samples, annotate, split, train, infer, and review results.").toHtmlEscaped()));
+    help->setWhatsThis(help->toolTip());
+    connect(help, &QToolButton::clicked, page, [help] {
+        QWhatsThis::showText(help->mapToGlobal(QPoint(0, help->height())), help->whatsThis(), help);
+    });
+    layout->addWidget(help, 0, Qt::AlignRight);
 
     auto* stats = new QFrame(page);
     stats->setObjectName("datasetStatsPanel");
@@ -176,27 +197,17 @@ QWidget* NodeWorkspace::dataset_page() {
         tr("%1 valid · %2 failed")
             .arg(valid)
             .arg(static_cast<int>(config.items.size()) - valid)};
-    const QStringList metric_helpers = {
-        bucket == 1
-            ? tr("one image per sample")
-            : tr("%1 images per sample").arg(bucket),
-        tr("authoritative imported inventory"),
-        tr("decode and file checks")};
     for (int column = 0; column < metric_names.size(); ++column) {
-        auto* name = new QLabel(metric_names[column], stats);
+        QLabel* name = new QLabel(metric_names[column], stats);
         name->setProperty("eyebrow", true);
-        auto* value = new QLabel(metric_values[column], stats);
+        QLabel* value = new QLabel(metric_values[column], stats);
         value->setProperty("datasetMetric", true);
         value->setObjectName(
             column == 0 ? "datasetSampleCount" :
             column == 1 ? "datasetImageCount" :
                           "datasetResourceHealth");
-        auto* helper = new QLabel(metric_helpers[column], stats);
-        helper->setProperty("meta", true);
-        helper->setWordWrap(true);
         stats_layout->addWidget(name, 0, column);
         stats_layout->addWidget(value, 1, column);
-        stats_layout->addWidget(helper, 2, column);
         stats_layout->setColumnStretch(column, 1);
     }
     layout->addWidget(stats);
@@ -214,18 +225,7 @@ QWidget* NodeWorkspace::dataset_page() {
     form->addRow(tr("Source"), path);
     form->addRow(
         tr("Bucket capacity"),
-        new QLabel(
-            bucket == 1
-                ? tr("1 · standard single-image sample")
-                : tr("%1 · images share one sample annotation").arg(bucket),
-            group));
-    form->addRow(
-        tr("Inventory"),
-        new QLabel(
-            tr("%1 images valid · %2 failed")
-                .arg(valid)
-                .arg(static_cast<int>(config.items.size()) - valid),
-            group));
+        new QLabel(QString::number(bucket), group));
 
     auto* import = new QPushButton(
         config.items.empty()
@@ -242,13 +242,6 @@ QWidget* NodeWorkspace::dataset_page() {
     form->addRow(QString{}, action_row);
     layout->addWidget(group);
 
-    auto* next = new QLabel(
-        tr("Connect this Dataset to one or more Tasks, then open a Task to inspect "
-           "samples, annotate, split, train, infer, and review results."),
-        page);
-    next->setProperty("muted", true);
-    next->setWordWrap(true);
-    layout->addWidget(next);
     layout->addStretch();
 
     connect(import, &QPushButton::clicked, page, [this, page] {

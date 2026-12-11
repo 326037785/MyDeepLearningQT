@@ -950,12 +950,15 @@ QJsonObject sg_filter_to_json(const jocelin::config::AiConfig& filter) {
         {"max_region_area", QString::number(static_cast<qlonglong>(filter.max_region_area))},
         {"aspect_ratio_range", QJsonArray{filter.aspect_ratio_range.low, filter.aspect_ratio_range.high}},
         {"morphological_refine", filter.morphological_refine},
-        {"morph_iterations", filter.morph_iterations}};
+        {"morph_iterations", filter.morph_iterations},
+        {"morph_radius", filter.morph_radius}};
 }
 
 void sg_filter_from_json(const QJsonObject& filter, jocelin::config::AiConfig& settings) {
     const QString context = "Task SG filter";
-    require_exact_fields(filter,
+    QJsonObject existing_fields = filter;
+    existing_fields.remove("morph_radius");
+    require_exact_fields(existing_fields,
         {"confidence_threshold", "min_component_confidence", "min_region_area", "max_region_area",
          "aspect_ratio_range", "morphological_refine", "morph_iterations"}, context);
     const double confidence = required_number(filter, "confidence_threshold", context);
@@ -977,6 +980,14 @@ void sg_filter_from_json(const QJsonObject& filter, jocelin::config::AiConfig& s
     settings.aspect_ratio_range = {range[0].toDouble(), range[1].toDouble()};
     settings.morphological_refine = required_bool(filter, "morphological_refine", context);
     settings.morph_iterations = required_integer(filter, "morph_iterations", context);
+    settings.morph_radius = jocelin::config::AiConfig{}.morph_radius;
+    if (filter.contains("morph_radius")) {
+        settings.morph_radius = required_integer(filter, "morph_radius", context);
+    }
+    if (settings.morph_radius < 1 ||
+        settings.morph_radius > (std::numeric_limits<int>::max() - 1) / 2) {
+        invalid_document(context, "morph_radius is out of range");
+    }
 }
 
 QJsonObject config_to_json(const Node& node, std::vector<std::pair<QString, QByteArray>>& region_assets,

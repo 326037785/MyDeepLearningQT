@@ -267,6 +267,34 @@ int main() {
     QJsonArray legacy_nodes = legacy.value("nodes").toArray();
     QJsonObject legacy_task = legacy_nodes.at(1).toObject();
     QJsonObject legacy_config = legacy_task.value("config").toObject();
+    QJsonObject legacy_sg_filter = legacy_config.value("sg_filter").toObject();
+    legacy_sg_filter.remove("morph_radius");
+    legacy_config["sg_filter"] = legacy_sg_filter;
+    legacy_task["config"] = legacy_config;
+    legacy_nodes[1] = legacy_task;
+    legacy["nodes"] = legacy_nodes;
+    const studio::WorkflowDocument legacy_radius_decoded =
+        studio::parse_workflow(QJsonDocument(legacy).toJson(), sg_assets.path());
+    if (std::get<studio::TaskNodeConfig>(legacy_radius_decoded.graph.node(node_id).config)
+            .inference_config.morph_radius != 1) {
+        return 59;
+    }
+    for (int invalid_radius : {0, std::numeric_limits<int>::max()}) {
+        legacy_sg_filter["morph_radius"] = invalid_radius;
+        legacy_config["sg_filter"] = legacy_sg_filter;
+        legacy_task["config"] = legacy_config;
+        legacy_nodes[1] = legacy_task;
+        legacy["nodes"] = legacy_nodes;
+        bool radius_rejected = false;
+        try {
+            (void)studio::parse_workflow(QJsonDocument(legacy).toJson(), sg_assets.path());
+        } catch (const std::runtime_error&) {
+            radius_rejected = true;
+        }
+        if (!radius_rejected) {
+            return 130;
+        }
+    }
     legacy_config.remove("sg_filter");
     legacy_task["config"] = legacy_config;
     legacy_nodes[1] = legacy_task;
@@ -282,7 +310,8 @@ int main() {
         legacy_filter.aspect_ratio_range.low != defaults.aspect_ratio_range.low ||
         legacy_filter.aspect_ratio_range.high != defaults.aspect_ratio_range.high ||
         legacy_filter.morphological_refine != defaults.morphological_refine ||
-        legacy_filter.morph_iterations != defaults.morph_iterations) {
+        legacy_filter.morph_iterations != defaults.morph_iterations ||
+        legacy_filter.morph_radius != 1) {
         return 58;
     }
     const auto& restored = std::get<jocelin::result::sg::SgResult>(

@@ -88,7 +88,7 @@ public:
                         break;
                     }
                     const QList<QByteArray> fields = line.trimmed().split(',');
-                    if (fields.size() != 6) {
+                    if (fields.size() != 5) {
                         continue;
                     }
                     bool valid_epoch = false;
@@ -104,8 +104,7 @@ public:
                         (!points_.empty() && point.epoch <= points_.back().epoch) ||
                         !valid_loss || !std::isfinite(point.result.loss) ||
                         !read_optional(fields[2], point.result.validation_loss) ||
-                        !read_optional(fields[4], point.result.training_metric) ||
-                        !read_optional(fields[5], point.result.validation_metric)) {
+                        !read_optional(fields[4], point.result.validation_metric)) {
                         continue;
                     }
                     points_.push_back(std::move(point));
@@ -198,7 +197,6 @@ protected:
 
         draw_series([](const auto& point) { return point.result.loss; }, loss_range, QPen(loss_color, 2));
         draw_series([](const auto& point) { return point.result.validation_loss; }, loss_range, QPen(loss_color, 2, Qt::DashLine));
-        draw_series([](const auto& point) { return point.result.training_metric; }, metric_range, QPen(metric_color, 2));
         draw_series([](const auto& point) { return point.result.validation_metric; },
                     metric_range, QPen(metric_color, 2, Qt::DashLine));
 

@@ -1187,7 +1187,15 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
     backend.require_checkpoint_match = true;
     backend.use_checkpoint_config = true;
     // Core restores this model's normalization when it loads the selected asset.
-    backend.morph_kernel_size = 5;
+    if (task_type == jocelin::config::ToolType::Sg) {
+        if (backend.morph_radius < 1 ||
+            backend.morph_radius > (std::numeric_limits<int>::max() - 1) / 2) {
+            throw std::runtime_error("morphology radius is out of range");
+        }
+        backend.morph_kernel_size = 2 * backend.morph_radius + 1;
+    } else {
+        backend.morph_kernel_size = 5;
+    }
     // The selected weight decides the mode; inference slides without overlap.
     const ModelPatchSettings patch = model_patch_settings(model);
     if (task_type == jocelin::config::ToolType::Sg && patch.by_patch) {
