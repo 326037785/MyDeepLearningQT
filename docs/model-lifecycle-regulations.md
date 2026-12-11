@@ -229,7 +229,9 @@ Rebind validation 只判断绑定是否相同。文件缺失、损坏输入和�
 
 ## 8. 删除和替换 DataNode
 
-操作只影响当前 edge 连接的 TaskNode。
+追加 Dataset 图片时，新图片排在现有 inventory 末尾，保留已有 sample 的元信息、标注、划分和推理结果；新增 sample 使用默认元信息（Unassigned，未标注），不触发自动重新划分。划分由用户主动执行。
+
+删除和替换操作只影响当前 edge 连接的 TaskNode。
 
 ```text
 列出受影响 TaskNode -> 用户确认

@@ -408,19 +408,6 @@ bool TaskWorkspaceService::synchronize(std::vector<std::string>* notes) {
         if (notes) *notes = result.notes;
         return result.changed;
     }
-    const bool has_new_auto_samples = std::any_of(
-        binding().samples.begin(), binding().samples.end(),
-        [](const TaskSampleBinding& sample) {
-            return sample.selected && !sample.split_manual &&
-                   sample.split == "unassigned";
-        });
-    if (has_new_auto_samples) {
-        const auto settings = binding().split_settings;
-        assign_reproducible_split(
-            settings.train_percent, settings.validation_percent,
-            settings.test_percent, settings.seed);
-        result.changed = true;
-    }
     refresh_quality();
     if (notes) *notes = result.notes;
     return result.changed;

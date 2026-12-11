@@ -58,7 +58,7 @@ Confirmed cleanup removes sample bindings and their Annotation, selection, split
 
 Cleared references must save successfully before the affected TaskNode's `annotations/` and `inference/` directories are removed. Cleanup errors report the exact paths. External input images and training masks are retained.
 
-Replacement then writes the new Dataset and synchronizes fresh bindings. Reviewing an unchanged image inventory preserves Annotation and Inference. Annotation-package import explicitly supplies the receiving Task's new classes and annotations. Other connected Tasks retain their class configuration and receive fresh samples.
+Replacement then writes the new Dataset and synchronizes fresh bindings. Reviewing an unchanged image inventory preserves Annotation and Inference. Appending images preserves existing sample metadata and Inference; new samples use their default metadata, without automatically reassigning splits. Annotation-package import explicitly supplies the receiving Task's new classes and annotations. Other connected Tasks retain their class configuration and receive fresh samples.
 
 ## ModelList
 

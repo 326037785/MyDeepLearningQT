@@ -676,11 +676,14 @@ bool WorkflowModule::confirmDatasetChange(const std::vector<int>& sources, bool 
 
 bool WorkflowModule::replaceDataset(int source, DatasetConfig dataset, int annotation_owner, const TaskDatasetBinding* imported) {
     const auto& current = std::get<DatasetConfig>(graph().node(source).config);
-    const bool same_inventory = current.bucket_capacity == dataset.bucket_capacity &&
-        current.items.size() == dataset.items.size() &&
+    const bool preserves_inventory = current.bucket_capacity == dataset.bucket_capacity &&
+        current.items.size() <= dataset.items.size() &&
         std::equal(current.items.begin(), current.items.end(), dataset.items.begin(), [](const auto& a, const auto& b) {
             return a.path == b.path && a.sample_id == b.sample_id && a.valid == b.valid;
         });
+    const bool same_inventory = preserves_inventory && current.items.size() == dataset.items.size();
+    const bool append_only = !imported && preserves_inventory && !current.items.empty() &&
+        current.items.size() < dataset.items.size();
     if (!imported && same_inventory) {
         std::get<DatasetConfig>(graph().node(source).config) = std::move(dataset);
         return true;
@@ -691,9 +694,13 @@ bool WorkflowModule::replaceDataset(int source, DatasetConfig dataset, int annot
             const auto& task = std::get<TaskNodeConfig>(graph().node(edge.to_node_id).config);
             destructive = destructive || !task.dataset_binding.samples.empty() || !task.runtime.results.empty();
         }
-    if (destructive && !confirmDatasetChange({source}, imported != nullptr)) return false;
+    if (!append_only && destructive && !confirmDatasetChange({source}, imported != nullptr)) {
+        return false;
+    }
     try {
-        project_.clear_dataset_dependents({source});
+        if (!append_only) {
+            project_.clear_dataset_dependents({source});
+        }
         if (imported) {
             TaskWorkspaceService(graph(), annotation_owner).replace_bound_dataset(std::move(dataset), *imported);
         } else {
