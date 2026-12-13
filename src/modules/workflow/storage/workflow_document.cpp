@@ -1056,6 +1056,9 @@ QJsonObject config_to_json(const Node& node, std::vector<std::pair<QString, QByt
                 {"output_directory", QString::fromStdString(training.output_directory)}}}};
         if (config.task == "sg") {
             task_object.insert("sg_filter", sg_filter_to_json(config.inference_config));
+            const PatchRepairMode mode = config.patch_repair;
+            task_object.insert("patch_repair", mode == PatchRepairMode::Light ? "light" :
+                mode == PatchRepairMode::Medium ? "medium" : "strong");
         } else if (config.task == "cls") {
             task_object.insert("cls_filter", QJsonObject{
                 {"cls_confidence_threshold", config.inference_config.cls_confidence_threshold}});
@@ -1126,6 +1129,7 @@ void config_from_json(Node& node, const QJsonObject& object, const QString& node
         const QString context = "Task config";
         QJsonObject task_fields = object;
         task_fields.remove("sg_filter");
+        task_fields.remove("patch_repair");
         task_fields.remove("cls_filter");
         task_fields.remove("od_filter");
         require_exact_fields(
@@ -1158,6 +1162,21 @@ void config_from_json(Node& node, const QJsonObject& object, const QString& node
                 object, "task", context).toStdString();
         const auto* module = find_task_module(config.task);
         if (!module || !module->available) invalid_document(context, "unsupported Task type");
+        if (object.contains("patch_repair")) {
+            if (config.task != "sg") {
+                invalid_document(context, "patch_repair requires an SG Task");
+            }
+            const QString mode = required_string(object, "patch_repair", context);
+            if (mode == "light") {
+                config.patch_repair = PatchRepairMode::Light;
+            } else if (mode == "medium") {
+                config.patch_repair = PatchRepairMode::Medium;
+            } else if (mode == "strong") {
+                config.patch_repair = PatchRepairMode::Strong;
+            } else {
+                invalid_document(context, "unknown SG patch repair mode");
+            }
+        }
         if (object.contains("sg_filter")) {
             if (config.task != "sg") {
                 invalid_document(context, "sg_filter requires an SG Task");

@@ -80,6 +80,8 @@ private:
     QComboBox* device_ = nullptr;
     QLabel* checked_target_ = nullptr;
     QLabel* patch_info_ = nullptr;
+    QLabel* repair_label_ = nullptr;
+    QComboBox* repair_mode_ = nullptr;
     QSpinBox* batch_size_ = nullptr;
     QLabel* batch_label_ = nullptr;
     QPushButton* start_ = nullptr;

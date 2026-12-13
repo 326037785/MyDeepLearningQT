@@ -91,7 +91,7 @@ QWidget* task_editor(WorkflowGraph* graph, int node_id, std::function<void()> ch
     auto* height = new QSpinBox(input_size);
     width->setObjectName("propertiesTaskInputWidth");
     height->setObjectName("propertiesTaskInputHeight");
-    for (auto* value : {width, height}) { value->setRange(64, 8192); value->setSingleStep(64); }
+    for (auto* value : {width, height}) { value->setRange(64, 8192); value->setSingleStep(config.task == "od" || config.task == "rod" ? 64 : 32); }
     width->setValue(config.training.image_width);
     height->setValue(config.training.image_height);
     input_layout->addWidget(width);

@@ -49,9 +49,11 @@ int main() {
     const int second_node_id = defaults.add_task_node({"cls"});
     const auto& sg_config = std::get<studio::TaskNodeConfig>(defaults.node(first_node_id).config);
     const auto& cls_config = std::get<studio::TaskNodeConfig>(defaults.node(second_node_id).config);
-    if (sg_config.task != "sg" || sg_config.model_index != 0 || sg_config.model_scale != "s" ||
-        cls_config.task != "cls" || cls_config.model_index != 0 || cls_config.model_scale != "s")
+    if (sg_config.task != "sg" || sg_config.model_index != 0 || sg_config.model_scale != "n" ||
+        sg_config.patch_repair != studio::PatchRepairMode::Light ||
+        cls_config.task != "cls" || cls_config.model_index != 0 || cls_config.model_scale != "s") {
         return 14;
+    }
 
     const int source_node_id =
         graph.add_node(studio::NodeKind::DatasetInput);

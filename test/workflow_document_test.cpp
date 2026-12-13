@@ -269,14 +269,17 @@ int main() {
     QJsonObject legacy_config = legacy_task.value("config").toObject();
     QJsonObject legacy_sg_filter = legacy_config.value("sg_filter").toObject();
     legacy_sg_filter.remove("morph_radius");
+    legacy_config.remove("patch_repair");
     legacy_config["sg_filter"] = legacy_sg_filter;
     legacy_task["config"] = legacy_config;
     legacy_nodes[1] = legacy_task;
     legacy["nodes"] = legacy_nodes;
     const studio::WorkflowDocument legacy_radius_decoded =
         studio::parse_workflow(QJsonDocument(legacy).toJson(), sg_assets.path());
-    if (std::get<studio::TaskNodeConfig>(legacy_radius_decoded.graph.node(node_id).config)
-            .inference_config.morph_radius != 1) {
+    const auto& legacy_settings =
+        std::get<studio::TaskNodeConfig>(legacy_radius_decoded.graph.node(node_id).config);
+    if (legacy_settings.inference_config.morph_radius != 1 ||
+        legacy_settings.patch_repair != studio::PatchRepairMode::Light) {
         return 59;
     }
     for (int invalid_radius : {0, std::numeric_limits<int>::max()}) {

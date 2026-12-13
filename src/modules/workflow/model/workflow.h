@@ -151,6 +151,8 @@ struct TaskRuntimeState {
     std::vector<InferenceResultSet> results;
 };
 
+enum class PatchRepairMode { Light, Medium, Strong };
+
 struct TaskNodeConfig {
     std::string task;
     int model_index = 0;
@@ -158,6 +160,7 @@ struct TaskNodeConfig {
     jocelin::config::Device device;
     TrainingSettings training;
     int inference_batch_size = 1;
+    PatchRepairMode patch_repair = PatchRepairMode::Light; // SG inference preference for this node.
     std::string inference_output_directory;
     bool inference_use_all_images = true;
     std::vector<std::string> inference_images;

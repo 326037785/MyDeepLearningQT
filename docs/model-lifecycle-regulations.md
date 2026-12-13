@@ -54,7 +54,7 @@ Project 的 ONNX 权重说明要求 `normalization`。OpenVINO 推理和 Studio 
 
 外部 `.pt/.pth` 直接导入是独立的正式入口，用于接入经典网络的预训练权重。带 checkpoint metadata 时保留来源设置；普通 state dictionary 由用户指定模型规格，Core 按注册名称和形状匹配参数与 buffer，未匹配项保留初始化值，并生成项目内完整 LibTorch 权重。该入口不依赖模型包格式。没有可靠类别来源的权重只按外部迁移处理。指定网络规格和数值类别数不登记模型 Class Space。
 
-**Pipeline 与扩展边界**按训练或导入确定设置 → checkpoint 固化 → 转换复制到派生权重说明 → Project 或模型包保存 → 重开恢复 → 推理创建运行对象前读取一次 → preprocess 每图执行一次的顺序运行。64 对齐由公共 preprocess 处理。转换中的网络对象随该次工作结束，后续推理独立加载资产。ONNX 和 OpenVINO 共用权重说明、后台任务、保存、预处理和结果处理，各自用 Core 的原生实现构图和映射权重。
+**Pipeline 与扩展边界**按训练或导入确定设置 → checkpoint 固化 → 转换复制到派生权重说明 → Project 或模型包保存 → 重开恢复 → 推理创建运行对象前读取一次 → preprocess 每图执行一次的顺序运行。整图和 Patch 的有效输入尺寸由 Core 按[网络输入尺寸规则](../../MyLibtorchLearning/docs/trainer-build-and-weight-loading.md#网络输入尺寸规则)确定。Qt 使用 Core 返回的有效尺寸，OD、ROD 沿用各自的模型约束。转换中的网络对象随该次工作结束，后续推理独立加载资产。ONNX 和 OpenVINO 共用权重说明、后台任务、保存、预处理和结果处理，各自用 Core 的原生实现构图和映射权重。
 
 Core 的 `pipeline_contract` 覆盖来源设置恢复、缺失信息报错和显式请求参数。Qt 的 `weight_conversion_contract` 用分类和分割 checkpoint 验证 ONNX 与 OpenVINO 导出、登记和重开，并在 CUDA 可用时对照 ONNX 的 CPU 和 GPU 结果。OpenVINO 用例还覆盖 BIN 占名、缺失诊断、Save As、模型包往返和成对删除。项目存储与模型包共用归一化读写规则，推理启动时从选中的权重恢复设置。
 
@@ -160,6 +160,20 @@ Filter 的 Task 类型由当前 Node 确定。配置保存在该 TaskNode 的 Co
 Workflow 以 `sg_filter`、`cls_filter` 和 `od_filter` 保存对应 Task 的字段；未保存过滤设置时使用 Core 默认值。旧项目的 `sg_filter` 缺少 `morph_radius` 时使用默认值 1。SG 的 `max_region_area` 使用 int64 字符串保存，`aspect_ratio_range` 保存为最小值和最大值的数组。
 
 `InferenceWorkspace` 根据当前 Task 从 [Task Filter 组合表](../src/modules/task/ui/filters/task_inference_filter.cpp)取得对应的 `InferenceFilterContent`，并绑定当前 Node 的配置。各 Task content 只负责自己的控件和字段映射；[InferenceFilterPanel](../src/modules/task/ui/filters/inference_filter_panel.h)负责折叠、Apply、Reset、错误显示和内容挂载。content 创建时由 `std::unique_ptr` 持有，加入 Qt 控件树后由 Qt 父对象管理。新增 Task Filter 时提供自己的 content 并加入组合表。
+
+### SG 分块推理的修补模式
+
+选中 SG 分块模型时，推理页在窗口尺寸下显示修补模式。切换档位立即写入当前 TaskNode，运行期间锁定。Workflow 的 `patch_repair` 保存 `light`、`medium` 或 `strong`，旧项目和新节点默认轻度。整图模型隐藏该控件并保留节点偏好。
+
+Qt 在构建推理请求时按 Core 的有效窗口尺寸换算参数。现场工程师只选档位，仍可独立设置闭运算半径和迭代次数。连续差异阈值为 32 像素。水平接缝使用窗口高度计算半宽，垂直接缝使用窗口宽度。
+
+| 档位 | 垂直接缝走向的单侧写回宽度 |
+|---|---|
+| 轻度 | 16 像素 |
+| 中度 | 32 像素 |
+| 强 | 对应边长的 20% 四舍五入，最小 32 像素 |
+
+强档的下限保证小窗口下写回范围至少与中度相同。Core 依照[接缝修补流程](../../MyLibtorchLearning/docs/patch_segmentation/patch_dataset_plan.md#neat-接缝修补)处理全部候选，三档只改变写回宽度。模型权重和训练设置不保存档位。
 
 ## 4. 单个 branch 的替换
 

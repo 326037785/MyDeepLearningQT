@@ -371,7 +371,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     image_height_->setObjectName("trainingImageHeight");
     for (auto* value : {image_width_, image_height_}) {
         value->setRange(64, 8192);
-        value->setSingleStep(64);
+        value->setSingleStep(32);
         value->setButtonSymbols(QAbstractSpinBox::NoButtons);
         compact_control(value);
     }

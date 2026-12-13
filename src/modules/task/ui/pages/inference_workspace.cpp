@@ -246,6 +246,26 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     patch_info_->setWordWrap(true);
     patch_info_->hide();
     models_layout->addWidget(patch_info_);
+    auto* repair_row = new QHBoxLayout;
+    repair_label_ = new QLabel(QObject::tr("Repair mode"), models);
+    repair_mode_ = new QComboBox(models);
+    repair_mode_->setObjectName("inferencePatchRepair");
+    repair_mode_->addItems({QObject::tr("Light"), QObject::tr("Medium"), QObject::tr("Strong")});
+    repair_label_->setBuddy(repair_mode_);
+    repair_label_->hide();
+    repair_mode_->hide();
+    repair_row->addWidget(repair_label_);
+    repair_row->addWidget(repair_mode_, 1);
+    models_layout->addLayout(repair_row);
+    connect(repair_mode_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) {
+        if (!service_ || rebuilding_ || index < 0) {
+            return;
+        }
+        service_->task().patch_repair = static_cast<PatchRepairMode>(index);
+        if (changed) {
+            changed();
+        }
+    });
     model_browser_ = new ProjectModelBrowser(models);
     model_browser_->setObjectName("inferenceProjectModelBrowser");
     model_browser_->set_branch_check_selection();
@@ -822,7 +842,11 @@ void InferenceWorkspace::update_command_presentation() {
     const bool patch_mode = checked_model && service_->task().task == "sg" && patch.by_patch;
     if (patch_info_) {
         patch_info_->setVisible(patch_mode);
+        repair_label_->setVisible(patch_mode);
+        repair_mode_->setVisible(patch_mode);
         if (patch_mode) {
+            const QSignalBlocker block_repair(repair_mode_);
+            repair_mode_->setCurrentIndex(static_cast<int>(service_->task().patch_repair));
             patch_info_->setText(
                 tr("Patch %1 × %2 (H × W)")
                     .arg(patch.patch_size[0])
@@ -902,6 +926,7 @@ void InferenceWorkspace::set_busy(bool busy) {
     busy_ = busy;
     update_command_presentation();
     filter_panel_->setEnabled(!busy);
+    repair_mode_->setEnabled(!busy);
     model_browser_->setEnabled(!busy);
     images_->setEnabled(!busy);
     sample_split_filter_->setEnabled(!busy);

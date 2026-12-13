@@ -1038,6 +1038,7 @@ int main(int argc, char** argv) try {
     patch_record.close();
     route_service.task().model_list.entries().front().asset_directory = patch_assets.toStdString();
     QCheckBox* route_libtorch = branch_check(route_rows, 1);
+    auto* repair = route_workspace.findChild<QComboBox*>("inferencePatchRepair");
     QLabel* patch_info = route_workspace.findChild<QLabel*>("inferencePatchInfo");
     QCheckBox* morphology_switch = route_workspace.findChild<QCheckBox*>("sgFilterMorphology");
     QSpinBox* morphology_iterations = route_workspace.findChild<QSpinBox*>("sgFilterIterations");
@@ -1045,7 +1046,7 @@ int main(int argc, char** argv) try {
     QLineEdit* patch_confidence = route_workspace.findChild<QLineEdit*>("sgFilterPixelConfidence");
     QPushButton* patch_apply = route_workspace.findChild<QPushButton*>("inferenceFilterApply");
     QPushButton* patch_reset = route_workspace.findChild<QPushButton*>("inferenceFilterReset");
-    if (!route_libtorch || !patch_info || !morphology_switch || !morphology_iterations || !morphology_radius ||
+    if (!repair || !repair->isHidden() || !route_libtorch || !patch_info || !morphology_switch || !morphology_iterations || !morphology_radius ||
         !patch_reset || morphology_radius->minimum() != 1 || morphology_radius->value() != 1 ||
         !patch_confidence || !patch_apply || !patch_info->isHidden() || !morphology_switch->isEnabled()) {
         throw std::runtime_error("whole-image model showed patch geometry or locked morphology");
@@ -1065,12 +1066,17 @@ int main(int argc, char** argv) try {
     }
     route_libtorch->click();
     application.processEvents();
-    if (patch_info->isHidden() || !patch_info->text().contains("128 × 256") ||
+    if (repair->isHidden() || repair->currentIndex() != 0 || repair->count() != 3 ||
+        patch_info->isHidden() || !patch_info->text().contains("128 × 256") ||
         !morphology_switch->isChecked() || morphology_switch->isEnabled() ||
         !morphology_iterations->isEnabled() || !morphology_radius->isEnabled()) {
         throw std::runtime_error("patch model did not show its patch geometry or lock morphology");
     }
     // Apply while locked commits the other parameters and leaves the Task preference alone.
+    repair->setCurrentIndex(2);
+    if (route_service.task().patch_repair != studio::PatchRepairMode::Strong) {
+        throw std::runtime_error("Patch repair selection did not reach the task");
+    }
     patch_confidence->setText("0.875");
     morphology_radius->setValue(2);
     patch_apply->click();

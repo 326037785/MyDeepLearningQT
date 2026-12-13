@@ -221,12 +221,8 @@ void ExecutionModule::training_completed(const TrainingOutcome& result) {
             error = ErrorInfo{ErrorDomain::Studio, static_cast<std::int32_t>(ErrorCode::TrainingCheckpointUnavailable),
                 tr("Training ended without an available checkpoint: %1").arg(QString::fromStdString(weight_path))};
         }
-        // The model row records the network execution size. Patch runs execute at
-        // patch_size (height, width); OD already backfills its checkpoint size.
-        const bool backfill_checkpoint_size =
-            model->task == jocelin::config::ToolType::Od ||
-            (active_training_by_patch_ && model->task == jocelin::config::ToolType::Sg);
-        if (!error && has_weight && backfill_checkpoint_size) {
+        // The Task retains its requested dimensions. A saved model records the actual network input.
+        if (!error && has_weight) {
             try {
                 const auto checkpoint = jocelin::checkpoint::inspect_checkpoint(weight_path);
                 model->image_width = checkpoint.image_width;
@@ -827,9 +823,10 @@ void ExecutionModule::start_training(
             {"run_number", run_number},
             {"model_id", active_training_model_id_},
             {"source_mode", launch.mode},
-            {"task", QString::fromStdString(task.task)},
-            {"capacity", QString::fromStdString(task.model_scale)},
-            {"model_index", task.model_index},
+            // Saving the project replaced the graph. The request still owns the submitted model spec.
+            {"task", QString::fromStdString(jocelin::config::to_string(request.config.tool_type))},
+            {"capacity", QString::fromStdString(jocelin::config::to_string(request.config.model_scale))},
+            {"model_index", request.config.model_index},
             {"status", "running"},
             {"started_at", active_training_started_at_},
             {"by_patch", active_training_by_patch_},

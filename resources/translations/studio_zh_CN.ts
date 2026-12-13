@@ -2,6 +2,10 @@
 <TS version="2.1" language="zh_CN" sourcelanguage="en">
   <context>
     <name>QObject</name>
+    <message><source>Repair mode</source><translation>修补模式</translation></message>
+    <message><source>Light</source><translation>轻度</translation></message>
+    <message><source>Medium</source><translation>中度</translation></message>
+    <message><source>Strong</source><translation>强</translation></message>
     <message><source>%1 detection(s)&#10;Confidence threshold: %2&#10;NMS IoU: %3&#10;Max detections: %4</source><translation>%1 个检测框&#10;置信度阈值：%2&#10;NMS IoU：%3&#10;最多检测框数：%4</translation></message>
     <message><source>%1 detection(s)&#10;Confidence threshold: %2&#10;Max detections: %3</source><translation>%1 个检测框&#10;置信度阈值：%2&#10;最多检测框数：%3</translation></message>
     <message>

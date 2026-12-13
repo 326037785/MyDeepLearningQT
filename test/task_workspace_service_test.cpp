@@ -205,6 +205,7 @@ int main(int argc, char** argv) try {
         default_radius_request.request.config.morph_kernel_size != 3) {
         return 130;
     }
+    task.patch_repair = studio::PatchRepairMode::Medium;
     task.inference_config.morph_radius = 3;
     const auto inference_request =
         service.build_inference_request(
@@ -267,6 +268,7 @@ int main(int argc, char** argv) try {
         decoded_task.inference_config.aspect_ratio_range.high != 3.25 ||
         decoded_task.inference_config.morphological_refine ||
         decoded_task.inference_config.morph_iterations != 7 ||
+        decoded_task.patch_repair != studio::PatchRepairMode::Medium ||
         decoded_task.inference_config.morph_radius != 3) {
         return 14;
     }
@@ -623,12 +625,12 @@ int main(int argc, char** argv) try {
         }
         return false;
     };
-    patch_task.training.patch_size = {100, 33};
+    patch_task.training.patch_size = {95, 33};
     patch_task.training.step_size = {64, 32};
     const auto aligned_patch = patch_service.build_training_request(jocelin::config::cpu_device());
-    if (aligned_patch.config.patch_size != std::array<int, 2>{128, 64} ||
+    if (aligned_patch.config.patch_size != std::array<int, 2>{96, 64} ||
         aligned_patch.config.step_size != std::array<int, 2>{64, 32} ||
-        patch_task.training.patch_size != std::array<int, 2>{100, 33}) {
+        patch_task.training.patch_size != std::array<int, 2>{95, 33}) {
         return 87;
     }
     patch_task.training.patch_size = {128, 256};
@@ -673,9 +675,11 @@ int main(int argc, char** argv) try {
         {"patch_size", QJsonArray{128, 256}},
         {"step_size", QJsonArray{64, 128}}}).toJson());
     run_record.close();
+    patch_task.patch_repair = studio::PatchRepairMode::Strong;
     const auto patch_inference = patch_service.build_inference_request(
         jocelin::config::cpu_device(), patch_model, patch_weight);
     if (!patch_inference.request.config.by_patch ||
+        patch_inference.request.config.patch_repair_width != std::array<int, 2>{32, 51} ||
         patch_inference.request.config.patch_size != std::array<int, 2>{128, 256} ||
         patch_inference.request.config.step_size != std::array<int, 2>{128, 256}) {
         return 93;

@@ -1188,7 +1188,24 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
     if (task_type == jocelin::config::ToolType::Sg && patch.by_patch) {
         backend.by_patch = true;
         backend.patch_size = patch.patch_size;
-        backend.step_size = patch.patch_size;
+        jocelin::seg_net::SgPreprocessor::canonicalize_patch_size(backend);
+        backend.step_size = backend.patch_size;
+        backend.patch_repair_min_run = 32;
+        switch (config.patch_repair) {
+        case PatchRepairMode::Light:
+            backend.patch_repair_width = {16, 16};
+            break;
+        case PatchRepairMode::Medium:
+            backend.patch_repair_width = {32, 32};
+            break;
+        case PatchRepairMode::Strong:
+            for (int axis = 0; axis < 2; ++axis) {
+                const int extent = backend.patch_size[axis];
+                // Keep Strong at least as wide as Medium on small windows.
+                backend.patch_repair_width[axis] = std::max(32, static_cast<int>(std::lround(0.20 * extent)));
+            }
+            break;
+        }
     }
 
     jocelin::inference::InferenceRequest request;
