@@ -921,7 +921,10 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
         auto verified = sample_binding;
         if (tool_type == jocelin::config::ToolType::Cls)
             refresh_classification_annotation(binding().classes, verified);
-        if (verified.annotation_state != "annotated") continue;
+        if (tool_type == jocelin::config::ToolType::Cls &&
+            verified.annotation_state != "annotated") {
+            continue;
+        }
         const std::string split = normalized_split(sample_binding.split);
         // Patch training builds its own window split from every source image;
         // only an explicit Test assignment stays out of training.

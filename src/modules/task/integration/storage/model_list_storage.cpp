@@ -207,6 +207,11 @@ jocelin::model::ModelList ModelListStorage::load(
             model.imported_from_software_training = imported_from_software_training;
             model.training_status = jocelin::model::model_training_status_from_string(
                 object.value("training_status").toString().toStdString());
+            // A loaded run has no live training runtime after reopening the project.
+            if (model.training_status == jocelin::model::ModelTrainingStatus::Running ||
+                model.training_status == jocelin::model::ModelTrainingStatus::Paused) {
+                model.training_status = jocelin::model::ModelTrainingStatus::Stopped;
+            }
             model.completed_epochs = object.value("completed_epochs").toInt();
             model.best_epoch = object.value("best_epoch").toInt();
             model.training_loss = object.value("training_loss").toDouble();
