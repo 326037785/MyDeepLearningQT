@@ -52,7 +52,7 @@ void drag_port(
 
 } // namespace
 
-int main(int argc, char** argv) {
+int check_workflow_scene(int argc, char** argv) {
     QApplication application(argc, argv);
     studio::WorkflowGraph graph;
     std::map<int, QPointF> positions;

@@ -945,6 +945,22 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
             sample.split = jocelin::meta::AiMetaData::Split::Unassigned;
         }
         sample.image_paths = sample_binding.image_paths;
+        // Core uses the first input as the sample's spatial reference.
+        const QRect roi = sample_binding.image_roi(0);
+        if (roi.isValid()) {
+            const QSize size = roi_image_size(sample.image_paths.front());
+            if (!QRect(QPoint(), size).contains(roi) || size.isEmpty()) {
+                throw std::runtime_error("Invalid ROI for " + sample.sample_id);
+            }
+            std::vector<jocelin::geo::Run> runs;
+            for (int y = roi.y(); y < roi.y() + roi.height(); ++y) {
+                runs.emplace_back(y, roi.x(), roi.x() + roi.width(), 1);
+            }
+            sample.roi.emplace_back(std::move(runs));
+            const double x = roi.x(), y = roi.y();
+            const double right = x + roi.width(), bottom = y + roi.height();
+            sample.roi_points.push_back({x, y, right, y, right, bottom, x, bottom});
+        }
         sample.annotation_state = jocelin::meta::AiMetaData::AnnotationState::Annotated;
         if (!detection) {
             auto exclusion = training_mask_region(sample_binding.training_mask_path);
@@ -1150,12 +1166,20 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
             target.bbox_comps = sample.bbox_comps;
             remap_labels(target.class_label, target.regions, target.bbox_comps, *labels);
         }
-        for (const auto& image : sample.image_paths) {
+        for (size_t i = 0; i < sample.image_paths.size(); ++i) {
+            const std::string& image = sample.image_paths[i];
             const auto name = QFileInfo(QString::fromStdString(image)).fileName().toStdString();
             if (config.inference_use_all_images || requested.count(image) != 0 ||
                 requested.count(name) != 0) {
                 images.push_back(image);
                 targets.push_back(target);
+                const QRect roi = sample.image_roi(i);
+                if (roi.isValid()) {
+                    targets.back().roi = cv::Rect(roi.x(), roi.y(), roi.width(), roi.height());
+                }
+                if (!sample.training_mask_path.empty()) {
+                    targets.back().mask.push_back(training_mask_region(sample.training_mask_path));
+                }
             }
         }
     }

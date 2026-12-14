@@ -1,15 +1,13 @@
 #include "modules/task/ui/pages/dataset_selection_view.h"
 
-#include "common/processor/height_image.h"
 #include "common/ui/icon_provider.h"
+#include "common/ui/image_preview.h"
 #include "common/ui/ui_metrics.h"
 #include "modules/task/application/task_dataset_binding.h"
 #include "modules/task/application/task_workspace_service.h"
 #include "modules/task/integration/exchange/annotation_exchange.h"
 #include "modules/task/presentation/sample_presentation.h"
 #include "modules/task/ui/pages/task_page_ui.h"
-
-#include <opencv2/imgproc.hpp>
 
 #include <QAbstractItemView>
 #include <QCheckBox>
@@ -20,18 +18,13 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QIcon>
-#include <QImageReader>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
-#include <QPixmap>
 #include <QPushButton>
-#include <QResizeEvent>
 #include <QSplitter>
 #include <QStringList>
 #include <QTableWidget>
-#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -147,6 +140,7 @@ DatasetSelectionView::DatasetSelectionView(QWidget* parent) : QWidget(parent) {
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setSelectionMode(QAbstractItemView::SingleSelection);
     table_->setShowGrid(false);
+    install_thumbnails(table_, 1, Qt::UserRole + 1);
     table_->setIconSize(QSize(72, 54));
     for (int column = 2; column < table_->columnCount(); ++column) {
         table_->setColumnHidden(column, true);
@@ -161,6 +155,7 @@ DatasetSelectionView::DatasetSelectionView(QWidget* parent) : QWidget(parent) {
         ThemeTokens::Space2, ThemeTokens::Space2);
     preview_layout->setSpacing(ThemeTokens::Space1);
     preview_ = new QLabel(tr("Select a sample"), preview_panel);
+    display_ = new ImagePreview(preview_);
     preview_->setObjectName("taskDataPreview");
     preview_->setAlignment(Qt::AlignCenter);
     preview_->setMinimumSize(200, 150);
@@ -204,9 +199,6 @@ DatasetSelectionView::DatasetSelectionView(QWidget* parent) : QWidget(parent) {
     connect(search_, &QLineEdit::textChanged, this, [this] { apply_filter(); });
     connect(filter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this] { apply_filter(); });
-    connect(content, &QSplitter::splitterMoved, this, [this] {
-        refresh_bucket_preview(false);
-    });
     connect(table_, &QTableWidget::currentCellChanged, this,
             [this](int row, int, int previous_row, int) {
         if (!rebuilding_ && row != previous_row) {
@@ -379,17 +371,7 @@ void DatasetSelectionView::refresh() {
             id->setData(Qt::UserRole, QString::fromStdString(sample.sample_id));
             id->setToolTip(issues.isEmpty() ? tooltip : tooltip + "\n" + issues.join("\n"));
             if (!sample.image_paths.empty()) {
-                QImageReader reader(QString::fromStdString(sample.image_paths.front()));
-                reader.setAutoTransform(true);
-                QSize thumbnail_size = reader.size();
-                if (thumbnail_size.isValid()) {
-                    thumbnail_size.scale(QSize(72, 54), Qt::KeepAspectRatio);
-                    reader.setScaledSize(thumbnail_size);
-                }
-                const QImage thumbnail = reader.read();
-                if (!thumbnail.isNull()) {
-                    id->setIcon(QIcon(QPixmap::fromImage(thumbnail)));
-                }
+                id->setData(Qt::UserRole + 1, QString::fromStdString(sample.image_paths.front()));
             }
             QTableWidgetItem* images = new QTableWidgetItem(QString::number(sample.image_paths.size()));
             images->setToolTip(tooltip);
@@ -479,7 +461,7 @@ void DatasetSelectionView::apply_filter() {
     }
 }
 
-void DatasetSelectionView::refresh_bucket_preview(bool reload_image) {
+void DatasetSelectionView::refresh_bucket_preview() {
     const QTableWidgetItem* selected = table_->item(table_->currentRow(), 1);
     const TaskSampleBinding* sample = nullptr;
     if (service_ && selected) {
@@ -492,7 +474,7 @@ void DatasetSelectionView::refresh_bucket_preview(bool reload_image) {
         }
     }
     if (!sample || sample->image_paths.empty()) {
-        preview_image_ = {};
+        display_->clear();
         preview_->clear();
         preview_->setText(sample ? tr("No images in this sample") : tr("Select a sample"));
         preview_position_->setText(tr("0 / 0"));
@@ -513,44 +495,7 @@ void DatasetSelectionView::refresh_bucket_preview(bool reload_image) {
     previous_image_->setEnabled(preview_image_index_ > 0);
     next_image_->setEnabled(preview_image_index_ + 1 < count);
 
-    if (reload_image) {
-        preview_image_ = {};
-        if (jocelin::processor::is_height_tiff_path(image_path)) {
-            const cv::Mat height = jocelin::processor::read_height_image_tiff(image_path);
-            if (!height.empty()) {
-                const jocelin::processor::NormalizedHeight normalized =
-                    jocelin::processor::NormalizedHeightImage(height);
-                cv::Mat gray;
-                cv::Mat rgba;
-                normalized.values.convertTo(gray, CV_8U, 255.0);
-                cv::cvtColor(gray, rgba, cv::COLOR_GRAY2RGBA);
-                cv::insertChannel(normalized.valid_mask, rgba, 3);
-                preview_image_ = QImage(rgba.data, rgba.cols, rgba.rows, QImage::Format_RGBA8888).copy();
-            }
-        } else {
-            QImageReader reader(path);
-            reader.setAutoTransform(true);
-            preview_image_ = reader.read();
-        }
-    }
-    if (preview_image_.isNull()) {
-        preview_->clear();
-        preview_->setText(tr("Cannot decode this image"));
-    } else {
-        preview_->setPixmap(QPixmap::fromImage(preview_image_.scaled(
-            preview_->contentsRect().size(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
-    }
-}
-
-void DatasetSelectionView::resizeEvent(QResizeEvent* event) {
-    QWidget::resizeEvent(event);
-    if (preview_ && !preview_image_.isNull()) {
-        QTimer::singleShot(0, this, [this] {
-            if (!preview_image_.isNull()) {
-                refresh_bucket_preview(false);
-            }
-        });
-    }
+    display_->load(path, tr("Cannot decode this image"));
 }
 
 } // namespace studio

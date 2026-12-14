@@ -67,10 +67,15 @@ void check_task(const std::string& kind, const QString& path, const QString& out
     weight.id = "test-weight";
     weight.path = "fixture.pt";
     model.weights.push_back(weight);
+    service.binding().samples.back().image_rois = {QRect(2, 3, 14, 12)};
     const studio::InferenceInputs inference =
         service.build_inference_request(jocelin::config::cpu_device(), model, weight);
     require(inference.samples.image_paths.size() == 4,
         "test or default-test data became unavailable for inference");
+
+    require(!inference.samples.targets.back().available &&
+            inference.samples.targets.back().roi == cv::Rect(2, 3, 14, 12) &&
+            !inference.samples.targets.front().roi, "per-image ROI lost on unannotated inference");
 
     studio::InferenceWorkspace workspace;
     workspace.set_service(&service);
@@ -95,7 +100,7 @@ void check_task(const std::string& kind, const QString& path, const QString& out
 
 } // namespace
 
-int main(int argc, char** argv) try {
+int check_task_scope(int argc, char** argv) try {
     QApplication application(argc, argv);
     QTemporaryDir temporary;
     require(temporary.isValid(), "cannot create scope fixture");

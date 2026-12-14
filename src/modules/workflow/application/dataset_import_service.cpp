@@ -1,3 +1,4 @@
+#include "common/dataset_tiff_mutex.h"
 #include "modules/workflow/application/dataset_import_service.h"
 #include "modules/task/application/task_dataset_binding.h"
 #include "common/processor/height_image.h"
@@ -118,6 +119,7 @@ DatasetImportResult DatasetImportService::import_paths(
             item.valid = false;
             item.error = QObject::tr("File does not exist").toStdString();
         } else if (jocelin::processor::is_height_tiff_path(item.path)) {
+            const std::lock_guard<std::mutex> lock(dataset_tiff_mutex());
             if (jocelin::processor::read_height_image_tiff(item.path).empty()) {
                 item.valid = false;
                 item.error = QObject::tr("Unsupported or damaged image").toStdString();

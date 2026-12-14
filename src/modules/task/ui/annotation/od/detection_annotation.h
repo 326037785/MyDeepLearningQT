@@ -13,6 +13,8 @@ class QToolButton;
 
 namespace studio {
 
+class RoiEditor;
+
 class AnnotationClassesPanel;
 class SampleBrowser;
 class DetectionCanvas;
@@ -22,6 +24,7 @@ class DetectionAnnotationWidget final : public QWidget {
     Q_OBJECT
 
 public:
+    RoiEditor* roi_editor = nullptr;
     explicit DetectionAnnotationWidget(QTabWidget* inspector, QWidget* parent = nullptr);
     void set_service(TaskWorkspaceService* service);
     void refresh_prediction();

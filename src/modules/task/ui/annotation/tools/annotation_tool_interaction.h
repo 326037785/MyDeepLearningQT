@@ -15,14 +15,14 @@ namespace studio {
 
 // Describes interaction only. The receiving task decides which target to edit.
 enum class AnnotationTool {
-    Pan, TransformSelection, Brush, Polygon, Rectangle, Ellipse, ThresholdRoi,
+    Pan, TransformSelection, Brush, Polygon, Rectangle, Ellipse, ThresholdRoi, GrabCutRoi,
     Eraser, Fill, Pick
 };
 
 struct AnnotationGesture {
     enum class Kind {
         None, Point, StrokeStart, StrokeSegment, StrokeEnd,
-        Rectangle, Ellipse, ThresholdRoi, Polygon
+        Rectangle, Ellipse, ThresholdRoi, GrabCutRoi, Polygon
     };
 
     Kind kind = Kind::None;

@@ -1,12 +1,9 @@
 #pragma once
 
-#include "common/processor/height_image.h"
 #include "modules/workflow/model/workflow.h"
 
 #include <QDialog>
-#include <QImage>
 
-class QEvent;
 class QLabel;
 class QListView;
 class QDragEnterEvent;
@@ -15,6 +12,8 @@ class QModelIndex;
 class QToolButton;
 
 namespace studio {
+
+class ImagePreview;
 
 class DatasetItemModel;
 class HeightColorRangeSlider;
@@ -27,7 +26,6 @@ public:
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
-    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void choose_folder();
@@ -37,7 +35,6 @@ private:
     void show_preview(const QModelIndex& index);
     void clear_preview();
     void update_height_preview();
-    void update_preview_pixmap();
 
     DatasetConfig working_;
     DatasetItemModel* model_ = nullptr;
@@ -47,8 +44,9 @@ private:
     QLabel* detail_ = nullptr;
     QToolButton* pseudocolor_ = nullptr;
     HeightColorRangeSlider* color_range_ = nullptr;
-    jocelin::processor::NormalizedHeight height_preview_;
-    QImage preview_image_;
+    ImagePreview* display_ = nullptr;
+    QList<QWidget*> import_controls_;
+    bool importing_ = false;
 };
 
 } // namespace studio

@@ -1,0 +1,31 @@
+QLabel[annotationContext=true] {font-weight: 600;  color: #172B32;}
+QWidget#roiCanvas { background: transparent; }
+QFrame#annotationContextBar { background: #FFFFFF; border: 0;    border-bottom: 1px solid #CBD8D5;border-radius: 0; }
+QFrame#classificationContextBar { background: #FFFFFF; border: 1px solid #CBD8D5; border-radius: 7px; }
+QFrame#annotationSamplesPanel { background: #EDF2F0; border: 0; border-right: 1px solid #CBD8D5; border-radius: 0; }
+QFrame#classificationImagesPanel { background: #EDF2F0; border: 1px solid #CBD8D5; border-radius: 7px; }
+QFrame#annotationClassesPanel { background: #FFFFFF; border: 0; border-left: 1px solid #CBD8D5; border-radius: 0; }
+QFrame#classificationClassesPanel { background: #FFFFFF; border: 1px solid #CBD8D5; border-radius: 7px; }
+QListWidget#annotationImageList, QListWidget#odAnnotationSamples { background: #F9FBFA; border: 0; border-radius: 4px; }
+QListWidget#annotationImageList::item:selected, QListWidget#odAnnotationSamples::item:selected { background: #CCE2DC; color: #173F46; }
+QListWidget#classificationImageList { background: #F9FBFA; border: 0; border-radius: 5px; }
+QListWidget#classificationImageList::item:selected { background: #CCE2DC; color: #173F46; }
+QLabel#annotationQualitySummary[qualityState=ready] { color: #087A5C; }
+QLabel#annotationQualitySummary[qualityState=warning] { color: #9A5D13; }
+QListWidget#segmentationClassList, QListWidget#odClassList { background: #F9FBFA; border: 1px solid #DCE4E7; border-radius: 5px; }
+QListWidget#segmentationClassList::item, QListWidget#odClassList::item { padding: 3px 5px; }
+QListWidget#segmentationClassList::item:selected, QListWidget#odClassList::item:selected { background: #DDF5EE; color: #123C35; }
+QFrame#annotationViewportPanel { background: #18292D; border: 1px solid #31575C; border-radius: 7px; }
+QFrame#classificationPreviewPanel { background: #18292D; border: 1px solid #31575C; border-radius: 7px; }
+QFrame#annotationToolBar, QFrame#annotationLayerBar { background: #E3EBE8; border: 0; }
+QFrame#annotationToolBar { border-bottom: 1px solid #B9CCC8; }
+QFrame#annotationLayerBar { border-top: 1px solid #B9CCC8; }
+QFrame#annotationContextBar QToolButton { padding: 3px; }
+QFrame#annotationToolBar QToolButton[iconTool=true] {
+    background: #FFFFFF; color: #192B31; border: 1px solid #CBD7D5;
+    border-radius: 7px; padding: 4px 5px; min-height: 20px;
+}
+QFrame#annotationToolBar QToolButton[iconTool=true]:hover { background: #F5FBF9; border-color: #83BCAF; }
+QFrame#annotationToolBar QToolButton[iconTool=true]:checked { background: #C8F0E5; border-color: #159477; }
+QFrame#annotationToolBar QToolButton[iconTool=true]:disabled { background: #EDF3F1; color: #849895; }
+QLabel#classificationImageLabels { background: rgba(24, 41, 45, 220); color: #F2F7F6; border-radius: 5px; padding: 6px 8px; }

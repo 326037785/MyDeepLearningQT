@@ -1,6 +1,7 @@
 #include "modules/task/application/task_dataset_binding.h"
 #include "modules/workflow/model/workflow.h"
 
+#include <QTemporaryDir>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -19,7 +20,7 @@ bool rejects(Function&& function) {
 
 } // namespace
 
-int main() {
+int check_workflow_binding() {
     // Rebind compares bucket identity only, independently of file availability.
     studio::TaskDatasetBinding saved;
     saved.bucket_capacity = 2;
@@ -66,9 +67,9 @@ int main() {
             .dataset_binding.source_node_id != source_node_id)
         return 3;
 
-    const auto temp_root =
-        std::filesystem::temp_directory_path() /
-        "deep_learning_workflow_validation";
+    QTemporaryDir directory;
+    if (!directory.isValid()) { return 17; }
+    const std::filesystem::path temp_root(directory.path().toStdWString());
     std::filesystem::create_directories(
         temp_root / "dataset");
     const auto image =
@@ -127,6 +128,5 @@ int main() {
         return 11;
     if (graph.validate_for_execution().empty())
         return 12;
-    std::filesystem::remove_all(temp_root);
     return 0;
 }

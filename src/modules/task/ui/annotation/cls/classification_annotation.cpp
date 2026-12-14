@@ -1,3 +1,4 @@
+#include "modules/task/ui/annotation/tools/roi_editor.h"
 #include "modules/task/ui/annotation/shared/annotation_panels.h"
 #include "modules/task/ui/samples/annotation_samples.h"
 #include "modules/task/ui/annotation/cls/classification_annotation.h"
@@ -233,6 +234,10 @@ ClassificationAnnotationWidget::ClassificationAnnotationWidget(QWidget* parent, 
     preview_->setObjectName("classificationPreview");
     preview_->setToolTip(tr("Right-click to assign a class to the current image."));
     preview_layout->addWidget(preview_, 1);
+    roi_editor = new RoiEditor(preview_, [this] {
+        return QRectF(QStyle::alignedRect(preview_->layoutDirection(), preview_->alignment(),
+            preview_->pixmap(Qt::ReturnByValue).size(), preview_->contentsRect()));
+    }, context_layout, context_layout);
 
     auto* classes_panel = new QFrame(splitter);
     classes_panel->setObjectName("classificationClassesPanel");
@@ -423,6 +428,7 @@ void ClassificationAnnotationWidget::set_dataset(
         context_->setText(tr("No valid imported images are connected"));
         context_->setToolTip({});
         refresh_inference_result();
+        roi_editor->set_sample({}, {});
         preview_->setText(tr("Import images in the connected Dataset node"));
     }
 }
@@ -437,6 +443,7 @@ void ClassificationAnnotationWidget::load_row(int row) {
     current_row_ = row;
     current_image_ = QImage(image_paths_[row]);
     const QSize dimensions = current_image_.size();
+    roi_editor->set_sample(sample_bindings_[row].sample_id, dimensions);
     const int label = class_labels_.value(row, -1);
     const QString class_state = label >= 0 && label < class_names_.size()
         ? tr("Class: %1").arg(class_names_[label]) : tr("Unassigned");

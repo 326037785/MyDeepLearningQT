@@ -1,5 +1,7 @@
 #include "modules/task/application/task_dataset_binding.h"
 
+#include "common/processor/height_image.h"
+#include <QImageReader>
 #include <QDir>
 #include <QFileInfo>
 
@@ -67,6 +69,19 @@ std::string normalized_split(std::string split) {
         return split;
     throw std::invalid_argument(
         "split must be train, validation, test, or unassigned");
+}
+
+QSize roi_image_size(const std::string& path) {
+    QImageReader reader(QString::fromStdString(path));
+    QSize size = reader.size();
+    if (reader.transformation().testFlag(QImageIOHandler::TransformationRotate90)) {
+        size.transpose();
+    }
+    if (size.isEmpty() && jocelin::processor::is_height_tiff_path(path)) {
+        const cv::Mat image = jocelin::processor::read_height_image_tiff(path);
+        size = QSize(image.cols, image.rows);
+    }
+    return size;
 }
 
 std::string stable_sample_id(const std::vector<std::string>& image_paths) {
@@ -223,6 +238,14 @@ BindingSyncResult synchronize_task_dataset_binding(
             paths.push_back(item->path);
         }
         if (!string_vector_equal(sample.image_paths, paths)) {
+            if (!sample.image_rois.empty()) {
+                std::vector<QRect> reordered;
+                for (const std::string& path : paths) {
+                    const auto match = std::find(sample.image_paths.begin(), sample.image_paths.end(), path);
+                    reordered.push_back(sample.image_roi(match - sample.image_paths.begin()));
+                }
+                sample.image_rois = std::move(reordered);
+            }
             sample.image_paths = std::move(paths);
             outcome.changed = true;
         }

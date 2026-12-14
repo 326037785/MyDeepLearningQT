@@ -1,3 +1,4 @@
+#include "modules/task/ui/annotation/tools/roi_editor.h"
 #include "modules/task/ui/annotation/shared/annotation_panels.h"
 #include "modules/task/ui/samples/annotation_samples.h"
 #include "modules/task/ui/annotation/sg/segmentation_annotation.h"
@@ -6,6 +7,7 @@
 #include "modules/task/application/annotation/segmentation_annotation_state.h"
 
 #include "common/ui/icon_provider.h"
+#include "modules/task/ui/annotation/tools/annotation_tool_group_button.h"
 #include "modules/task/presentation/sample_presentation.h"
 #include "modules/task/ui/samples/sample_browser.h"
 #include "common/ui/ui_metrics.h"
@@ -52,6 +54,7 @@
 #include <QUndoStack>
 #include <QVBoxLayout>
 
+#include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <utility>
 #include <cmath>
@@ -241,6 +244,84 @@ private:
     QSpinBox* high_ = nullptr;
     QComboBox* mode_ = nullptr;
     QPushButton* apply_button_ = nullptr;
+};
+
+class GrabCutDialog final : public QDialog {
+public:
+    GrabCutDialog(const QImage& image, const QRect& roi, QWidget* parent)
+        : QDialog(parent), source_(image), roi_(roi)
+    {
+        setWindowTitle(tr("GrabCut"));
+        QVBoxLayout* layout = new QVBoxLayout(this);
+        preview_ = new QLabel(this);
+        preview_->setAlignment(Qt::AlignCenter);
+        preview_->setMinimumSize(400, 220);
+        layout->addWidget(preview_);
+        QFormLayout* form = new QFormLayout;
+        iterations_ = new QSpinBox(this);
+        iterations_->setRange(1, 20);
+        iterations_->setValue(5);
+        form->addRow(tr("Iterations"), iterations_);
+        layout->addLayout(form);
+        QDialogButtonBox* buttons = new QDialogButtonBox(
+            QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+        apply_ = buttons->button(QDialogButtonBox::Ok);
+        apply_->setText(tr("Apply"));
+        QPushButton* refresh = buttons->addButton(tr("Preview"), QDialogButtonBox::ActionRole);
+        layout->addWidget(buttons);
+        connect(refresh, &QPushButton::clicked, this, [this] { refresh_preview(); });
+        connect(iterations_, qOverload<int>(&QSpinBox::valueChanged), this, [this](int) {
+            apply_->setEnabled(false);
+        });
+        connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        refresh_preview();
+    }
+
+    QImage foreground() const { return foreground_; }
+
+private:
+    void refresh_preview() {
+        apply_->setEnabled(false);
+        const QRect context = roi_.adjusted(-16, -16, 16, 16).intersected(source_.rect());
+        const QImage rgb = source_.copy(context).convertToFormat(QImage::Format_RGB888);
+        const QRect local = roi_.translated(-context.topLeft());
+        if (local == rgb.rect() || local.width() * local.height() < 5 ||
+            rgb.width() * rgb.height() - local.width() * local.height() < 5) {
+            preview_->setText(tr("Select a rectangle with foreground and surrounding background."));
+            return;
+        }
+        try {
+            cv::Mat input(rgb.height(), rgb.width(), CV_8UC3,
+                          const_cast<uchar*>(rgb.constBits()), rgb.bytesPerLine());
+            cv::Mat labels, background_model, foreground_model;
+            cv::grabCut(input, labels,
+                        cv::Rect(local.x(), local.y(), local.width(), local.height()),
+                        background_model, foreground_model, iterations_->value(),
+                        cv::GC_INIT_WITH_RECT);
+            foreground_ = QImage(roi_.size(), QImage::Format_Grayscale8);
+            for (int y = 0; y < local.height(); ++y) {
+                uchar* target = foreground_.scanLine(y);
+                const uchar* row = labels.ptr<uchar>(local.y() + y);
+                for (int x = 0; x < local.width(); ++x) {
+                    const uchar label = row[local.x() + x];
+                    target[x] = (label == cv::GC_FGD || label == cv::GC_PR_FGD) ? 255 : 0;
+                }
+            }
+            preview_->setPixmap(QPixmap::fromImage(foreground_).scaled(
+                QSize(400, 220), Qt::KeepAspectRatio, Qt::FastTransformation));
+            apply_->setEnabled(true);
+        } catch (const cv::Exception& error) {
+            preview_->setText(QString::fromUtf8(error.what()));
+        }
+    }
+
+    QImage source_;
+    QRect roi_;
+    QImage foreground_;
+    QLabel* preview_ = nullptr;
+    QSpinBox* iterations_ = nullptr;
+    QPushButton* apply_ = nullptr;
 };
 
 QColor class_color(int value) {
@@ -472,6 +553,25 @@ void MaskCanvas::apply_threshold_roi(
     finish_edit(before);
 }
 
+void MaskCanvas::apply_grabcut_roi(const QRect& roi, const QImage& foreground) {
+    if (mask_.isNull() || foreground.size() != roi.size() || !mask_.rect().contains(roi)) {
+        return;
+    }
+    const int value = resolve_class();
+    if (value <= 0) {
+        return;
+    }
+    const QImage before = mask_;
+    for (int y = 0; y < roi.height(); ++y) {
+        const uchar* source = foreground.constScanLine(y);
+        uchar* target = mask_.scanLine(roi.y() + y) + roi.x();
+        for (int x = 0; x < roi.width(); ++x) {
+            target[x] = static_cast<uchar>(source[x] ? value : 0);
+        }
+    }
+    finish_edit(before);
+}
+
 void MaskCanvas::apply_ellipse(const QRect& requested_roi) {
     if (mask_.isNull()) {
         return;
@@ -654,7 +754,8 @@ void MaskCanvas::paintEvent(QPaintEvent*) {
     painter.setBrush(QColor(244, 198, 106, 45));
     if ((interaction_.tool() == AnnotationTool::Rectangle ||
          interaction_.tool() == AnnotationTool::Ellipse ||
-         interaction_.tool() == AnnotationTool::ThresholdRoi) &&
+         interaction_.tool() == AnnotationTool::ThresholdRoi ||
+         interaction_.tool() == AnnotationTool::GrabCutRoi) &&
         interaction_.painting() && interaction_.shape_start().x() >= 0 &&
         interaction_.hover_point().x() >= 0) {
         const QRectF shape(
@@ -780,7 +881,8 @@ void MaskCanvas::mouseMoveEvent(QMouseEvent* event) {
     const bool extended_annotation_tool =
         tool == AnnotationTool::Brush || tool == AnnotationTool::Eraser ||
         tool == AnnotationTool::Polygon || tool == AnnotationTool::Rectangle ||
-        tool == AnnotationTool::Ellipse || tool == AnnotationTool::ThresholdRoi;
+        tool == AnnotationTool::Ellipse || tool == AnnotationTool::ThresholdRoi ||
+        tool == AnnotationTool::GrabCutRoi;
     const QPoint hover = extended_annotation_tool
         ? annotation_point(event->pos()) : image_point(event->pos());
     const AnnotationGesture gesture = interaction_.move(hover);
@@ -821,7 +923,8 @@ void MaskCanvas::mouseMoveEvent(QMouseEvent* event) {
     if (gesture.kind == AnnotationGesture::Kind::StrokeSegment) {
         paint_segment(gesture.from, gesture.point);
     } else if (tool == AnnotationTool::Rectangle || tool == AnnotationTool::Ellipse ||
-               tool == AnnotationTool::ThresholdRoi || tool == AnnotationTool::Polygon) {
+               tool == AnnotationTool::ThresholdRoi || tool == AnnotationTool::GrabCutRoi ||
+               tool == AnnotationTool::Polygon) {
         update();
     }
 }
@@ -847,6 +950,14 @@ void MaskCanvas::mouseReleaseEvent(QMouseEvent* event) {
         return;
     }
     QImage before = std::exchange(stroke_before_, {});
+    if (gesture.kind == AnnotationGesture::Kind::GrabCutRoi) {
+        const QRect roi = gesture.rect.intersected(image_.rect());
+        update();
+        if (!roi.isEmpty() && grabcut_roi_selected) {
+            grabcut_roi_selected(roi, image_);
+        }
+        return;
+    }
     if (gesture.kind == AnnotationGesture::Kind::ThresholdRoi) {
         const QRect roi = gesture.rect.intersected(image_.rect());
         update();
@@ -1347,9 +1458,9 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
                                      "segmentationEllipseButton", true);
     auto* polygon = make_icon_button(tools_panel, "polygon", tr("Polygon"),
                                      "segmentationPolygonButton", true);
-    auto* threshold = make_icon_button(
-        tools_panel, "threshold", tr("Dual-threshold ROI"),
-        "segmentationThresholdButton", true);
+    auto* smart = new AnnotationToolGroupButton(tools_panel, "smart", tr("Smart annotation"));
+    smart->setObjectName("segmentationSmartTool");
+    QToolButton* smart_button = smart;
     auto* fill = make_icon_button(tools_panel, "fill", tr("Fill"),
                                   "segmentationFillButton", true);
     auto* eyedropper = make_icon_button(tools_panel, "pick", tr("Pick class"),
@@ -1359,7 +1470,7 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     tool_group->setExclusive(true);
     for (auto* tool : {
              pan, transform_region, brush, eraser, rectangle, ellipse, polygon,
-             threshold, fill, eyedropper})
+             smart_button, fill, eyedropper})
         tool_group->addButton(tool);
     pan->setToolTip(tr("Pan (Alt+S)"));
     transform_region->setToolTip(
@@ -1368,7 +1479,6 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     polygon->setToolTip(tr("Polygon (Alt+P)"));
     rectangle->setToolTip(tr("Rectangle (Alt+R)"));
     ellipse->setToolTip(tr("Ellipse (Alt+O)"));
-    threshold->setToolTip(tr("Dual-threshold ROI (Alt+T)"));
     eraser->setToolTip(tr("Eraser (Alt+E)"));
     fill->setToolTip(tr("Fill (Alt+F)"));
     eyedropper->setToolTip(tr("Pick class (Alt+I)"));
@@ -1379,7 +1489,6 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     polygon->setAccessibleName(tr("Polygon annotation tool"));
     rectangle->setAccessibleName(tr("Rectangle annotation tool"));
     ellipse->setAccessibleName(tr("Ellipse annotation tool"));
-    threshold->setAccessibleName(tr("Dual-threshold ROI annotation tool"));
     eraser->setAccessibleName(tr("Eraser annotation tool"));
     fill->setAccessibleName(tr("Fill annotation tool"));
     eyedropper->setAccessibleName(tr("Pick annotation class"));
@@ -1387,7 +1496,7 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     auto* size_value = new QLabel(tr("18 px"), tools_panel); size_value->setObjectName("annotationBrushSizeValue"); size_value->setMinimumWidth(38);
     tools->addWidget(pan); tools->addWidget(transform_region); tools->addWidget(brush); tools->addWidget(eraser);
     tools->addWidget(rectangle); tools->addWidget(ellipse);
-    tools->addWidget(polygon); tools->addWidget(threshold); tools->addWidget(fill);
+    tools->addWidget(polygon); tools->addWidget(smart); tools->addWidget(fill);
     tools->addWidget(eyedropper); tools->addStretch();
     brush_size_caption_ = new QLabel(tr("Size"), tools_panel);
     tools->addWidget(brush_size_caption_); tools->addWidget(brush_size_slider_); tools->addWidget(size_value);
@@ -1417,6 +1526,12 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     layers->addStretch(); layers->addWidget(opacity_caption_); layers->addWidget(opacity_slider_); layers->addWidget(opacity_value);
     viewport_layout->addWidget(layers_panel);
     canvas_ = new MaskCanvas(viewport_panel);
+    roi_editor = new RoiEditor(canvas_, [this] { return canvas_->image_target(); }, tools, layers, tool_group);
+    connect(roi_editor->tool, &QToolButton::toggled, this, [this](bool selected) {
+        if (!selected) { return; }
+        canvas_->set_tool(AnnotationTool::Pan);
+        state_->setText(tr("ROI · Drag to draw, move or resize"));
+    });
     canvas_->setMinimumWidth(560);
     canvas_->set_brush_size(18);
     canvas_->set_overlay_opacity(0.34);
@@ -1471,10 +1586,16 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     connect(ellipse, &QToolButton::clicked, canvas_, [select_tool] {
         select_tool(AnnotationTool::Ellipse);
     });
-    connect(threshold, &QToolButton::clicked, canvas_, [this] {
+    QAction* threshold = smart->add_tool("thresholdAction", tr("Dual threshold (Alt+T)"),
+        tr("Threshold"), IconProvider::icon("threshold"), [this] {
         canvas_->set_tool(AnnotationTool::ThresholdRoi);
         canvas_->setFocus(Qt::ShortcutFocusReason);
         state_->setText(tr("Dual threshold · drag an ROI to preview"));
+    });
+    smart->add_tool("grabCutAction", tr("GrabCut"), tr("GC"), IconProvider::icon("grabcut"), [this] {
+        canvas_->set_tool(AnnotationTool::GrabCutRoi);
+        canvas_->setFocus(Qt::ShortcutFocusReason);
+        state_->setText(tr("GrabCut · drag a rectangle to preview"));
     });
     connect(eraser, &QToolButton::clicked, canvas_, [select_tool] { select_tool(AnnotationTool::Eraser); });
     connect(fill, &QToolButton::clicked, canvas_, [select_tool] { select_tool(AnnotationTool::Fill); });
@@ -1513,6 +1634,12 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
             state_->setText(tr("Dual-threshold ROI cancelled"));
         }
     };
+    canvas_->grabcut_roi_selected = [this](const QRect& roi, const QImage& image) {
+        GrabCutDialog dialog(image, roi, this);
+        if (dialog.exec() == QDialog::Accepted) {
+            canvas_->apply_grabcut_roi(roi, dialog.foreground());
+        }
+    };
     images_->current_requested = [this](int index, const QString&) {
         if (index == current_index_) return true;
         if (!confirm_transition()) return false;
@@ -1543,7 +1670,10 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     add_shortcut(QKeySequence("Alt+P"), polygon);
     add_shortcut(QKeySequence("Alt+R"), rectangle);
     add_shortcut(QKeySequence("Alt+O"), ellipse);
-    add_shortcut(QKeySequence("Alt+T"), threshold);
+    auto* threshold_shortcut = new QShortcut(QKeySequence("Alt+T"), this);
+    threshold_shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    threshold_shortcut->setAutoRepeat(false);
+    connect(threshold_shortcut, &QShortcut::activated, threshold, &QAction::trigger);
     add_shortcut(QKeySequence("Alt+E"), eraser);
     add_shortcut(QKeySequence("Alt+F"), fill);
     add_shortcut(QKeySequence("Alt+I"), eyedropper);
@@ -1645,6 +1775,7 @@ void SegmentationAnnotationWidget::set_task_dataset(
     images_->set_entries(entries);
     refresh_sample_status();
     if (sample_bindings_.empty()) {
+        roi_editor->set_sample({}, {});
         canvas_->clear();
         context_->setText(tr("No dataset selected"));
         context_->setToolTip({});
@@ -1831,6 +1962,7 @@ void SegmentationAnnotationWidget::load_index(int index) {
     }
     canvas_->apply_mask(segmentation_annotation_image(sample), false);
     current_index_ = index;
+    roi_editor->set_sample(sample.sample_id, canvas_->mask_image().size());
     const QSize dimensions = QImageReader(path).size();
     const bool portrait = dimensions.isValid() &&
         dimensions.height() > dimensions.width() * 11 / 10;

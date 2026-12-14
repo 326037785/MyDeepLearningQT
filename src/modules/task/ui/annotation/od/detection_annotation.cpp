@@ -1,3 +1,4 @@
+#include "modules/task/ui/annotation/tools/roi_editor.h"
 #include "modules/task/ui/annotation/shared/annotation_classes_panel.h"
 #include "modules/task/ui/annotation/od/canvas/detection_canvas.h"
 #include "modules/task/ui/annotation/shared/annotation_panels.h"
@@ -144,6 +145,11 @@ DetectionAnnotationWidget::DetectionAnnotationWidget(QTabWidget* inspector, QWid
 
     canvas_ = new DetectionCanvas(center);
     central->addWidget(canvas_, 1);
+    roi_editor = new RoiEditor(canvas_, [this] { return canvas_->image_rect(); }, tools, layers, modes);
+    connect(roi_editor->tool, &QToolButton::toggled, this, [this, remove](bool editing) {
+        if (editing) { canvas_->cancel_edit(); }
+        remove->setEnabled(!editing && canvas_->selected_box());
+    });
     canvas_->request_class = [this] {
         const QListWidgetItem* selected = classes_->currentItem();
         if (selected && selected->isSelected()) {
@@ -241,7 +247,10 @@ DetectionAnnotationWidget::DetectionAnnotationWidget(QTabWidget* inspector, QWid
         connect(binding, &QShortcut::activated, this, action);
     };
     shortcut(QKeySequence(Qt::Key_R), [rectangle] { rectangle->click(); });
-    shortcut(QKeySequence::Delete, [remove] { remove->click(); });
+    shortcut(QKeySequence::Delete, [this, remove] {
+        if (roi_editor->tool->isChecked()) { roi_editor->remove(); }
+        else { remove->click(); }
+    });
     shortcut(QKeySequence::Undo, [undo] { undo->click(); });
     shortcut(QKeySequence::Redo, [redo] { redo->click(); });
     shortcut(QKeySequence(Qt::Key_Escape), [this] { canvas_->cancel_edit(); });
@@ -373,6 +382,7 @@ void DetectionAnnotationWidget::load_sample(int index) {
             canvas_->load(image, sample.bbox_comps);
         }
     }
+    roi_editor->set_sample(current_sample_id_, canvas_->image_size());
     refresh_prediction();
 }
 

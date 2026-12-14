@@ -10,6 +10,7 @@
 #include <Result/od/od_result.h>
 #include <Result/sg/sg_result.h>
 
+#include <QRect>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -80,6 +81,11 @@ struct TaskSampleBinding {
     bool split_manual = false;
     // OD annotations use horizontal boxes in source-image pixels.
     std::vector<jocelin::meta::BboxComp> bbox_comps;
+    // Indexed by image_paths. A null rectangle uses the full image.
+    std::vector<QRect> image_rois;
+    QRect image_roi(size_t index) const {
+        return index < image_rois.size() ? image_rois[index] : QRect{};
+    }
 };
 
 struct DatasetSplitSettings {

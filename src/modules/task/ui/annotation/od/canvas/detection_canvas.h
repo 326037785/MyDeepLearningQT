@@ -68,8 +68,10 @@ protected:
 public:
     QString empty_text;
 
-private:
     QRectF image_rect() const;
+    QSize image_size() const { return image_.size(); }
+
+private:
 
     QPointF to_source(const QPointF& point) const;
 

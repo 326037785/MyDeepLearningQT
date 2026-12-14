@@ -43,7 +43,10 @@ QVariant DatasetItemModel::data(const QModelIndex& index, int role) const {
         if (jocelin::processor::is_height_tiff_path(item.path)) {
             return IconProvider::icon("dataset");
         }
-        return QIcon(path);
+        return IconProvider::icon("dataset");
+    }
+    if (role == ThumbnailRole && item.valid && !jocelin::processor::is_height_tiff_path(item.path)) {
+        return path;
     }
     if (role == PathRole) return path;
     if (role == ValidRole) return item.valid;

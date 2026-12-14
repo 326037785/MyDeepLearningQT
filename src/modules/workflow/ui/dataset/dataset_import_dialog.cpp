@@ -1,10 +1,9 @@
 #include "modules/workflow/ui/dataset/dataset_import_dialog.h"
 
 #include "common/ui/icon_provider.h"
+#include "common/ui/image_preview.h"
 #include "modules/workflow/application/dataset_import_service.h"
 #include "modules/workflow/ui/dataset/dataset_item_model.h"
-
-#include <opencv2/imgproc.hpp>
 
 #include <QAbstractItemView>
 #include <QCoreApplication>
@@ -13,7 +12,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
-#include <QImageReader>
+#include <QtConcurrent/QtConcurrentRun>
+#include <QFutureWatcher>
 #include <QItemSelectionModel>
 #include <QKeyEvent>
 #include <QLabel>
@@ -214,6 +214,8 @@ DatasetImportDialog::DatasetImportDialog(const DatasetConfig& current, QWidget* 
     images_ = new QListView(this);
     images_->setObjectName("datasetImportImageList");
     images_->setModel(model_);
+    images_->setUniformItemSizes(true);
+    install_thumbnails(images_, 0, DatasetItemModel::ThumbnailRole);
     images_->setViewMode(QListView::IconMode);
     images_->setIconSize(QSize(104, 78));
     images_->setGridSize(QSize(144, 118));
@@ -229,7 +231,11 @@ DatasetImportDialog::DatasetImportDialog(const DatasetConfig& current, QWidget* 
     preview_->setMinimumSize(220, 180);
     preview_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     preview_->setProperty("imagePreview", true);
-    preview_->installEventFilter(this);
+    display_ = new ImagePreview(preview_);
+    display_->height_ready = [this] {
+        pseudocolor_->show();
+        update_height_preview();
+    };
     preview_column->addWidget(preview_, 1);
     QHBoxLayout* height_tools = new QHBoxLayout;
     const QString pseudocolor_label = QCoreApplication::translate("DatasetImportDialog", "Pseudocolor");
@@ -254,6 +260,7 @@ DatasetImportDialog::DatasetImportDialog(const DatasetConfig& current, QWidget* 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     buttons->button(QDialogButtonBox::Save)->setText(tr("Apply"));
     root->addWidget(buttons);
+    import_controls_ = {folder, files, replace, clear, path, add_path, buttons->button(QDialogButtonBox::Save)};
 
     connect(folder, &QPushButton::clicked, this, [this] { choose_folder(); });
     connect(files, &QPushButton::clicked, this, [this] { choose_files(); });
@@ -298,15 +305,46 @@ void DatasetImportDialog::choose_files() {
 }
 
 void DatasetImportDialog::import_paths(const QStringList& paths, bool append) {
-    const auto imported = DatasetImportService::import_paths(working_, paths, append);
-    if (!imported.error.isEmpty()) {
-        QMessageBox::warning(this, tr("Dataset import"), imported.error);
+    if (importing_) {
         return;
     }
-    working_ = imported.config;
-    refresh();
-    summary_->setToolTip(tr("Added %1; skipped %2 duplicate(s)")
-                             .arg(imported.added).arg(imported.duplicate));
+    importing_ = true;
+    setAcceptDrops(false);
+    for (QWidget* control : import_controls_) {
+        control->setEnabled(false);
+    }
+    const QString previous = summary_->text();
+    summary_->setText(tr("Importing..."));
+    auto* watcher = new QFutureWatcher<DatasetImportResult>(this);
+    connect(watcher, &QFutureWatcher<DatasetImportResult>::finished, this, [this, watcher, previous] {
+        watcher->deleteLater();
+        importing_ = false;
+        setAcceptDrops(true);
+        for (QWidget* control : import_controls_) {
+            control->setEnabled(true);
+        }
+        DatasetImportResult imported = watcher->result();
+        if (!imported.error.isEmpty()) {
+            summary_->setText(previous);
+            QMessageBox::warning(this, tr("Dataset import"), imported.error);
+            return;
+        }
+        working_ = std::move(imported.config);
+        refresh();
+        summary_->setToolTip(tr("Added %1; skipped %2 duplicate(s)")
+                                 .arg(imported.added).arg(imported.duplicate));
+    });
+    static QThreadPool pool;
+    pool.setMaxThreadCount(1);
+    watcher->setFuture(QtConcurrent::run(&pool, [current = working_, paths, append] {
+        try {
+            return DatasetImportService::import_paths(current, paths, append);
+        } catch (const std::exception& error) {
+            DatasetImportResult failed;
+            failed.error = QString::fromUtf8(error.what());
+            return failed;
+        }
+    }));
 }
 
 void DatasetImportDialog::refresh() {
@@ -329,70 +367,23 @@ void DatasetImportDialog::show_preview(const QModelIndex& index) {
     const QString path = index.data(DatasetItemModel::PathRole).toString();
     const bool valid = index.data(DatasetItemModel::ValidRole).toBool();
     detail_->setText(valid ? path : path + "\n" + index.data(DatasetItemModel::ErrorRole).toString());
-    const std::string source = path.toStdString();
-    if (jocelin::processor::is_height_tiff_path(source)) {
-        const cv::Mat height = jocelin::processor::read_height_image_tiff(source);
-        if (!height.empty()) {
-            detail_->setText(path);
-            height_preview_ = jocelin::processor::NormalizedHeightImage(height);
-            pseudocolor_->show();
-            update_height_preview();
-            return;
-        }
-    } else if (valid) {
-        QImageReader reader(path);
-        reader.setAutoTransform(true);
-        preview_image_ = reader.read();
-        if (!preview_image_.isNull()) {
-            update_preview_pixmap();
-            return;
-        }
+    if (valid) {
+        display_->load(path, tr("Cannot decode this file"));
+    } else {
+        preview_->setText(tr("Cannot decode this file"));
     }
-    preview_->setText(tr("Cannot decode this file"));
 }
 
 void DatasetImportDialog::clear_preview() {
-    height_preview_ = {};
-    preview_image_ = {};
+    display_->clear();
     pseudocolor_->hide();
     color_range_->hide();
-    preview_->clear();
 }
 
 void DatasetImportDialog::update_height_preview() {
-    if (height_preview_.values.empty()) {
-        return;
-    }
-
-    const bool color_enabled = pseudocolor_->isChecked();
-    color_range_->setVisible(color_enabled);
-    cv::Mat rgba;
-    if (color_enabled) {
-        const cv::Mat bgr = jocelin::processor::PseudocolorHeightImage(
-            height_preview_, color_range_->low(), color_range_->high());
-        cv::cvtColor(bgr, rgba, cv::COLOR_BGR2RGBA);
-    } else {
-        cv::Mat gray;
-        height_preview_.values.convertTo(gray, CV_8U, 255.0);
-        cv::cvtColor(gray, rgba, cv::COLOR_GRAY2RGBA);
-    }
-    cv::insertChannel(height_preview_.valid_mask, rgba, 3);
-    preview_image_ = QImage(rgba.data, rgba.cols, rgba.rows, QImage::Format_RGBA8888).copy();
-    update_preview_pixmap();
-}
-
-void DatasetImportDialog::update_preview_pixmap() {
-    if (!preview_image_.isNull()) {
-        preview_->setPixmap(QPixmap::fromImage(preview_image_.scaled(
-            preview_->contentsRect().size(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
-    }
-}
-
-bool DatasetImportDialog::eventFilter(QObject* watched, QEvent* event) {
-    if (watched == preview_ && event->type() == QEvent::Resize) {
-        update_preview_pixmap();
-    }
-    return QDialog::eventFilter(watched, event);
+    const bool enabled = pseudocolor_->isChecked();
+    color_range_->setVisible(enabled);
+    display_->set_color(enabled, color_range_->low(), color_range_->high());
 }
 
 void DatasetImportDialog::dragEnterEvent(QDragEnterEvent* event) {

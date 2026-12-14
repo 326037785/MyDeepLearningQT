@@ -314,6 +314,17 @@ QJsonObject binding_to_json(const TaskDatasetBinding& binding, const std::string
             {"split", QString::fromStdString(value.split)},
             {"split_manual", value.split_manual},
             {"annotation_state", QString::fromStdString(value.annotation_state)}};
+        QJsonArray rois;
+        for (size_t i = 0; i < value.image_rois.size(); ++i) {
+            const QRect rect = value.image_rois[i];
+            if (rect.isValid()) {
+                rois.append(QJsonObject{{"index", static_cast<int>(i)}, {"x", rect.x()},
+                    {"y", rect.y()}, {"width", rect.width()}, {"height", rect.height()}});
+            }
+        }
+        if (!rois.isEmpty()) {
+            sample.insert("image_rois", rois);
+        }
         if (task == "cls") {
             sample.insert("class_label", value.class_label);
         } else if (task == "od") {
@@ -469,10 +480,30 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
             invalid_document(sample_context, "missing task target");
         }
         fields.remove(target_field);
+        fields.remove("image_rois");
         require_exact_fields(fields, {"sample_id", "image_paths", "selected", "training_mask_path", "split",
             "split_manual", "annotation_state"}, sample_context);
         TaskSampleBinding sample;
         sample.image_paths = strings_from_json(required_array(value, "image_paths", sample_context), sample_context, true);
+        if (value.contains("image_rois")) {
+            sample.image_rois.resize(sample.image_paths.size());
+            for (const QJsonValue& item : required_array(value, "image_rois", sample_context)) {
+                const QJsonObject roi = item.toObject();
+                require_exact_fields(roi, {"index", "x", "y", "width", "height"}, sample_context);
+                const int index = required_integer(roi, "index", sample_context);
+                const int x = required_integer(roi, "x", sample_context);
+                const int y = required_integer(roi, "y", sample_context);
+                const int width = required_integer(roi, "width", sample_context);
+                const int height = required_integer(roi, "height", sample_context);
+                if (index < 0 || index >= static_cast<int>(sample.image_paths.size()) ||
+                    sample.image_rois[index].isValid() || x < 0 || y < 0 || width <= 0 || height <= 0 ||
+                    width > std::numeric_limits<int>::max() - x ||
+                    height > std::numeric_limits<int>::max() - y) {
+                    invalid_document(sample_context, "invalid image ROI");
+                }
+                sample.image_rois[index] = QRect(x, y, width, height);
+            }
+        }
         sample.sample_id =
             required_string(
                 value, "sample_id",

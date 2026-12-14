@@ -1,3 +1,4 @@
+#include "modules/task/ui/annotation/tools/roi_editor.h"
 #include "modules/task/ui/annotation/shared/annotation_class_dialog.h"
 #include "modules/task/ui/annotation/shared/annotation_panels.h"
 #include "modules/task/ui/task_workspace.h"
@@ -218,6 +219,13 @@ QWidget* TaskWorkspace::build_annotation_page() {
     segmentation_ = new SegmentationAnnotationWidget(page, segmentation_inspector_);
     classification_ = new ClassificationAnnotationWidget(page, classification_inspector_);
     detection_annotation_ = new DetectionAnnotationWidget(detection_inspector_, page);
+    for (RoiEditor* editor : {segmentation_->roi_editor, classification_->roi_editor,
+                              detection_annotation_->roi_editor}) {
+        editor->binding = [this]() -> TaskDatasetBinding* {
+            return service_ ? &service_->binding() : nullptr;
+        };
+        editor->committed = [this] { domain_changed(); };
+    }
     detection_annotation_->choose_class = [this] { return choose_annotation_class(); };
     build_segmentation_classes();
     QListWidget* classification_classes = classification_inspector_->findChild<QListWidget*>("classificationClassList");

@@ -80,7 +80,7 @@ AnnotationGesture AnnotationToolInteraction::press(const QPoint& point) {
         hover_point_ = point;
         gesture.kind = AnnotationGesture::Kind::StrokeStart;
     } else if (tool_ == AnnotationTool::Rectangle || tool_ == AnnotationTool::Ellipse ||
-               tool_ == AnnotationTool::ThresholdRoi) {
+               tool_ == AnnotationTool::ThresholdRoi || tool_ == AnnotationTool::GrabCutRoi) {
         painting_ = true;
         shape_start_ = point;
         hover_point_ = point;
@@ -117,8 +117,9 @@ AnnotationGesture AnnotationToolInteraction::release() {
             gesture.kind = AnnotationGesture::Kind::Rectangle;
         } else if (tool_ == AnnotationTool::Ellipse) {
             gesture.kind = AnnotationGesture::Kind::Ellipse;
-        } else if (tool_ == AnnotationTool::ThresholdRoi) {
-            gesture.kind = AnnotationGesture::Kind::ThresholdRoi;
+        } else if (tool_ == AnnotationTool::ThresholdRoi || tool_ == AnnotationTool::GrabCutRoi) {
+            gesture.kind = tool_ == AnnotationTool::GrabCutRoi
+                ? AnnotationGesture::Kind::GrabCutRoi : AnnotationGesture::Kind::ThresholdRoi;
         }
     }
     shape_start_ = {-1, -1};

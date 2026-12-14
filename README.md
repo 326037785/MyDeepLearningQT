@@ -139,6 +139,12 @@ under `<build>/src` and `<build>/test`, while the output paths above remain fixe
 
 ## Tests
 
+Keep long-term regression tests focused on business workflows, public interfaces,
+data contracts and algorithm correctness. Reuse the existing test executables.
+Use separate CTest cases when a scenario needs its own process or Qt application.
+Remove temporary diagnostics, completed acceptance checks without lasting value,
+and duplicate checks tied to obsolete implementations.
+
 The existing test targets are part of the normal development build. Run them
 through the local test preset, or `ctest --test-dir <build> -C Release
 --output-on-failure`. Keep test executables separate from product output.

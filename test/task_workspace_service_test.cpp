@@ -22,7 +22,16 @@
 #include <map>
 #include <set>
 
+int check_task_scope(int argc, char** argv);
+int check_annotation_components(int argc, char** argv);
+
 int main(int argc, char** argv) try {
+    if (argc == 2 && QString::fromLatin1(argv[1]) == "--scope") {
+        return check_task_scope(argc, argv);
+    }
+    if (argc == 2 && QString::fromLatin1(argv[1]) == "--annotation") {
+        return check_annotation_components(argc, argv);
+    }
     QCoreApplication application(argc, argv);
     QTemporaryDir temporary;
     if (!temporary.isValid()) return 1;

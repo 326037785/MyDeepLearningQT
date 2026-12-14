@@ -1,0 +1,10 @@
+<RCC>
+  <qresource prefix="/studio">
+    <file>styles/base.qss</file>
+    <file>styles/workflow.qss</file>
+    <file>styles/controls.qss</file>
+    <file>styles/workspace.qss</file>
+    <file>styles/annotation.qss</file>
+    <file>styles/results.qss</file>
+  </qresource>
+</RCC>

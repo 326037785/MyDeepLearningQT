@@ -107,7 +107,7 @@ function(studio_copy_runtime target)
     endif()
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_RUNTIME_DLLS:${target}>
+            "$<FILTER:$<TARGET_RUNTIME_DLLS:${target}>,EXCLUDE,DeepLearningIntegration[.]dll$>"
             ${STUDIO_OPTIONAL_RUNTIME_DLLS}
             $<TARGET_FILE_DIR:${target}>
         # Explicit CUDA runtime files from the selected ONNX SDK take precedence.

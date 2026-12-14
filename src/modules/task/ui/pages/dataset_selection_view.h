@@ -1,6 +1,5 @@
 #pragma once
 
-#include <QImage>
 #include <QWidget>
 
 #include <functional>
@@ -8,11 +7,12 @@
 class QComboBox;
 class QLabel;
 class QLineEdit;
-class QResizeEvent;
 class QTableWidget;
 class QToolButton;
 
 namespace studio {
+
+class ImagePreview;
 
 class TaskWorkspaceService;
 
@@ -28,12 +28,9 @@ public:
     std::function<void(int node_id)> open_dataset_requested;
     std::function<bool(int, DatasetConfig, int, const TaskDatasetBinding*)> dataset_replace_requested;
 
-protected:
-    void resizeEvent(QResizeEvent* event) override;
-
 private:
     void apply_filter();
-    void refresh_bucket_preview(bool reload_image = true);
+    void refresh_bucket_preview();
     TaskWorkspaceService* service_ = nullptr;
     QWidget* annotation_exchange_ = nullptr;
     QLineEdit* search_ = nullptr;
@@ -49,7 +46,7 @@ private:
     QLabel* preview_filename_ = nullptr;
     QToolButton* previous_image_ = nullptr;
     QToolButton* next_image_ = nullptr;
-    QImage preview_image_;
+    ImagePreview* display_ = nullptr;
     int preview_image_index_ = 0;
     bool rebuilding_ = false;
 };

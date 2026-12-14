@@ -12,6 +12,7 @@ struct BindingSyncResult {
     std::vector<std::string> notes;
 };
 
+QSize roi_image_size(const std::string& path);
 std::string normalized_split(std::string split);
 std::string stable_sample_id(const std::vector<std::string>& image_paths);
 std::string default_class_color(int color_index);

@@ -3,10 +3,10 @@ file(GLOB_RECURSE STUDIO_INTERNAL_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/*.h")
 list(REMOVE_ITEM STUDIO_INTERNAL_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/main.cpp")
 
-add_library(DeepLearningStudioLib STATIC ${STUDIO_INTERNAL_SOURCES})
+add_library(DeepLearningStudioLib STATIC ${STUDIO_INTERNAL_SOURCES} common/ui/studio_theme.qrc)
 target_include_directories(DeepLearningStudioLib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(DeepLearningStudioLib PUBLIC
-    DeepLearning::Core
+    $<IF:$<CONFIG:Integration>,DeepLearning::Integration,DeepLearning::Core>
     Qt5::Widgets
     Qt5::Concurrent
     Qt5::Svg)
@@ -21,6 +21,11 @@ endif()
 target_link_libraries(DeepLearningStudio PRIVATE DeepLearningStudioLib)
 set_target_properties(DeepLearningStudio PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>")
+if(TARGET DeepLearning::Integration)
+    set_target_properties(DeepLearningStudio PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY_INTEGRATION "$<TARGET_FILE_DIR:DeepLearning::Integration>"
+        PDB_OUTPUT_DIRECTORY_INTEGRATION "$<TARGET_FILE_DIR:DeepLearning::Integration>")
+endif()
 
 qt5_add_translation(STUDIO_TRANSLATIONS
     "${CMAKE_SOURCE_DIR}/resources/translations/studio_zh_CN.ts")

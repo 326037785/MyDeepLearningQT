@@ -21,6 +21,8 @@ class QTabWidget;
 
 namespace studio {
 
+class RoiEditor;
+
 class SampleBrowser;
 
 class ClassificationCanvas final : public QLabel {
@@ -44,6 +46,7 @@ private:
 
 class ClassificationAnnotationWidget final : public QWidget {
 public:
+    RoiEditor* roi_editor = nullptr;
     explicit ClassificationAnnotationWidget(QWidget* parent = nullptr, QTabWidget* inspector = nullptr);
 
     void set_dataset(const std::vector<TaskSampleBinding>& samples,

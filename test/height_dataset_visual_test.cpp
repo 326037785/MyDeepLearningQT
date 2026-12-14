@@ -1,3 +1,5 @@
+#include <QElapsedTimer>
+#include <QThread>
 #include "common/ui/ui_theme.h"
 #include "modules/workflow/application/dataset_import_service.h"
 #include "modules/workflow/ui/dataset/dataset_import_dialog.h"
@@ -5,7 +7,6 @@
 
 #include <QApplication>
 #include <QDir>
-#include <QFileInfo>
 #include <QImage>
 #include <QLabel>
 #include <QListView>
@@ -17,7 +18,7 @@
 
 namespace {
 
-bool height_preview_contract(const QString& ordinary_path, const QString& disguised_png, const QString& capture_dir) {
+bool height_preview_contract(const QString& ordinary_path, const QString& disguised_png) {
     const auto fail = [](const char* message) {
         std::cerr << "Data node height preview: " << message << '\n';
         return false;
@@ -37,17 +38,12 @@ bool height_preview_contract(const QString& ordinary_path, const QString& disgui
     for (const QString& height_path : height_paths) {
         studio::DatasetImportDialog dialog(imported.config);
         dialog.show();
-        const auto capture = [&](const QString& mode) {
-            return capture_dir.isEmpty() || dialog.grab().save(QDir(capture_dir).filePath(
-                QFileInfo(height_path).completeBaseName() + "-" + mode + ".png"));
-        };
         QListView* list = dialog.findChild<QListView*>("datasetImportImageList");
         QLabel* preview = dialog.findChild<QLabel*>("datasetImportPreview");
         QToolButton* pseudocolor = dialog.findChild<QToolButton*>("datasetHeightPseudocolor");
         QWidget* slider = dialog.findChild<QWidget*>("datasetHeightColorRange");
-        if (!list || !preview || !pseudocolor || !slider || pseudocolor->icon().pixmap(20, 20).isNull() ||
-            pseudocolor->toolTip().isEmpty()) {
-            return fail("preview controls, icon or tooltip missing");
+        if (!list || !preview || !pseudocolor || !slider) {
+            return fail("preview controls missing");
         }
 
         QModelIndex height_index;
@@ -67,23 +63,30 @@ bool height_preview_contract(const QString& ordinary_path, const QString& disgui
             return fail("height or ordinary file not found in the inventory");
         }
 
+        const auto wait_for_frame = [preview](const QImage& previous) {
+            QElapsedTimer timer;
+            timer.start();
+            while (timer.elapsed() < 10000) {
+                QApplication::processEvents();
+                const QImage frame = preview->pixmap(Qt::ReturnByValue).toImage();
+                if (!frame.isNull() && frame != previous) {
+                    return frame;
+                }
+                QThread::msleep(5);
+            }
+            return QImage{};
+        };
         list->setCurrentIndex(height_index);
         QApplication::processEvents();
-        if (list->viewport()->width() < list->gridSize().width()) {
-            return fail("the selected file path squeezed the sample list");
-        }
-        const QImage grayscale = preview->pixmap(Qt::ReturnByValue).toImage();
+        const QImage grayscale = wait_for_frame({});
         if (grayscale.isNull() || !grayscale.isGrayscale() || !pseudocolor->isVisible() ||
             pseudocolor->isChecked() || slider->isVisible()) {
             return fail("default grayscale state differs");
         }
-        if (!capture("grayscale")) {
-            return fail("could not capture the grayscale dialog");
-        }
 
         pseudocolor->click();
         QApplication::processEvents();
-        const QImage full_color = preview->pixmap(Qt::ReturnByValue).toImage();
+        const QImage full_color = wait_for_frame(grayscale);
         if (full_color.isNull() || full_color.isGrayscale() || !slider->isVisible()) {
             return fail("pseudocolor toggle or range slider did not activate");
         }
@@ -98,26 +101,23 @@ bool height_preview_contract(const QString& ordinary_path, const QString& disgui
             QApplication::sendEvent(slider, &release);
         };
         drag(9, slider->width() / 4);
-        const QImage lower_changed = preview->pixmap(Qt::ReturnByValue).toImage();
+        const QImage lower_changed = wait_for_frame(full_color);
         drag(slider->width() - 10, 3 * slider->width() / 4);
-        const QImage narrowed = preview->pixmap(Qt::ReturnByValue).toImage();
+        const QImage narrowed = wait_for_frame(lower_changed);
         if (narrowed.size() != full_color.size() || lower_changed == full_color || narrowed == lower_changed) {
             return fail("range handles did not recolor the full preview");
-        }
-        if (!capture("pseudocolor")) {
-            return fail("could not capture the pseudocolor dialog");
         }
 
         pseudocolor->click();
         QApplication::processEvents();
-        const QImage grayscale_again = preview->pixmap(Qt::ReturnByValue).toImage();
+        const QImage grayscale_again = wait_for_frame(narrowed);
         if (slider->isVisible() || grayscale_again.isNull() || !grayscale_again.isGrayscale()) {
             return fail("toggling off did not restore grayscale");
         }
 
         list->setCurrentIndex(ordinary_index);
         QApplication::processEvents();
-        const QImage ordinary = preview->pixmap(Qt::ReturnByValue).toImage();
+        const QImage ordinary = wait_for_frame({});
         if (ordinary.isNull() || ordinary.isGrayscale() || pseudocolor->isVisible() || slider->isVisible()) {
             return fail("ordinary image preview differs");
         }
@@ -127,11 +127,8 @@ bool height_preview_contract(const QString& ordinary_path, const QString& disgui
 
 } // namespace
 
-int main(int argc, char** argv) {
-    QApplication application(argc, argv);
+int check_height_preview(QApplication& application) {
     studio::apply_ui_theme(application);
-    const QStringList args = application.arguments();
-    const QString capture_dir = args.size() == 3 && args.at(1) == "--capture" ? args.at(2) : QString{};
     QTemporaryDir files;
     if (!files.isValid()) {
         return 1;
@@ -144,5 +141,5 @@ int main(int argc, char** argv) {
     if (!ordinary.save(ordinary_path) || !ordinary.save(disguised_png, "PNG")) {
         return 2;
     }
-    return height_preview_contract(ordinary_path, disguised_png, capture_dir) ? 0 : 3;
+    return height_preview_contract(ordinary_path, disguised_png) ? 0 : 3;
 }

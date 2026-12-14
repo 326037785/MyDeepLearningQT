@@ -15,7 +15,17 @@
 #include <cstdint>
 #include <vector>
 
-int main() {
+int check_workflow_binding();
+int check_workflow_scene(int argc, char** argv);
+
+int main(int argc, char** argv) {
+    if (argc == 2 && QString::fromLatin1(argv[1]) == "--scene") {
+        return check_workflow_scene(argc, argv);
+    }
+    const int binding_error = check_workflow_binding();
+    if (binding_error != 0) {
+        return 150 + binding_error;
+    }
     studio::WorkflowGraph empty;
     const auto empty_decoded = studio::parse_workflow(
         studio::serialize_workflow(empty, {}).json);
@@ -89,6 +99,7 @@ int main() {
         {"class-road", "road", "#112233", true, false},
         {"class-car", "car", "#445566", false, true}};
     auto& sample = task.dataset_binding.samples.front();
+    sample.image_rois = {QRect(2, 3, 17, 21)};
     sample.training_mask_path = "masks/exclusion.png";
     sample.split = "validation";
     sample.split_manual = true;
@@ -201,6 +212,7 @@ int main() {
         decoded_task.dataset_binding.bucket_capacity != 1 ||
         decoded_sample.image_paths != std::vector<std::string>{"dataset/input.png"} ||
         decoded_sample.split != "validation" || !decoded_sample.split_manual ||
+        decoded_sample.image_roi(0) != QRect(2, 3, 17, 21) ||
         decoded_sample.training_mask_path != "masks/exclusion.png" ||
         decoded_task.dataset_binding.split_settings.train_percent != 65 ||
         decoded_task.dataset_binding.split_settings.seed != 7 ||

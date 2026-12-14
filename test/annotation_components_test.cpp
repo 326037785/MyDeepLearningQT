@@ -40,7 +40,7 @@ bool decide(QMessageBox::StandardButton answer, const std::function<bool()>& ope
 
 } // namespace
 
-int main(int argc, char** argv) try {
+int check_annotation_components(int argc, char** argv) try {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication application(argc, argv);
     QTemporaryDir temporary;

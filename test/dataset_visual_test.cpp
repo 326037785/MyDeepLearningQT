@@ -12,6 +12,11 @@
 #include "modules/task/application/task_dataset_binding.h"
 #include "modules/task/application/task_workspace_service.h"
 
+#include "common/ui/ui_theme.h"
+#include "modules/task/ui/annotation/tools/roi_editor.h"
+#include "modules/task/ui/annotation/tools/roi_canvas.h"
+#include <cstdio>
+#include <QSettings>
 #include <QApplication>
 #include <QAbstractButton>
 #include <QAction>
@@ -43,8 +48,171 @@
 #include <fstream>
 #include <cmath>
 
+static bool roi_failure(int line) {
+    fprintf(stderr, "Annotation tool check failed at line %d\n", line);
+    return false;
+}
+
+static bool check_roi_editor(const QTemporaryDir& directory) {
+    const QString large = directory.filePath("roi-large.png");
+    QImage image(160, 120, QImage::Format_RGB888);
+    image.fill(Qt::white);
+    if (!image.save(large)) { return roi_failure(__LINE__); }
+    studio::WorkflowGraph graph;
+    const int source = graph.add_node(studio::NodeKind::DatasetInput);
+    const int task = graph.add_task_node({"sg"});
+    std::get<studio::DatasetConfig>(graph.node(source).config).items = {
+        {directory.filePath("train.png").toStdString(), {}, true, "first"},
+        {large.toStdString(), {}, true, "second"}};
+    graph.connect(source, 0, task, 0);
+    studio::TaskWorkspaceService service(graph, task);
+    service.synchronize();
+    service.task().training.output_directory = directory.path().toStdString();
+    service.add_class("object");
+    service.set_sample_split("first", "train");
+    QImage target(80, 60, QImage::Format_Grayscale8);
+    target.fill(1);
+    service.set_segmentation_mask("first", target);
+    auto& samples = service.binding().samples;
+    if (samples.size() != 2) { return roi_failure(__LINE__); }
+    samples[1].selected = false;
+    samples[1].image_rois = {QRect(1, 2, 3, 4)};
+    samples[1].training_mask_path = "keep.png";
+    studio::SegmentationAnnotationWidget view;
+    view.roi_editor->binding = [&] { return &service.binding(); };
+    view.resize(1200, 780);
+    view.set_task_dataset(samples);
+    view.show();
+    QApplication::processEvents();
+    QToolButton* edit = view.findChild<QToolButton*>("taskEditRoi");
+    QToolButton* pan = view.findChild<QToolButton*>("segmentationPanButton");
+    auto* canvas = dynamic_cast<studio::RoiCanvas*>(view.findChild<QWidget*>("roiCanvas"));
+    if (!edit || !edit->isEnabled() || !pan || !canvas || view.findChild<QCheckBox*>("roiLayerCheck")) {
+        return roi_failure(__LINE__);
+    }
+    view.canvas()->set_overlay_visible(false);
+    const auto visible_image = [&] {
+        const QPixmap frame = view.canvas()->grab();
+        const QPoint center = (view.canvas()->image_target().center() * frame.devicePixelRatio()).toPoint();
+        return frame.toImage().pixelColor(center) == QColor("#C65B32");
+    };
+    if (!visible_image()) { return roi_failure(__LINE__); }
+    if (!edit->menu() || edit->popupMode() != QToolButton::MenuButtonPopup || edit->isChecked()) {
+        return roi_failure(__LINE__);
+    }
+    QAction* rectangle = edit->menu()->findChild<QAction*>("roiRectangleAction");
+    if (!rectangle) { return roi_failure(__LINE__); }
+    QToolButton* smart = view.findChild<QToolButton*>("segmentationSmartTool");
+    if (!smart || !smart->menu() || smart->popupMode() != QToolButton::MenuButtonPopup) { return roi_failure(__LINE__); }
+    QAction* threshold = smart->menu()->findChild<QAction*>("thresholdAction");
+    QAction* grabcut = smart->menu()->findChild<QAction*>("grabCutAction");
+    if (!threshold || !grabcut || !threshold->isChecked()) { return roi_failure(__LINE__); }
+    grabcut->trigger();
+    pan->click();
+    smart->click();
+    if (!smart->isChecked() || !grabcut->isChecked() || threshold->isChecked()) { return roi_failure(__LINE__); }
+    studio::SegmentationAnnotationWidget reopened;
+    QAction* restored = reopened.findChild<QAction*>("grabCutAction");
+    if (!restored || !restored->isChecked()) { return roi_failure(__LINE__); }
+    edit->click();
+    if (smart->isChecked() || !rectangle->isChecked()) { return roi_failure(__LINE__); }
+    QApplication::processEvents();
+    if (!visible_image() || !edit->isChecked() || canvas->testAttribute(Qt::WA_TransparentForMouseEvents)) { return roi_failure(__LINE__); }
+    const auto action = [&](const QString& text) {
+        for (QPushButton* button : view.findChildren<QPushButton*>()) {
+            if (button->text() == text && button->isVisible() && button->isEnabled()) {
+                button->click();
+                return true;
+            }
+        }
+        return roi_failure(__LINE__);
+    };
+    const QRectF image_bounds = view.canvas()->image_target();
+    const auto drag = [&](QPoint from, QPoint to) {
+        const auto screen = [&](QPoint point) {
+            return image_bounds.topLeft() + QPointF(point.x() * image_bounds.width() / 80,
+                                               point.y() * image_bounds.height() / 60);
+        };
+        QMouseEvent press(QEvent::MouseButtonPress, screen(from), Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, screen(to), Qt::LeftButton,
+                            Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas, &press);
+        QApplication::sendEvent(canvas, &release);
+    };
+    drag({5, 5}, {65, 45});
+    drag({30, 25}, {35, 30});
+    drag({70, 50}, {90, 70});
+    if (canvas->effective() != QRect(10, 10, 70, 50)) { return roi_failure(__LINE__); }
+    QTimer::singleShot(0, &view, [] {
+        auto* confirm = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (confirm) { confirm->button(QMessageBox::Yes)->click(); }
+    });
+    if (!action("Apply All") || !pan->isChecked()) { return roi_failure(__LINE__); }
+    QApplication::processEvents();
+    if (!visible_image() || edit->isChecked() || !canvas->isVisible() ||
+        !canvas->testAttribute(Qt::WA_TransparentForMouseEvents)) { return roi_failure(__LINE__); }
+    const QPixmap frame = view.canvas()->grab();
+    const QRectF target_rect = view.canvas()->image_target();
+    const QPointF left_edge(target_rect.left() + target_rect.width() / 8, target_rect.center().y());
+    if (frame.toImage().pixelColor((left_edge * frame.devicePixelRatio()).toPoint()) != QColor("#28e4cc")) {
+        return roi_failure(__LINE__);
+    }
+    if (samples[0].image_roi(0) != QRect(10, 10, 70, 50) ||
+        samples[1].image_roi(0) != QRect(10, 10, 80, 60)) {
+        return roi_failure(__LINE__);
+    }
+    const auto request = service.build_training_request(jocelin::config::cpu_device());
+    const auto training = std::find_if(request.samples.begin(), request.samples.end(),
+        [](const jocelin::meta::AiMetaData& item) {
+            return item.sample_id == "first" && item.split == jocelin::meta::AiMetaData::Split::Train;
+        });
+    if (training == request.samples.end()) { return roi_failure(__LINE__); }
+    const auto& sample = *training;
+    const auto bounds = jocelin::geo::regions_bounding_box_omp(sample.roi);
+    const auto labels = jocelin::geo::regions_bounding_box_omp(sample.regions);
+    const jocelin::meta::AiMetaData::RoiPoints expected = {10, 10, 80, 10, 80, 60, 10, 60};
+    if (sample.roi.size() != 1 || sample.roi_points.size() != 1 ||
+        sample.roi_points.front() != expected || bounds.min_col != 10 || bounds.min_row != 10 ||
+        bounds.max_col != 80 || bounds.max_row != 60 || labels.min_col != 0 || labels.min_row != 0 ||
+        labels.max_col != 80 || labels.max_row != 60) {
+        return roi_failure(__LINE__);
+    }
+    rectangle->trigger();
+    if (!action("Cancel") || edit->isChecked() || samples[0].image_roi(0) != QRect(10, 10, 70, 50)) {
+        return roi_failure(__LINE__);
+    }
+    rectangle->trigger();
+    if (!action("Apply") || edit->isChecked()) { return roi_failure(__LINE__); }
+    QMouseEvent select(QEvent::MouseButtonPress, left_edge, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(view.canvas(), &select);
+    if (!edit->isChecked()) { return roi_failure(__LINE__); }
+    QKeyEvent remove(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+    QApplication::sendEvent(canvas, &remove);
+    if (edit->isChecked() || samples[0].image_roi(0).isValid()) { return roi_failure(__LINE__); }
+    return samples[1].image_roi(0) == QRect(10, 10, 80, 60) &&
+           samples[1].training_mask_path == "keep.png" && !samples[1].selected;
+}
+
+int check_height_preview(QApplication& application);
+
 int main(int argc, char** argv) {
     QApplication application(argc, argv);
+    if (application.arguments().contains("--height")) {
+        return check_height_preview(application);
+    }
+    // Zoom and pan must preserve the image pixel under the translated anchor.
+    studio::ImageViewportTransform viewport;
+    const QSize source(100, 50);
+    const QSize area(200, 200);
+    if (viewport.map_to_image({100, 20}, source, area) != QPoint(-1, -1) ||
+        !viewport.zoom_at({100, 100}, 2.0, source, area)) {
+        return 142;
+    }
+    viewport.pan_by({10, -20});
+    if (viewport.map_to_image({110, 80}, source, area) != QPoint(50, 25)) {
+        return 143;
+    }
     QTemporaryDir directory;
     if (!directory.isValid()) return 1;
 
@@ -57,6 +225,12 @@ int main(int argc, char** argv) {
     if (!first.save(directory.filePath("train.png")) ||
         !second.save(directory.filePath("val.png")) ||
         !third.save(directory.filePath("unlabeled.png"))) return 2;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, directory.path());
+    if (application.arguments().contains("--roi")) {
+        studio::apply_ui_theme(application);
+        return check_roi_editor(directory) ? 0 : 141;
+    }
     QDir().mkpath(directory.filePath("late-import"));
     if (!first.save(directory.filePath("late-import/connected-after-import.jpg"))) return 2;
     {

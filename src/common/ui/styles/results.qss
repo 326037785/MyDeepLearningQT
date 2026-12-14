@@ -1,0 +1,7 @@
+QPushButton#inferenceStartButton:disabled { color: #8A9B99; background: #F4F7F8; border-color: #DCE4E7; }
+QFrame#taskResultsEmptyState { padding: 0; }
+QFrame#inferenceSamplesPanel, QFrame#resultsSamplesPanel { background: #EDF2F0; border: 0; border-right: 1px solid #CBD8D5; border-radius: 0; }
+QFrame#inferenceModelsPanel, QFrame#resultsDetailPanel { background: #FFFFFF; border: 0; border-left: 1px solid #CBD8D5; border-radius: 0; }
+QFrame#inferenceViewportPanel, QFrame#resultsViewportPanel { background: #18292D; border: 1px solid #31575C; border-radius: 7px; }
+QFrame#inferenceLayerBar, QFrame#resultsLayerBar { background: #E3EBE8; border: 0; }
+QFrame#inferenceLayerBar, QFrame#resultsLayerBar { border-top: 1px solid #B9CCC8; }

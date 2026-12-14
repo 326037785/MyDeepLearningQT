@@ -1,0 +1,42 @@
+QToolBar#homeToolbar, QToolBar#workflowToolbar { background: #F1F5FB; border-bottom: 1px solid #DCE4EF; }
+QToolBar#homeToolbar QToolButton, QToolBar#workflowToolbar QToolButton { color: #17243C; padding: 3px 9px; }
+QToolBar#workflowToolbar QToolButton:hover { background: #DFEAF9; }
+QToolBar#workflowToolbar QToolButton[runAction=true] { background: #0EA67A; color: white; padding: 3px 14px; }
+QToolBar#workflowToolbar QToolButton[runAction=true]:hover { background: #0A8E69; }
+QToolBar#workflowToolbar QToolButton[runAction=true]:disabled { background: #A4C5BB; color: #EFF6F4; }
+QDockWidget#nodeLibraryDock::title, QDockWidget#propertiesDock::title { background: #F1F5FB; color: #17243C; }
+QToolBar#homeToolbar QToolButton:hover { background: #DFEAF9; }
+QToolBar#homeToolbar QToolButton:disabled { color: #8A96A6; }
+QWidget#homeToolbarSpacer, QWidget#workflowToolbarSpacer { background: transparent; }
+QWidget#projectHome, QWidget#homeContent { background: #F8FAFD; }
+QScrollArea#homeScroll { background: #F8FAFD; border: 0; }
+QFrame#homeHero { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #F8FAFD,stop:1 #E6F0FF); border: 0; }
+QLabel[homeTitle=true] { font-size: 40px; font-weight: 700; color: #0C1E3A; }
+QPushButton[homeAction=true] { background: #FBFCFE; border: 1px solid #D5DEEA; border-radius: 8px; text-align: left; }
+QPushButton[homeAction=true][primaryCard=true] { background: #EFF6FF; border-color: #9AC1FF; }
+QPushButton[homeAction=true]:hover { background: #EAF3FF; border-color: #82AFF3; }
+QLabel[homeActionTitle=true] { color: #0C1E3A; font-size: 16px; font-weight: 700; }
+QLabel[homeActionHint=true] { color: #53647D; font-size: 13px; }
+QLabel[homeActionArrow=true] { color: #61748C; font-size: 24px; }
+QFrame#recentProjectsCard { background: transparent; border: 0; border-top: 1px solid #DCE4EF; border-radius: 0; }
+QTableWidget#recentProjectsTable { background: transparent; border: 0; border-radius: 0; }
+QTableWidget#recentProjectsTable QHeaderView::section { background: #F8FAFD; border-bottom: 1px solid #DCE4EF; }
+QWidget#recentProjectCell { background: #F8FAFD; }
+QLabel#recentProjectsEmpty, QFrame[emptyState=true] { background: #F8FAFB; border: 1px dashed #C8D6DA; border-radius: 8px; padding: 16px; }
+QPushButton[nodeLibraryItem=true] { background: transparent; border: 0; padding: 6px 12px; font-size: 12px; font-weight: 500; }
+QPushButton[nodeLibraryItem=true]:hover { background: #DDF5EE; }
+QTreeWidget#projectModelBrowserList { font-size: 10px; }
+QTreeWidget#projectModelBrowserList QHeaderView::section { font-size: 11px; }
+QTreeWidget#projectModelBrowserList::item:selected { background: #DDF5EE; color: #123C35; }
+QFrame#workflowContextHeader { background: #FFFFFF; border-bottom: 1px solid #DCE4E7; }
+QLabel[libraryGroup=true] { background: #EDF2F5; color: #172B32; font-weight: 700; border-radius: 4px; padding: 8px; }
+QTabBar#workflowTabs { background: #FFFFFF; }
+QTabBar#workflowTabs::tab { background: #FFFFFF; border: 1px solid #DCE4E7; border-bottom: 0; padding: 7px 12px; margin-right: 3px; min-width: 90px; }
+QTabBar#workflowTabs::tab:selected { color: #087A5C; border-bottom: 2px solid #0EA67A; background: #F8FCFB; }
+QToolButton#workflowTabCloseButton { color: #667A83; background: transparent; border: 0; border-radius: 4px; font-weight: 700; padding: 0; }
+QToolButton#workflowTabCloseButton:hover { color: #A33B32; background: #FCEBE9; }
+QFrame#canvasViewTools { background: #FFFFFF; border: 1px solid #DCE4E7; border-radius: 7px; }
+QFrame#canvasViewTools QToolButton { background: #FFFFFF; border: 0; border-radius: 5px; padding: 6px; min-height: 20px; }
+QFrame#canvasViewTools QToolButton:hover, QFrame#canvasViewTools QToolButton:checked { background: #DDF5EE; }
+QFrame#minimapPanel { background: #FFFFFF; border-top: 1px solid #DCE4E7; }
+QGraphicsView#workflowMinimapView { background: #F4F7F6; border: 1px solid #DCE4E7; border-radius: 5px; }

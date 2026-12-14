@@ -8,7 +8,7 @@ namespace studio {
 
 class DatasetItemModel final : public QAbstractListModel {
 public:
-    enum Role { PathRole = Qt::UserRole + 1, ValidRole, ErrorRole };
+    enum Role { PathRole = Qt::UserRole + 1, ValidRole, ErrorRole, ThumbnailRole };
 
     explicit DatasetItemModel(QObject* parent = nullptr);
     void set_config(const DatasetConfig& config);

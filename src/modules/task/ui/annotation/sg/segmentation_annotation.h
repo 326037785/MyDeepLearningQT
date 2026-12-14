@@ -35,6 +35,8 @@ class QPainter;
 
 namespace studio {
 
+class RoiEditor;
+
 class SampleBrowser;
 
 class MaskCanvas final : public QWidget {
@@ -42,6 +44,7 @@ public:
     explicit MaskCanvas(QWidget* parent = nullptr);
 
     bool load(const QString& image_path, const QString& mask_path, QString* error);
+    QRectF image_target() const;
     const QImage& mask_image() const { return mask_; }
     void mark_saved();
     void clear();
@@ -89,6 +92,7 @@ public:
     void apply_threshold_roi(const QRect& roi,
                              const std::vector<jocelin::geo::Interval>& intervals,
                              bool keep_outside_range);
+    void apply_grabcut_roi(const QRect& roi, const QImage& foreground);
     int zoom_percent() const;
     void zoom_by(double factor);
     void reset_view();
@@ -100,6 +104,7 @@ public:
     std::function<void(bool, bool)> undo_state_changed;
     std::function<void(bool)> polygon_active_changed;
     std::function<void(const QRect&, const QImage&)> threshold_roi_selected;
+    std::function<void(const QRect&, const QImage&)> grabcut_roi_selected;
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -117,7 +122,6 @@ private:
     QPoint annotation_point(const QPoint& widget_point) const;
     QPointF image_position(const QPointF& widget_point) const;
     QPointF widget_position(const QPointF& image_point) const;
-    QRectF image_target() const;
     int resolve_class() const;
     void paint_at(const QPoint& point);
     void paint_segment(const QPoint& from, const QPoint& to);
@@ -169,6 +173,7 @@ private:
 
 class SegmentationAnnotationWidget final : public QWidget {
 public:
+    RoiEditor* roi_editor = nullptr;
     explicit SegmentationAnnotationWidget(QWidget* parent = nullptr, QTabWidget* inspector = nullptr);
 
     void set_task_dataset(const std::vector<TaskSampleBinding>& samples);
