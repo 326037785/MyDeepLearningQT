@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <QSettings>
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QAbstractButton>
 #include <QAction>
 #include <QCheckBox>
@@ -397,9 +398,17 @@ int main(int argc, char** argv) {
     auto* canvas = annotation.findChild<studio::MaskCanvas*>("segmentationMaskCanvas");
     auto* annotation_list = annotation.findChild<QListWidget*>("annotationImageList");
     auto* annotation_quality = annotation.findChild<QLabel*>("annotationQualitySummary");
-    if (!canvas || !annotation_list || annotation_list->count() != 1 ||
-        annotation_list->item(0)->icon().isNull())
+    if (!canvas || !annotation_list || annotation_list->count() != 1) {
         return 11;
+    }
+    QElapsedTimer thumbnail_wait;
+    thumbnail_wait.start();
+    while (annotation_list->item(0)->icon().isNull() && thumbnail_wait.elapsed() < 3000) {
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    if (annotation_list->item(0)->icon().isNull()) {
+        return 11;
+    }
     if (!annotation_quality || annotation_quality->isVisible()) return 86;
     const auto* annotation_item = annotation_list->item(0);
     if (!annotation_item->text().startsWith("img_00001.png") ||

@@ -112,6 +112,8 @@ private:
     std::array<QPushButton*, 6> step_buttons_{};
     Step active_step_ = Step::Data;
     bool runtime_busy_ = false;
+    bool split_dirty_ = false;
+    bool inference_dirty_ = false;
     bool annotation_binding_dirty_ = true;
 };
 

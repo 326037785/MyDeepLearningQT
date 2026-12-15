@@ -1,3 +1,4 @@
+#include "modules/task/ui/samples/thumbnail_loader.h"
 #include "modules/task/ui/annotation/tools/roi_editor.h"
 #include "modules/task/ui/annotation/shared/annotation_class_dialog.h"
 #include "modules/task/ui/annotation/shared/annotation_panels.h"
@@ -111,6 +112,8 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
         }
     });
     data_->changed = [this] {
+        split_dirty_ = true;
+        inference_dirty_ = true;
         annotation_binding_dirty_ = true;
         domain_changed();
     };
@@ -122,6 +125,11 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
             throw std::runtime_error("Dataset replacement handler unavailable");
         }
         const bool replaced = dataset_replace_requested(source, std::move(dataset), owner, imported);
+        if (replaced) {
+            reset_thumbnails(this);
+            inference_->invalidate_source_images();
+            inference_dirty_ = true;
+        }
         if (replaced && imported) {
             // The accepted import has replaced the Task labels and targets.
             segmentation_->canvas()->clear();
@@ -129,9 +137,7 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
         return replaced;
     };
     split_->changed = [this] {
-        if (service_) {
-            inference_->refresh();
-        }
+        inference_dirty_ = true;
         domain_changed();
     };
     split_->status = [this](const QString& text) { if (status) status(text); };
@@ -519,7 +525,6 @@ void TaskWorkspace::bind(
             results_->refresh();
             refresh_inference_result();
         };
-        service_->synchronize();
         refresh();
         activate_step(Step::Data);
     } catch (const std::exception& error) {
@@ -548,6 +553,7 @@ void TaskWorkspace::refresh_models() {
 }
 
 void TaskWorkspace::clear() {
+    reset_thumbnails(this);
     detection_annotation_->set_service(nullptr);
     segmentation_class_editor_->set_service(nullptr);
     service_.reset();
@@ -682,6 +688,8 @@ void TaskWorkspace::refresh() {
         context_->clear();
         context_->hide();
         data_->set_service(service_.get());
+        split_dirty_ = false;
+        inference_dirty_ = false;
         split_->set_service(service_.get());
         training_->set_service(service_.get());
         inference_->set_service(service_.get());
@@ -731,6 +739,10 @@ void TaskWorkspace::activate_step(Step step) {
         data_->refresh();
     }
     active_step_ = step;
+    if (step == Step::Inference && inference_ && inference_dirty_) {
+        inference_dirty_ = false;
+        inference_->refresh_samples();
+    }
     pages_->setCurrentIndex(index);
     for (int item = 0; item < static_cast<int>(step_buttons_.size()); ++item) {
         auto* button = step_buttons_[static_cast<size_t>(item)];
@@ -752,11 +764,9 @@ void TaskWorkspace::activate_step(Step step) {
     } else if (step == Step::Annotation && service_ && service_->task().task == "cls") {
         classification_->refresh_inference_result();
     }
-    if (step == Step::Split && split_) {
+    if (step == Step::Split && split_ && split_dirty_) {
+        split_dirty_ = false;
         split_->refresh();
-    }
-    if (step == Step::Inference && inference_) {
-        inference_->refresh();
     }
     if (step == Step::Training && training_) training_->refresh();
     if (step == Step::Results && results_) results_->refresh();
@@ -776,6 +786,10 @@ bool TaskWorkspace::confirm_annotation_transition() {
 }
 
 void TaskWorkspace::domain_changed() {
+    if (active_step_ == Step::Annotation) {
+        split_dirty_ = true;
+        inference_dirty_ = true;
+    }
     if (changed) changed();
     refresh_step_availability();
     results_->refresh();

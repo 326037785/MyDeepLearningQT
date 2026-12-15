@@ -1,12 +1,14 @@
+#include "modules/task/ui/samples/sample_rows.h"
 #include "modules/task/ui/samples/sample_browser.h"
 
-#include <QImageReader>
+#include "modules/task/ui/samples/thumbnail_loader.h"
 #include <QSignalBlocker>
 #include <algorithm>
 
 namespace studio {
 
 SampleBrowser::SampleBrowser(QWidget* parent) : QListWidget(parent) {
+    attach_thumbnails(this, Qt::UserRole + 3);
     setTextElideMode(Qt::ElideMiddle);
     setUniformItemSizes(true);
     setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -49,11 +51,14 @@ SampleBrowser::SampleBrowser(QWidget* parent) : QListWidget(parent) {
 
 void SampleBrowser::set_entries(const std::vector<SampleBrowserEntry>& entries) {
     const QString previous = current_sample_id();
-    const std::vector<std::string> selected = selected_sample_ids();
+    QStringList ids;
+    for (const auto& entry : entries) {
+        ids.append(QString::fromStdString(entry.sample_id));
+    }
     const QSignalBlocker blocker(this);
     changing_current_ = true;
-    clear();
-    accepted_row_ = -1;
+    const QPersistentModelIndex anchor = reconcile_sample_rows(this, ids, Qt::UserRole);
+    int row = 0;
     for (const auto& entry : entries) {
         QString second_line = entry.annotation_state;
         if (!entry.split_state.isEmpty()) {
@@ -62,39 +67,30 @@ void SampleBrowser::set_entries(const std::vector<SampleBrowserEntry>& entries) 
             }
             second_line += entry.split_state;
         }
-        auto* item = new QListWidgetItem(
-            second_line.isEmpty()
-                ? entry.display_name
-                : entry.display_name + QStringLiteral("\n") + second_line,
-            this);
-        item->setData(Qt::UserRole, QString::fromStdString(entry.sample_id));
+        QListWidgetItem* item = this->item(row);
+        item->setText(second_line.isEmpty()
+            ? entry.display_name : entry.display_name + QStringLiteral("\n") + second_line);
+        item->setData(Qt::UserRole, ids[row++]);
+        if (item->data(Qt::UserRole + 3).toString() != entry.image_path) {
+            item->setIcon(QIcon());
+        }
         item->setData(Qt::UserRole + 1, entry.source_index);
         item->setToolTip(entry.tooltip);
         item->setSizeHint(QSize(0, 64));
-        if (!entry.image_path.isEmpty()) {
-            QImageReader reader(entry.image_path);
-            reader.setAutoTransform(true);
-            reader.setScaledSize(QSize(144, 108));
-            const QImage image = reader.read();
-            if (!image.isNull()) {
-                item->setIcon(QPixmap::fromImage(image));
-            }
-        }
+        item->setData(Qt::UserRole + 3, entry.image_path);
     }
     changing_current_ = false;
-    if (!previous.isEmpty()) {
-        set_current_sample_id(previous);
-    }
-    if (currentRow() < 0 && count() > 0) {
-        set_current_source_index(item(0)->data(Qt::UserRole + 1).toInt());
-    }
-    if (!selected.empty()) {
-        clearSelection();
-        for (int row = 0; row < count(); ++row) {
-            const std::string id = item(row)->data(Qt::UserRole).toString().toStdString();
-            item(row)->setSelected(std::find(selected.begin(), selected.end(), id) != selected.end());
+    if (!previous.isEmpty() && current_sample_id() != previous) {
+        const int current = ids.indexOf(previous);
+        if (current >= 0) {
+            setCurrentRow(current, QItemSelectionModel::NoUpdate);
         }
     }
+    if (currentRow() < 0 && count() > 0) {
+        setCurrentRow(0);
+    }
+    accepted_row_ = currentRow();
+    restore_sample_anchor(this, anchor);
 }
 
 void SampleBrowser::update_entry_state(int source_index,

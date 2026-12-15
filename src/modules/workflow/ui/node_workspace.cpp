@@ -1,3 +1,4 @@
+#include "modules/task/ui/samples/thumbnail_loader.h"
 #include "modules/workflow/ui/node_workspace.h"
 
 #include "modules/workflow/ui/dataset/dataset_import_dialog.h"
@@ -45,6 +46,7 @@ int raw_sample_count(const DatasetConfig& dataset) {
 } // namespace
 
 NodeWorkspace::NodeWorkspace(QWidget* parent) : QWidget(parent) {
+    setProperty("thumbnailScope", true);
     setObjectName("nodeWorkspace");
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
@@ -89,6 +91,9 @@ void NodeWorkspace::edit_node(
     int node_id,
     const QString& dataset_directory)
 {
+    if (graph_ && graph_ != graph) {
+        reset_thumbnails(this);
+    }
     graph_ = graph;
     node_id_ = node_id;
     dataset_directory_ = dataset_directory;
@@ -96,6 +101,7 @@ void NodeWorkspace::edit_node(
 }
 
 void NodeWorkspace::clear_node() {
+    reset_thumbnails(this);
     graph_ = nullptr;
     node_id_ = 0;
     dataset_directory_.clear();
@@ -251,6 +257,7 @@ QWidget* NodeWorkspace::dataset_page() {
         if (dialog.exec() != QDialog::Accepted) return;
         if (!dataset_replace_requested ||
             !dataset_replace_requested(node_id_, dialog.result(), 0, nullptr)) return;
+        reset_thumbnails(this);
         dataset_directory_ =
             QString::fromStdString(dataset.directory);
         if (changed) changed();
@@ -268,7 +275,7 @@ QWidget* NodeWorkspace::dataset_page() {
 }
 
 QWidget* NodeWorkspace::task_page() {
-    task_workspace_ = new TaskWorkspace;
+    task_workspace_ = new TaskWorkspace(this);
     task_workspace_->back_requested = [this] {
         if (back_requested) back_requested();
     };

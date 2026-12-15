@@ -38,6 +38,8 @@ public:
     void set_models(const std::vector<jocelin::model::ModelEntry>& models);
     void synchronize_result_selection();
     void refresh();
+    void refresh_samples();
+    void invalidate_source_images();
     void request_start();
     void set_busy(bool busy);
     void begin();
@@ -54,6 +56,9 @@ public:
     std::function<void()> changed;
 
 private:
+    void update_sample_rows(bool restore_scope);
+    QString canvas_key_;
+    void update_models();
     void commit_selection_scope();
     void commit_result_selection();
     void refresh_canvas();

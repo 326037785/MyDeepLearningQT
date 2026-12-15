@@ -175,8 +175,28 @@ int main(int argc, char** argv) try {
             return 12;
     service.binding().preprocessing.normalize = false;
     const auto request = service.build_training_request(jocelin::config::cpu_device());
-    if (request.samples.samples.size() != 5 ||
-        request.config.bucket_capacity != 2 || request.config.normalize ||
+    // Removing a class leaves five unreviewed samples. The split still includes
+    // them as background without changing the saved annotation state.
+    std::set<std::string> expected_background;
+    for (const auto& sample : service.binding().samples) {
+        if (sample.annotation_state == "unannotated") {
+            expected_background.insert(sample.sample_id);
+        }
+    }
+    if (expected_background.size() != 5 || request.samples.samples.size() != 10) {
+        throw std::runtime_error("SG training must include all ten assigned samples, five as background");
+    }
+    for (const auto& sample : request.samples.samples) {
+        const bool background = expected_background.erase(sample.sample_id) != 0;
+        if (sample.annotation_state != jocelin::meta::AiMetaData::AnnotationState::Annotated ||
+            sample.regions.empty() != background) {
+            throw std::runtime_error("incorrect SG training target for " + sample.sample_id);
+        }
+    }
+    if (!expected_background.empty()) {
+        throw std::runtime_error("SG training omitted an assigned background sample");
+    }
+    if (request.config.bucket_capacity != 2 || request.config.normalize ||
         request.config.batch_size != task.training.batch_size ||
         std::abs(request.config.augment.probability - 0.8f) > 1e-6f ||
         !request.config.augment.enable.rotate ||
@@ -240,16 +260,6 @@ int main(int argc, char** argv) try {
             [](const jocelin::inference::InferenceTarget& target) { return target.available; }) != 10) {
         return 33;
     }
-
-    const auto omitted = std::find_if(
-        request.samples.samples.begin(),
-        request.samples.samples.end(),
-        [&](const jocelin::meta::AiMetaData& sample) {
-            return sample.sample_id ==
-                service.binding().samples.front().sample_id;
-        });
-    if (omitted != request.samples.samples.end())
-        return 16;
 
     const auto encoded = studio::serialize_workflow(document.graph, document.positions);
     for (const auto& [path, data] : encoded.region_assets) {

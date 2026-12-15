@@ -19,6 +19,7 @@
 #include <QAction>
 #include <QAbstractItemView>
 #include <QApplication>
+#include <QtCore/qtestsupport_core.h>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -202,11 +203,20 @@ int main(int argc, char** argv) try {
         if (!dialog) return;
         auto* path = dialog->findChild<QLineEdit*>("datasetImportPathEdit");
         auto* add = dialog->findChild<QPushButton*>("datasetAddPathButton");
-        if (!path || !add) return;
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        QPushButton* apply = buttons ? buttons->button(QDialogButtonBox::Save) : nullptr;
+        if (!path || !add || !apply) {
+            dialog->reject();
+            return;
+        }
         path->setText(sample_path);
         add->click();
+        if (!QTest::qWaitFor([apply] { return apply->isEnabled(); })) {
+            dialog->reject();
+            return;
+        }
+        apply->click();
         imported = true;
-        dialog->accept();
     });
     import->click();
     if (!imported) return 8;
@@ -233,7 +243,9 @@ int main(int argc, char** argv) try {
     QToolButton* previous_image = window.findChild<QToolButton*>("taskDataPreviousImage");
     QToolButton* next_image = window.findChild<QToolButton*>("taskDataNextImage");
     if (!data_preview || !data_position || !data_filename || !previous_image || !next_image ||
-        data_preview->pixmap(Qt::ReturnByValue).isNull() || data_position->text() != "1 / 1" ||
+        !QTest::qWaitFor([data_preview] {
+            return !data_preview->pixmap(Qt::ReturnByValue).isNull();
+        }) || data_position->text() != "1 / 1" ||
         data_filename->text() != "sample.png" || previous_image->isEnabled() || next_image->isEnabled()) {
         return 120;
     }
@@ -608,9 +620,11 @@ int main(int argc, char** argv) try {
     if (!split_table->item(0, 0)->text().startsWith("img_00001.png") ||
         !split_table->item(0, 0)->toolTip().contains("Original name: sample.png"))
         return 26;
+    split_table->editItem(split_table->item(0, 3));
     auto* assignment = qobject_cast<QComboBox*>(split_table->cellWidget(0, 3));
     if (!assignment) return 21;
     assignment->setCurrentIndex(assignment->findData("train"));
+    Q_EMIT assignment->activated(assignment->currentIndex());
     window.findChild<QPushButton*>("applySmartSplitButton")->click();
 
     window.findChild<QPushButton*>("workspaceStep4Button")->click();

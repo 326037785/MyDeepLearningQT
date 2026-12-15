@@ -1,3 +1,4 @@
+#include "modules/task/ui/samples/sample_rows.h"
 #include "modules/task/ui/pages/dataset_split_view.h"
 
 #include "common/ui/ui_metrics.h"
@@ -19,7 +20,9 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QTableWidget>
-#include <QTimer>
+#include <QSignalBlocker>
+#include <QStyledItemDelegate>
+#include <QStyle>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -28,6 +31,55 @@
 namespace studio {
 
 using task_page::metric_card;
+
+namespace {
+class AssignmentDelegate final : public QStyledItemDelegate {
+public:
+    explicit AssignmentDelegate(QObject* parent) : QStyledItemDelegate(parent) {}
+
+    QWidget* createEditor(QWidget* parent, const QStyleOptionViewItem&,
+                          const QModelIndex&) const override {
+        auto* field = new QComboBox(parent);
+        field->setProperty("compact", true);
+        field->addItem(DatasetSplitView::tr("Automatic"), "auto");
+        field->addItem(DatasetSplitView::tr("Train"), "train");
+        field->addItem(DatasetSplitView::tr("Validation"), "validation");
+        field->addItem(DatasetSplitView::tr("Test"), "test");
+        field->addItem(DatasetSplitView::tr("Unassigned"), "unassigned");
+        auto* delegate = const_cast<AssignmentDelegate*>(this);
+        connect(field, qOverload<int>(&QComboBox::activated), delegate, [delegate, field] {
+            Q_EMIT delegate->commitData(field);
+            Q_EMIT delegate->closeEditor(field);
+        });
+        return field;
+    }
+
+    void setEditorData(QWidget* editor, const QModelIndex& index) const override {
+        auto* field = static_cast<QComboBox*>(editor);
+        field->setItemText(0, index.data(Qt::UserRole + 1).toString());
+        field->setCurrentIndex(field->findData(index.data(Qt::UserRole)));
+    }
+
+    void setModelData(QWidget* editor, QAbstractItemModel* model,
+                      const QModelIndex& index) const override {
+        model->setData(index, static_cast<QComboBox*>(editor)->currentData(), Qt::UserRole);
+    }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override {
+        QStyledItemDelegate::paint(painter, option, index);
+        QStyleOption arrow;
+        arrow.rect = QRect(option.rect.right() - 16, option.rect.center().y() - 5, 10, 10);
+        arrow.state = option.state;
+        arrow.palette = option.palette;
+        option.widget->style()->drawPrimitive(QStyle::PE_IndicatorArrowDown, &arrow, painter);
+    }
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        return QStyledItemDelegate::sizeHint(option, index) + QSize(22, 0);
+    }
+};
+} // namespace
 
 DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
     auto* root = new QVBoxLayout(this);
@@ -109,6 +161,31 @@ DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
     table_ = new QTableWidget(content);
     table_->setObjectName("taskSplitTable");
     table_->setColumnCount(5);
+    table_->setItemDelegateForColumn(3, new AssignmentDelegate(table_));
+    connect(table_, &QTableWidget::cellClicked, this, [this](int row, int column) {
+        if (column == 3) {
+            table_->editItem(table_->item(row, column));
+            if (auto* field = qobject_cast<QComboBox*>(table_->focusWidget())) {
+                field->showPopup();
+            }
+        }
+    });
+    connect(table_, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
+        if (rebuilding_ || !service_ || item->column() != 3) {
+            return;
+        }
+        const std::string id = table_->item(item->row(), 0)->data(Qt::UserRole).toString().toStdString();
+        const QString value = item->data(Qt::UserRole).toString();
+        if (value == "auto") {
+            service_->restore_automatic_split(id);
+        } else {
+            service_->set_sample_split(id, value.toStdString());
+        }
+        refresh_assignments();
+        if (changed) {
+            changed();
+        }
+    });
     table_->setHorizontalHeaderLabels(
         {tr("Sample"), tr("Images"), tr("Annotation"), tr("Assignment"), tr("Source")});
     table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -134,7 +211,7 @@ DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
         service_->assign_reproducible_split(
             settings.train_percent, settings.validation_percent,
             settings.test_percent, settings.seed, true);
-        refresh();
+        refresh_assignments();
         if (changed) changed();
         if (status) status(tr("Manual split overrides were reset and the smart split was recalculated."));
     });
@@ -151,7 +228,7 @@ DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
                                            const std::string& value) {
         if (!service_) return;
         for (const auto& id : ids) service_->set_sample_split(id, value);
-        refresh();
+        refresh_assignments();
         if (changed) changed();
     };
     UiMetrics::apply_semantic_metrics(this);
@@ -159,36 +236,43 @@ DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
 
 void DatasetSplitView::set_service(TaskWorkspaceService* service) {
     service_ = service;
-    refresh();
+    refresh_assignments(false);
 }
 
 void DatasetSplitView::refresh() {
+    if (service_) {
+        service_->refresh_quality();
+    }
+    refresh_assignments(false);
+}
+
+void DatasetSplitView::refresh_assignments(bool split_only) {
     rebuilding_ = true;
-    table_->setRowCount(0);
+    const QSignalBlocker blocker(table_);
     std::vector<SampleBrowserEntry> browser_entries;
     if (!service_) {
+        table_->setRowCount(0);
         thumbnails_->set_entries(browser_entries);
         rebuilding_ = false;
         refresh_stats();
         return;
     }
-    service_->refresh_quality();
     const auto split_settings = service_->binding().split_settings;
     train_percent_->setValue(split_settings.train_percent);
     validation_percent_->setValue(split_settings.validation_percent);
     test_percent_->setValue(split_settings.test_percent);
     seed_->setValue(static_cast<int>(split_settings.seed));
     const auto& samples = service_->binding().samples;
-    int selected_rows = 0;
+    QStringList selected_ids;
     int malformed = 0;
     for (const auto& sample : samples) {
         if (!sample.selected) continue;
-        ++selected_rows;
+        selected_ids.append(QString::fromStdString(sample.sample_id));
         if (sample.split == "train" || sample.split == "validation") {
             malformed += sample.quality_issues.empty() ? 0 : 1;
         }
     }
-    table_->setRowCount(selected_rows);
+    const QPersistentModelIndex anchor = reconcile_sample_rows(table_, selected_ids, Qt::UserRole);
     int row = 0;
     for (int sample_index = 0;
          sample_index < static_cast<int>(samples.size());
@@ -197,8 +281,9 @@ void DatasetSplitView::refresh() {
         if (!sample.selected) continue;
         const QString display_name = image_display_name(sample_index, sample);
         const QString annotation_text = annotation_label(sample);
-        const QString tooltip = sample_image_tooltip(
-            display_name, sample, annotation_text);
+        const QString tooltip = split_only && table_->item(row, 0)
+            ? table_->item(row, 0)->toolTip()
+            : sample_image_tooltip(display_name, sample, annotation_text);
         SampleBrowserEntry browser_entry;
         browser_entry.sample_id = sample.sample_id;
         browser_entry.image_path = sample.image_paths.empty()
@@ -210,53 +295,34 @@ void DatasetSplitView::refresh() {
         browser_entry.tooltip = tooltip;
         browser_entry.source_index = row;
         browser_entries.push_back(std::move(browser_entry));
-        auto* id = new QTableWidgetItem(display_name);
-        id->setData(Qt::UserRole, QString::fromStdString(sample.sample_id));
+        const auto cell = [this, row](int column, const QString& text) {
+            QTableWidgetItem* item = table_->item(row, column);
+            if (!item) {
+                item = new QTableWidgetItem;
+                if (column != 3) {
+                    item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+                }
+                table_->setItem(row, column, item);
+            }
+            item->setText(text);
+            return item;
+        };
+        QTableWidgetItem* id = cell(0, display_name);
+        id->setData(Qt::UserRole, selected_ids[row]);
         id->setToolTip(tooltip);
-        auto* count = new QTableWidgetItem(QString::number(sample.image_paths.size()));
-        count->setToolTip(tooltip);
-        auto* annotation = new QTableWidgetItem(annotation_text);
-        for (auto* item : {id, count, annotation})
-            item->setFlags(item->flags() & ~Qt::ItemIsEditable);
-        table_->setItem(row, 0, id);
-        table_->setItem(row, 1, count);
-        table_->setItem(row, 2, annotation);
-        auto* assignment = new QComboBox(table_);
-        assignment->setProperty("compact", true);
-        assignment->addItem(
-            tr("Automatic · %1").arg(split_label(normalized_split(sample.split))),
-            "auto");
-        assignment->addItem(tr("Train"), "train");
-        assignment->addItem(tr("Validation"), "validation");
-        assignment->addItem(tr("Test"), "test");
-        assignment->addItem(tr("Unassigned"), "unassigned");
-        const int current = sample.split_manual
-            ? assignment->findData(
-                  QString::fromStdString(normalized_split(sample.split)))
-            : 0;
-        assignment->setCurrentIndex(std::max(0, current));
-        const std::string sample_id = sample.sample_id;
-        connect(assignment, qOverload<int>(&QComboBox::currentIndexChanged), this,
-                [this, assignment, sample_id](int) {
-            if (rebuilding_ || !service_) return;
-            const auto selected = assignment->currentData().toString();
-            if (selected == "auto")
-                service_->restore_automatic_split(sample_id);
-            else
-                service_->set_sample_split(
-                    sample_id, selected.toStdString());
-            refresh_stats();
-            if (changed) changed();
-            QTimer::singleShot(0, this, [this] { refresh(); });
-        });
-        table_->setCellWidget(row, 3, assignment);
-        auto* source = new QTableWidgetItem(
-            sample.split_manual ? tr("Manual") : tr("Automatic"));
-        source->setFlags(source->flags() & ~Qt::ItemIsEditable);
-        table_->setItem(row, 4, source);
+        cell(1, QString::number(sample.image_paths.size()))->setToolTip(tooltip);
+        cell(2, annotation_text);
+        const QString label = split_label(normalized_split(sample.split));
+        const QString automatic = tr("Automatic · %1").arg(label);
+        QTableWidgetItem* assignment = cell(3, sample.split_manual ? label : automatic);
+        assignment->setData(Qt::UserRole, sample.split_manual
+            ? QString::fromStdString(normalized_split(sample.split)) : QStringLiteral("auto"));
+        assignment->setData(Qt::UserRole + 1, automatic);
+        cell(4, sample.split_manual ? tr("Manual") : tr("Automatic"));
         ++row;
     }
     thumbnails_->set_entries(browser_entries);
+    restore_sample_anchor(table_, anchor);
     warning_->setVisible(malformed > 0);
     warning_->setText(
         tr("%1 sample(s) have quality issues that must be fixed or deselected before training.")
@@ -289,7 +355,7 @@ void DatasetSplitView::apply_random_split() {
         service_->assign_reproducible_split(
             train_percent_->value(), validation_percent_->value(),
             test_percent_->value(), static_cast<std::uint32_t>(seed_->value()));
-        refresh();
+        refresh_assignments();
         if (changed) changed();
         if (status) status(
             tr("Stratified split applied with seed %1; manual overrides were preserved.")

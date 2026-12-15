@@ -1,3 +1,5 @@
+#include "modules/task/ui/samples/thumbnail_loader.h"
+#include "modules/task/ui/samples/sample_rows.h"
 #include "modules/task/presentation/results/detection_result_presentation.h"
 #include "modules/task/ui/pages/inference_workspace.h"
 
@@ -33,7 +35,7 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QImage>
-#include <QImageReader>
+#include <QDateTime>
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
@@ -189,6 +191,7 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     samples_layout->addWidget(filter_bar);
 
     images_ = new QListWidget(samples);
+    attach_thumbnails(images_, Qt::UserRole);
     images_->setToolTip(
         tr("Select images to limit the inference scope. No selection means all matching images; use Ctrl or Shift for multi-selection."));
     images_->setObjectName("inferenceImageList");
@@ -428,6 +431,7 @@ void InferenceWorkspace::set_service(TaskWorkspaceService* service) {
     sg_filter_ = nullptr;
     filter_panel_->set_content(nullptr);
     model_browser_->set_models({});
+    invalidate_source_images();
     service_ = service;
     if (!service_) {
         refresh();
@@ -453,13 +457,35 @@ void InferenceWorkspace::set_service(TaskWorkspaceService* service) {
 
 void InferenceWorkspace::set_models(const std::vector<jocelin::model::ModelEntry>& models) {
     models_ = models;
-    refresh();
+    if (service_) {
+        rebuilding_ = true;
+        update_models();
+        rebuilding_ = false;
+        update_command_presentation();
+        refresh_canvas();
+    }
+}
+
+void InferenceWorkspace::update_models() {
+    const auto task_type = jocelin::config::tool_type_from_string(service_->task().task);
+    std::vector<jocelin::model::ModelEntry> task_models;
+    for (const auto& model : models_) {
+        if (model.task == task_type) {
+            task_models.push_back(model);
+        }
+    }
+    model_browser_->set_models(task_models);
+    if (service_->selected_model_id().isEmpty() && !task_models.empty()) {
+        service_->select_inference_model(QString::fromStdString(task_models.front().id));
+    }
+    model_browser_->set_current_model_id(service_->selected_model_id());
+    refresh_device_types();
 }
 
 void InferenceWorkspace::refresh() {
     rebuilding_ = true;
-    images_->clear();
     if (!service_) {
+        canvas_key_.clear();
         available_devices_.clear();
         cpu_only_weight_ = false;
         device_type_->clear();
@@ -472,21 +498,54 @@ void InferenceWorkspace::refresh() {
         return;
     }
     const auto& task = service_->task();
-    const bool detection = task.task == "od";
     available_devices_ = jocelin::runtime::available_compute_devices();
-    const auto task_type = jocelin::config::tool_type_from_string(task.task);
-    std::vector<jocelin::model::ModelEntry> task_models;
-    for (const auto& model : models_)
-        if (model.task == task_type) task_models.push_back(model);
-    model_browser_->set_models(task_models);
-    if (service_->selected_model_id().isEmpty() && !task_models.empty())
-        service_->select_inference_model(QString::fromStdString(task_models.front().id));
-    model_browser_->set_current_model_id(service_->selected_model_id());
-    refresh_device_types();
+    update_models();
     batch_size_->setValue(task.inference_batch_size);
+    update_sample_rows(true);
+    set_runtime_state(state_, QString::fromStdString(task.runtime.inference_status));
+    rebuilding_ = false;
+    update_command_presentation();
+    refresh_canvas();
+}
+
+void InferenceWorkspace::invalidate_source_images() {
+    const QSignalBlocker blocker(images_);
+    images_->clear();
+    canvas_key_.clear();
+    segmentation_canvas_->clear();
+    classification_canvas_->clear_canvas();
+}
+
+void InferenceWorkspace::refresh_samples() {
+    if (!service_) {
+        return;
+    }
+    const QPersistentModelIndex previous = images_->currentIndex();
+    update_sample_rows(false);
+    update_command_presentation();
+    if (!previous.isValid() || previous != images_->currentIndex()) {
+        refresh_canvas();
+    }
+}
+
+void InferenceWorkspace::update_sample_rows(bool restore_scope) {
+    const QSignalBlocker blocker(images_);
+    const auto& task = service_->task();
+    const bool detection = task.task == "od";
     const std::set<std::string> selected(
         task.inference_images.begin(), task.inference_images.end());
     const auto& samples = service_->binding().samples;
+    QStringList keys;
+    for (const auto& sample : samples) {
+        if (sample.selected && (!detection || sample.image_paths.size() == 1)) {
+            const QString prefix = QString::fromStdString(sample.sample_id) + QChar(0);
+            for (const std::string& path : sample.image_paths) {
+                keys.append(prefix + QString::fromStdString(path));
+            }
+        }
+    }
+    const QPersistentModelIndex anchor = reconcile_sample_rows(images_, keys, Qt::UserRole + 3);
+    int row = 0;
     const QString split_filter = sample_split_filter_->currentData().toString();
     const QString query = sample_search_->text().trimmed();
     for (int sample_index = 0;
@@ -496,9 +555,19 @@ void InferenceWorkspace::refresh() {
         if (!sample.selected || (detection && sample.image_paths.size() != 1)) {
             continue;
         }
+        if (sample.image_paths.empty()) {
+            continue;
+        }
         const QString display_name = image_display_name(sample_index, sample);
-        const QString tooltip = sample_image_tooltip(
-            display_name, sample, annotation_label(sample));
+        const QString annotation = annotation_label(sample);
+        QStringList metadata{display_name, annotation};
+        for (const std::string& path : sample.image_paths) {
+            metadata.append(QString::fromStdString(path));
+        }
+        QListWidgetItem* first = images_->item(row);
+        const QString tooltip = !restore_scope && first->data(Qt::UserRole + 4).toStringList() == metadata
+            ? first->toolTip() : sample_image_tooltip(display_name, sample, annotation);
+        first->setData(Qt::UserRole + 4, metadata);
         for (int image_index = 0;
              image_index < static_cast<int>(sample.image_paths.size());
              ++image_index) {
@@ -509,18 +578,18 @@ void InferenceWorkspace::refresh() {
                       .arg(image_index + 1)
                       .arg(sample.image_paths.size())
                 : display_name;
-            QListWidgetItem* item = new QListWidgetItem(item_text, images_);
+            QListWidgetItem* item = images_->item(row);
+            const bool added = !item->data(Qt::UserRole + 3).isValid();
+            if (restore_scope && !item->icon().isNull()) {
+                item->setIcon(QIcon());
+            }
+            item->setData(Qt::UserRole + 3, keys[row++]);
+            item->setText(item_text);
             item->setData(Qt::UserRole, QString::fromStdString(path));
             item->setData(Qt::UserRole + 1, QString::fromStdString(normalized_split(sample.split)));
             item->setData(Qt::UserRole + 2, QString::fromStdString(sample.sample_id));
             item->setToolTip(tooltip);
-            QImageReader reader(QString::fromStdString(path));
-            reader.setAutoTransform(true);
-            reader.setScaledSize(QSize(112, 84));
-            const QImage thumbnail = reader.read();
-            if (!thumbnail.isNull()) {
-                item->setIcon(QPixmap::fromImage(thumbnail));
-            }
+            item->setSizeHint(QSize(0, 48));
             const bool matches_split = split_filter == "all" ||
                 item->data(Qt::UserRole + 1).toString() == split_filter ||
                 (split_filter == "test" && item->data(Qt::UserRole + 1).toString() == "unassigned");
@@ -529,13 +598,14 @@ void InferenceWorkspace::refresh() {
                 item->data(Qt::UserRole).toString().contains(query, Qt::CaseInsensitive) ||
                 item->data(Qt::UserRole + 2).toString().contains(query, Qt::CaseInsensitive);
             const bool visible = matches_split && matches_query;
-            item->setHidden(!visible);
-            if (visible && !task.inference_use_all_images && selected.count(path) != 0) {
-                item->setSelected(true);
+            if (item->isHidden() == visible) {
+                item->setHidden(!visible);
+            }
+            if (restore_scope || added || !visible) {
+                item->setSelected(visible && !task.inference_use_all_images && selected.count(path) != 0);
             }
         }
     }
-    set_runtime_state(state_, QString::fromStdString(task.runtime.inference_status));
     if (!images_->currentItem() || images_->currentItem()->isHidden()) {
         QListWidgetItem* current = images_->selectedItems().isEmpty()
             ? nullptr : images_->selectedItems().front();
@@ -550,9 +620,9 @@ void InferenceWorkspace::refresh() {
             images_->setCurrentRow(-1, QItemSelectionModel::NoUpdate);
         }
     }
-    rebuilding_ = false;
-    update_command_presentation();
-    refresh_canvas();
+    if (anchor.isValid() && !images_->isRowHidden(anchor.row())) {
+        restore_sample_anchor(images_, anchor);
+    }
 }
 
 void InferenceWorkspace::commit_result_selection() {
@@ -696,6 +766,7 @@ void InferenceWorkspace::refresh_canvas() {
         set_runtime_state(state_, service_->selected_inference_result() ? QStringLiteral("completed") : QStringLiteral("idle"));
     if (!canvas_stack_ || !segmentation_canvas_ || !classification_canvas_) return;
     if (!service_ || !images_ || !images_->currentItem()) {
+        canvas_key_.clear();
         segmentation_canvas_->clear();
         classification_canvas_->clear_canvas();
         return;
@@ -709,22 +780,31 @@ void InferenceWorkspace::refresh_canvas() {
                        : static_cast<QWidget*>(segmentation_canvas_));
     overlay_layer_->setText(classification ? tr("Heatmap") : tr("Inference"));
 
-    if (classification) {
-        const QImage image(image_path);
-        if (image.isNull()) {
-            classification_canvas_->clear_canvas();
-            return;
-        }
-        classification_canvas_->set_image(image);
-        classification_canvas_->set_heatmap({});
-        classification_canvas_->set_heatmap_visible(overlay_layer_->isChecked());
-    } else {
-        QString error;
-        if (!segmentation_canvas_->load(image_path, &error)) {
+    // The canvas owns its current image. A model change only replaces its overlay.
+    const QFileInfo source(image_path);
+    const QString key = image_path + QChar(0) + QString::number(source.lastModified().toMSecsSinceEpoch())
+        + '/' + QString::number(source.size()) + '/' + QString::fromStdString(task.task);
+    if (key != canvas_key_) {
+        canvas_key_.clear();
+        if (classification) {
+            const QImage image(image_path);
+            if (image.isNull()) {
+                classification_canvas_->clear_canvas();
+                return;
+            }
+            classification_canvas_->set_image(image);
+        } else if (!segmentation_canvas_->load(image_path, nullptr)) {
             segmentation_canvas_->clear();
             return;
         }
+        canvas_key_ = key;
+    }
+    if (classification) {
+        classification_canvas_->set_heatmap({});
+        classification_canvas_->set_heatmap_visible(overlay_layer_->isChecked());
+    } else {
         segmentation_canvas_->set_prediction_overlay({});
+        segmentation_canvas_->set_result_items({}, {});
     }
 
     const ResultReference* match = nullptr;

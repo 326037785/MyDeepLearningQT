@@ -182,9 +182,14 @@ int main(int argc, char** argv) try {
     for (int row = 0; row < split->rowCount(); ++row) {
         const QString sample_id = split->item(row, 0)->data(Qt::UserRole).toString();
         const QString assignment = sample_id.startsWith("train") ? "train" : sample_id;
+        require(!split->cellWidget(row, 3), "inactive split row retained an editor");
+        split->editItem(split->item(row, 3));
         QComboBox* field = qobject_cast<QComboBox*>(split->cellWidget(row, 3));
         require(field && field->findData(assignment) >= 0, "OD split did not expose its sample assignment");
         field->setCurrentIndex(field->findData(assignment));
+        Q_EMIT field->activated(field->currentIndex());
+        require(split->item(row, 3)->data(Qt::UserRole).toString() == assignment,
+                "split delegate did not commit the requested assignment");
     }
     QApplication::processEvents();
     control<QPushButton>(window, "workspaceStep4Button")->click();

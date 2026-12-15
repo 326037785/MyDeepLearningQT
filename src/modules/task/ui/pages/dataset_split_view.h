@@ -23,6 +23,7 @@ public:
     std::function<void(const QString&)> status;
 
 private:
+    void refresh_assignments(bool split_only = true);
     void refresh_stats();
     TaskWorkspaceService* service_ = nullptr;
     SampleBrowser* thumbnails_ = nullptr;
