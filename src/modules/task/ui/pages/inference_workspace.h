@@ -1,5 +1,7 @@
 #pragma once
 
+#include "modules/task/ui/samples/sample_filter.h"
+
 #include "modules/task/application/model_weight_selection.h"
 #include "modules/task/application/task_launch_requests.h"
 
@@ -34,6 +36,8 @@ class TaskWorkspaceService;
 class InferenceWorkspace final : public QWidget {
 public:
     explicit InferenceWorkspace(QWidget* parent = nullptr);
+    SampleFilterState* filter_state = nullptr;
+    QSet<QString> visible_paths() const;
     void set_service(TaskWorkspaceService* service);
     void set_models(const std::vector<jocelin::model::ModelEntry>& models);
     void synchronize_result_selection();
@@ -59,7 +63,6 @@ private:
     void update_sample_rows(bool restore_scope);
     QString canvas_key_;
     void update_models();
-    void commit_selection_scope();
     void commit_result_selection();
     void refresh_canvas();
     void refresh_device_types();
@@ -75,7 +78,7 @@ private:
     OdInferenceFilterContent* od_filter_ = nullptr; // Owned by the filter panel.
     SgInferenceFilterContent* sg_filter_ = nullptr; // Owned by the filter panel.
     QListWidget* images_ = nullptr;
-    QComboBox* sample_split_filter_ = nullptr;
+    SampleFilter* sample_filter_ = nullptr;
     QLineEdit* sample_search_ = nullptr;
     QStackedWidget* canvas_stack_ = nullptr;
     ImageResultCanvas* segmentation_canvas_ = nullptr;

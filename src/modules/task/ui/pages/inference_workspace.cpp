@@ -71,6 +71,22 @@ QString device_type_label(jocelin::config::DeviceType type) {
 
 } // namespace
 
+static bool matches_search(const QListWidgetItem* item, const QString& query) {
+    return query.isEmpty() || item->text().contains(query, Qt::CaseInsensitive) ||
+        item->data(Qt::UserRole).toString().contains(query, Qt::CaseInsensitive) ||
+        item->data(Qt::UserRole + 2).toString().contains(query, Qt::CaseInsensitive);
+}
+
+QSet<QString> InferenceWorkspace::visible_paths() const {
+    QSet<QString> paths;
+    for (int row = 0; row < images_->count(); ++row) {
+        if (!images_->isRowHidden(row)) {
+            paths.insert(images_->item(row)->data(Qt::UserRole).toString());
+        }
+    }
+    return paths;
+}
+
 InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(ThemeTokens::Space2, ThemeTokens::Space1,
@@ -167,18 +183,9 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     filter_layout->setSpacing(ThemeTokens::Space1);
     QFont filter_font = filter_bar->font();
     filter_font.setPixelSize(11);
-    sample_split_filter_ = new QComboBox(filter_bar);
-    sample_split_filter_->setObjectName("inferenceSampleSplitFilter");
-    sample_split_filter_->setFont(filter_font);
-    sample_split_filter_->setFixedHeight(24);
-    sample_split_filter_->setMinimumWidth(90);
-    sample_split_filter_->setMaximumWidth(110);
-    sample_split_filter_->addItem(tr("All splits"), "all");
-    sample_split_filter_->addItem(tr("Train"), "train");
-    sample_split_filter_->addItem(tr("Validation"), "validation");
-    sample_split_filter_->addItem(tr("Test"), "test");
-    sample_split_filter_->addItem(tr("Unassigned"), "unassigned");
-    sample_split_filter_->setToolTip(tr("Filter by assigned sample split."));
+    sample_filter_ = new SampleFilter(samples);
+    sample_filter_->setObjectName("inferenceSampleFilter");
+    samples_layout->addWidget(sample_filter_);
     sample_search_ = new QLineEdit(filter_bar);
     sample_search_->setObjectName("inferenceSampleSearch");
     sample_search_->setFont(filter_font);
@@ -186,7 +193,6 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     sample_search_->setMinimumWidth(0);
     sample_search_->setPlaceholderText(tr("Find samples"));
     sample_search_->setClearButtonEnabled(true);
-    filter_layout->addWidget(sample_split_filter_);
     filter_layout->addWidget(sample_search_, 1);
     samples_layout->addWidget(filter_bar);
 
@@ -369,42 +375,41 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
         commit_device();
         update_command_presentation();
     });
-    const auto apply_sample_filter = [this] {
-        if (rebuilding_) {
+    sample_filter_->changed = [this] {
+        if (!service_ || rebuilding_) {
             return;
         }
         const QSignalBlocker blocker(images_);
-        const QString split = sample_split_filter_->currentData().toString();
         const QString query = sample_search_->text().trimmed();
-        QListWidgetItem* first_visible = nullptr;
-        for (int index = 0; index < images_->count(); ++index) {
-            QListWidgetItem* item = images_->item(index);
-            const bool matches_split = split == "all" || item->data(Qt::UserRole + 1).toString() == split ||
-                (split == "test" && item->data(Qt::UserRole + 1).toString() == "unassigned");
-            const bool matches_query = query.isEmpty() ||
-                item->text().contains(query, Qt::CaseInsensitive) ||
-                item->data(Qt::UserRole).toString().contains(query, Qt::CaseInsensitive) ||
-                item->data(Qt::UserRole + 2).toString().contains(query, Qt::CaseInsensitive);
-            const bool visible = matches_split && matches_query;
-            item->setHidden(!visible);
-            if (visible && !first_visible) {
-                first_visible = item;
-            } else if (!visible) {
+        if (filter_state) {
+            filter_state->search = sample_search_->text();
+        }
+        const auto& samples = service_->binding().samples;
+        QListWidgetItem* first = nullptr;
+        QListWidgetItem* previous = images_->currentItem();
+        for (int row = 0; row < images_->count(); ++row) {
+            QListWidgetItem* item = images_->item(row);
+            const int index = item->data(Qt::UserRole + 5).toInt();
+            const bool visible = index >= 0 && index < static_cast<int>(samples.size()) &&
+                sample_filter_->matches(samples[index]) && matches_search(item, query);
+            if (!visible) {
                 item->setSelected(false);
+            } else if (!first || (row >= images_->currentRow() && images_->row(first) < images_->currentRow())) {
+                first = item;
+            }
+            if (item->isHidden() == visible) {
+                item->setHidden(!visible);
             }
         }
-        if (!first_visible) {
-            images_->setCurrentRow(-1, QItemSelectionModel::NoUpdate);
-        } else if (!images_->currentItem() || images_->currentItem()->isHidden()) {
-            images_->setCurrentItem(first_visible, QItemSelectionModel::NoUpdate);
+        if (!previous || previous->isHidden()) {
+            images_->setCurrentItem(first, QItemSelectionModel::NoUpdate);
+            if (previous != first) {
+                refresh_canvas();
+            }
         }
-        refresh_canvas();
         update_command_presentation();
     };
-    connect(sample_split_filter_, qOverload<int>(&QComboBox::currentIndexChanged), this,
-            [apply_sample_filter](int) { apply_sample_filter(); });
-    connect(sample_search_, &QLineEdit::textChanged, this,
-            [apply_sample_filter](const QString&) { apply_sample_filter(); });
+    connect(sample_search_, &QLineEdit::textChanged, this, [this] { sample_filter_->changed(); });
     connect(images_, &QListWidget::itemSelectionChanged, this, [this] {
         update_command_presentation();
     });
@@ -433,6 +438,11 @@ void InferenceWorkspace::set_service(TaskWorkspaceService* service) {
     model_browser_->set_models({});
     invalidate_source_images();
     service_ = service;
+    sample_filter_->bind(service_, filter_state);
+    {
+        const QSignalBlocker blocker(sample_search_);
+        sample_search_->setText(filter_state ? filter_state->search : QString{});
+    }
     if (!service_) {
         refresh();
         return;
@@ -546,7 +556,7 @@ void InferenceWorkspace::update_sample_rows(bool restore_scope) {
     }
     const QPersistentModelIndex anchor = reconcile_sample_rows(images_, keys, Qt::UserRole + 3);
     int row = 0;
-    const QString split_filter = sample_split_filter_->currentData().toString();
+    sample_filter_->refresh_classes();
     const QString query = sample_search_->text().trimmed();
     for (int sample_index = 0;
          sample_index < static_cast<int>(samples.size());
@@ -587,17 +597,11 @@ void InferenceWorkspace::update_sample_rows(bool restore_scope) {
             item->setText(item_text);
             item->setData(Qt::UserRole, QString::fromStdString(path));
             item->setData(Qt::UserRole + 1, QString::fromStdString(normalized_split(sample.split)));
+            item->setData(Qt::UserRole + 5, sample_index);
             item->setData(Qt::UserRole + 2, QString::fromStdString(sample.sample_id));
             item->setToolTip(tooltip);
             item->setSizeHint(QSize(0, 48));
-            const bool matches_split = split_filter == "all" ||
-                item->data(Qt::UserRole + 1).toString() == split_filter ||
-                (split_filter == "test" && item->data(Qt::UserRole + 1).toString() == "unassigned");
-            const bool matches_query = query.isEmpty() ||
-                item->text().contains(query, Qt::CaseInsensitive) ||
-                item->data(Qt::UserRole).toString().contains(query, Qt::CaseInsensitive) ||
-                item->data(Qt::UserRole + 2).toString().contains(query, Qt::CaseInsensitive);
-            const bool visible = matches_split && matches_query;
+            const bool visible = sample_filter_->matches(sample) && matches_search(item, query);
             if (item->isHidden() == visible) {
                 item->setHidden(!visible);
             }
@@ -840,35 +844,6 @@ void InferenceWorkspace::refresh_canvas() {
     }
 }
 
-void InferenceWorkspace::commit_selection_scope() {
-    if (rebuilding_ || !service_ || !images_) {
-        return;
-    }
-    TaskNodeConfig& task = service_->task();
-    const QList<QListWidgetItem*> selected = images_->selectedItems();
-    const bool filtered = sample_split_filter_->currentData().toString() != "all" ||
-        !sample_search_->text().trimmed().isEmpty();
-    task.inference_use_all_images = selected.isEmpty() && !filtered;
-    task.inference_images.clear();
-    if (!selected.isEmpty()) {
-        for (QListWidgetItem* item : selected) {
-            task.inference_images.push_back(
-                item->data(Qt::UserRole).toString().toStdString());
-        }
-    } else if (filtered) {
-        for (int index = 0; index < images_->count(); ++index) {
-            QListWidgetItem* item = images_->item(index);
-            if (!item->isHidden()) {
-                task.inference_images.push_back(
-                    item->data(Qt::UserRole).toString().toStdString());
-            }
-        }
-    }
-    if (changed) {
-        changed();
-    }
-}
-
 void InferenceWorkspace::update_command_presentation() {
     if (device_type_) {
         device_type_->setEnabled(!busy_ && device_type_->count() > 0);
@@ -885,7 +860,7 @@ void InferenceWorkspace::update_command_presentation() {
             }
         }
     }
-    const bool filtered = sample_split_filter_->currentData().toString() != "all" ||
+    const bool filtered = sample_filter_->active() ||
         !sample_search_->text().trimmed().isEmpty();
     QString scope;
     QString summary;
@@ -994,8 +969,18 @@ void InferenceWorkspace::request_start() {
     request.model_id = checked.front().first;
     request.weight_id = checked.front().second;
     request.device = compute->device;
+    for (QListWidgetItem* item : images_->selectedItems()) {
+        if (!item->isHidden()) {
+            request.image_paths.insert(item->data(Qt::UserRole).toString());
+        }
+    }
+    if (request.image_paths.isEmpty()) {
+        request.image_paths = visible_paths();
+    }
+    if (request.image_paths.isEmpty()) {
+        return;
+    }
     commit_result_selection();
-    commit_selection_scope();
     commit_device();
     if (start_requested) {
         start_requested(request);
@@ -1009,7 +994,7 @@ void InferenceWorkspace::set_busy(bool busy) {
     repair_mode_->setEnabled(!busy);
     model_browser_->setEnabled(!busy);
     images_->setEnabled(!busy);
-    sample_split_filter_->setEnabled(!busy);
+    sample_filter_->setEnabled(!busy);
     sample_search_->setEnabled(!busy);
     device_type_->setEnabled(!busy_ && device_type_->count() > 0);
     device_->setEnabled(!busy_ && device_->count() > 0);

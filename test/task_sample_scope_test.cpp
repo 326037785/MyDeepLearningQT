@@ -4,6 +4,7 @@
 #include "modules/task/ui/pages/inference_workspace.h"
 
 #include <QApplication>
+#include <QAction>
 #include <QComboBox>
 #include <QElapsedTimer>
 #include <QImage>
@@ -120,10 +121,10 @@ void check_task(const std::string& kind, const QString& path, const QString& out
 
     studio::InferenceWorkspace workspace;
     workspace.set_service(&service);
-    QComboBox* filter = workspace.findChild<QComboBox*>("inferenceSampleSplitFilter");
+    QAction* filter = workspace.findChild<QAction*>("sampleSplit_test");
     QListWidget* images = workspace.findChild<QListWidget*>("inferenceImageList");
     require(filter && images, "inference scope controls are unavailable");
-    filter->setCurrentIndex(filter->findData("test"));
+    filter->trigger();
     int matching = 0;
     for (int row = 0; row < images->count(); ++row) {
         if (!images->item(row)->isHidden()) {

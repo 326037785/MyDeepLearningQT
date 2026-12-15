@@ -45,7 +45,6 @@ public:
         field->addItem(DatasetSplitView::tr("Train"), "train");
         field->addItem(DatasetSplitView::tr("Validation"), "validation");
         field->addItem(DatasetSplitView::tr("Test"), "test");
-        field->addItem(DatasetSplitView::tr("Unassigned"), "unassigned");
         auto* delegate = const_cast<AssignmentDelegate*>(this);
         connect(field, qOverload<int>(&QComboBox::activated), delegate, [delegate, field] {
             Q_EMIT delegate->commitData(field);
@@ -92,8 +91,7 @@ DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
     metrics->addWidget(metric_card(tr("TRAIN"), train_value_, this), 0, 0);
     metrics->addWidget(metric_card(tr("VALIDATION"), validation_value_, this), 0, 1);
     metrics->addWidget(metric_card(tr("TEST"), test_value_, this), 0, 2);
-    metrics->addWidget(metric_card(tr("UNASSIGNED"), unassigned_value_, this), 0, 3);
-    for (int column = 0; column < 4; ++column) metrics->setColumnStretch(column, 1);
+    for (int column = 0; column < 3; ++column) metrics->setColumnStretch(column, 1);
     root->addLayout(metrics);
 
     auto* generator = new QFrame(this);
@@ -156,6 +154,7 @@ DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
     thumbnails_ = new SampleBrowser(thumbnail_panel);
     thumbnails_->setObjectName("splitThumbnailList");
     thumbnails_->setIconSize(QSize(72, 54));
+    thumbnail_layout->addWidget(thumbnails_->filter());
     thumbnail_layout->addWidget(thumbnails_, 1);
 
     table_ = new QTableWidget(content);
@@ -215,6 +214,18 @@ DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
         if (changed) changed();
         if (status) status(tr("Manual split overrides were reset and the smart split was recalculated."));
     });
+    thumbnails_->visibility_changed = [this] {
+        const QSignalBlocker blocker(table_);
+        table_->clearSelection();
+        for (int row = 0; row < table_->rowCount(); ++row) {
+            table_->setRowHidden(row, thumbnails_->isRowHidden(row));
+        }
+        if (thumbnails_->currentRow() >= 0) {
+            table_->selectRow(thumbnails_->currentRow());
+        } else {
+            table_->setCurrentCell(-1, -1);
+        }
+    };
     thumbnails_->current_requested = [this](int row, const QString&) {
         if (row >= 0 && row < table_->rowCount()) table_->selectRow(row);
         return true;
@@ -236,6 +247,7 @@ DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
 
 void DatasetSplitView::set_service(TaskWorkspaceService* service) {
     service_ = service;
+    thumbnails_->bind_filter(service, filter_state);
     refresh_assignments(false);
 }
 
@@ -257,6 +269,7 @@ void DatasetSplitView::refresh_assignments(bool split_only) {
         refresh_stats();
         return;
     }
+    thumbnails_->filter()->refresh_classes();
     const auto split_settings = service_->binding().split_settings;
     train_percent_->setValue(split_settings.train_percent);
     validation_percent_->setValue(split_settings.validation_percent);
@@ -312,11 +325,12 @@ void DatasetSplitView::refresh_assignments(bool split_only) {
         id->setToolTip(tooltip);
         cell(1, QString::number(sample.image_paths.size()))->setToolTip(tooltip);
         cell(2, annotation_text);
-        const QString label = split_label(normalized_split(sample.split));
+        const std::string split = normalized_split(sample.split);
+        const QString label = split_label(split);
         const QString automatic = tr("Automatic · %1").arg(label);
         QTableWidgetItem* assignment = cell(3, sample.split_manual ? label : automatic);
         assignment->setData(Qt::UserRole, sample.split_manual
-            ? QString::fromStdString(normalized_split(sample.split)) : QStringLiteral("auto"));
+            ? QString::fromStdString(split == "unassigned" ? "test" : split) : QStringLiteral("auto"));
         assignment->setData(Qt::UserRole + 1, automatic);
         cell(4, sample.split_manual ? tr("Manual") : tr("Automatic"));
         ++row;
@@ -346,7 +360,6 @@ void DatasetSplitView::refresh_stats() {
                   .arg(stats.shared_validation)
             : tr("Explicit validation assignments"));
     test_value_->setText(QString::number(stats.test));
-    unassigned_value_->setText(QString::number(stats.unassigned));
 }
 
 void DatasetSplitView::apply_random_split() {

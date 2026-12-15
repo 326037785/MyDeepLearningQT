@@ -19,10 +19,7 @@ inline QString split_label(const std::string& value) {
     if (value == "validation") {
         return QObject::tr("Validation");
     }
-    if (value == "test") {
-        return QObject::tr("Test");
-    }
-    return QObject::tr("Test (default)");
+    return QObject::tr("Test");
 }
 
 inline QString annotation_label(const TaskSampleBinding& sample) {

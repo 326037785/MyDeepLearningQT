@@ -14,7 +14,7 @@ public:
     ~WorkflowModule() override;
     void mount(QToolBar& toolbar, QMenu& edit_menu, QMenu& view_menu);
     void bindActiveWorkflow();
-    void unbindWorkflowViews();
+    void unbindWorkflowViews(bool closing_project = false);
     void showWorkflowWorkspace();
     void openNodeWorkspace(int node_id);
     void refreshProjectUi();

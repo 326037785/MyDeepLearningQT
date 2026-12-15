@@ -173,6 +173,7 @@ private:
 
 class SegmentationAnnotationWidget final : public QWidget {
 public:
+    SampleBrowser* browser() const { return images_; }
     RoiEditor* roi_editor = nullptr;
     explicit SegmentationAnnotationWidget(QWidget* parent = nullptr, QTabWidget* inspector = nullptr);
 

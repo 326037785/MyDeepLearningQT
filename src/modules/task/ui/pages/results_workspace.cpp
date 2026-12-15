@@ -1,5 +1,6 @@
 #include "modules/task/presentation/results/detection_result_presentation.h"
 #include "modules/task/ui/pages/results_workspace.h"
+#include "modules/task/ui/pages/inference_workspace.h"
 
 #include "common/ui/ui_metrics.h"
 #include "modules/task/application/annotation/classification_annotation_state.h"
@@ -392,7 +393,8 @@ void ResultsWorkspace::refresh_selected_result() {
 
     const bool classification = service_->task().task == "cls";
     if (classification) {
-        const jocelin::result::cls::ClsScopeMetrics& metrics = result_set->aggregate_metrics;
+        const QSet<QString> paths = inference ? inference->visible_paths() : QSet<QString>{};
+        const auto metrics = service_->classification_metrics(*result_set, inference ? &paths : nullptr);
         const jocelin::metric::MetricResult benchmark = metrics.benchmark();
         benchmark_label_->setText(QString::fromStdString(benchmark.metric_name));
         benchmark_->setText(metric_text(metrics.available, benchmark.primary_value));

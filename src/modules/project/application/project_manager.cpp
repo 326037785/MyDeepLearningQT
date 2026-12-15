@@ -710,6 +710,47 @@ void ProjectManager::commit_inference_result(int node_id, const QString& model_i
         final.toStdString());
     service.task().inference_output_directory = final.toStdString();
     validate_inference_results(candidate, active_workflow().id, root_directory_);
+    // Publishing swaps the whole branch. Stage retained artifacts before the swap.
+    const auto retain = [&final, &staging](const std::string& path) {
+        if (path.empty()) {
+            return;
+        }
+        const QString source = QString::fromStdString(path);
+        const QString destination = QDir(staging).filePath(QDir(final).relativeFilePath(source));
+        if (!QFileInfo::exists(destination) &&
+            (!QDir().mkpath(QFileInfo(destination).absolutePath()) || !QFile::copy(source, destination))) {
+            throw std::runtime_error("cannot retain inference artifact: " + path);
+        }
+    };
+    for (const InferenceResultSet& branch : service.task().runtime.results) {
+        if (branch.model_id != model_id.toStdString() || branch.weight_id != weight_id.toStdString()) {
+            continue;
+        }
+        for (const ResultReference& entry : branch.samples) {
+            std::visit([&retain](const auto& value) {
+                using Result = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
+                    retain(value.metadata_path);
+                    retain(value.mask_path);
+                    retain(value.visualization_path);
+                    // SG metadata may also reference optional outputs beyond the preview.
+                    const QString mask = QString::fromStdString(value.mask_path);
+                    const QString suffix = QStringLiteral("_mask.png");
+                    if (mask.endsWith(suffix)) {
+                        const QString stem = mask.chopped(suffix.size());
+                        for (const QString& extra : {QStringLiteral("_heatmap.png"), QStringLiteral("_overlay.png")}) {
+                            if (QFileInfo::exists(stem + extra)) {
+                                retain((stem + extra).toStdString());
+                            }
+                        }
+                    }
+                } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
+                    retain(value.metadata_path);
+                    retain(value.heatmap_path);
+                }
+            }, entry.result);
+        }
+    }
     const auto serialized = serialize_workflow(portable_graph(candidate, root_directory_), active_workflow().document.positions);
     const auto relative = inference_result_directory(node_id, model_id.toStdString(), weight_id.toStdString()) + "/result.json";
     const auto asset = std::find_if(serialized.inference_assets.begin(), serialized.inference_assets.end(),

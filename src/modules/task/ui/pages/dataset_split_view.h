@@ -1,5 +1,7 @@
 #pragma once
 
+#include "modules/task/ui/samples/sample_filter.h"
+
 #include <QWidget>
 
 #include <functional>
@@ -16,6 +18,7 @@ class TaskWorkspaceService;
 class DatasetSplitView final : public QWidget {
 public:
     explicit DatasetSplitView(QWidget* parent = nullptr);
+    SampleFilterState* filter_state = nullptr;
     void set_service(TaskWorkspaceService* service);
     void refresh();
     void apply_random_split();
@@ -35,7 +38,6 @@ private:
     QLabel* train_value_ = nullptr;
     QLabel* validation_value_ = nullptr;
     QLabel* test_value_ = nullptr;
-    QLabel* unassigned_value_ = nullptr;
     QLabel* warning_ = nullptr;
     bool rebuilding_ = false;
 };

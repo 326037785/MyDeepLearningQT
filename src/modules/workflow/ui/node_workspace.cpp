@@ -119,6 +119,9 @@ bool NodeWorkspace::has_current_node(NodeKind kind) const {
 }
 
 void NodeWorkspace::rebuild() {
+    if (task_workspace_) {
+        filters_[filter_key_] = task_workspace_->filters;
+    }
     task_workspace_ = nullptr;
     if (page_) {
         content_->removeWidget(page_);
@@ -337,6 +340,8 @@ QWidget* NodeWorkspace::task_page() {
     task_workspace_->clear_models_requested = [this](int node_id) {
         if (clear_models_requested) clear_models_requested(node_id);
     };
+    filter_key_ = {workflow_id, node_id_};
+    task_workspace_->filters = filters_[filter_key_];
     task_workspace_->bind(
         graph_, node_id_);
     task_workspace_->set_runtime_busy(runtime_busy_);

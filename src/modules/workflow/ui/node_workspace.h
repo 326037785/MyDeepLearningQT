@@ -1,5 +1,7 @@
 #pragma once
 
+#include "modules/task/ui/samples/sample_filter.h"
+
 #include "modules/task/application/model_weight_selection.h"
 #include "modules/workflow/model/workflow.h"
 
@@ -34,6 +36,8 @@ public:
         const QString& dataset_directory);
     void refresh_models();
     void clear_node();
+    QString workflow_id;
+    void clear_filters() { filters_.clear(); }
     bool confirm_annotation_transition();
     void show_inference();
     void set_runtime_busy(bool busy);
@@ -73,6 +77,8 @@ public:
     std::function<void(const QString&)> status;
 
 private:
+    std::map<std::pair<QString, int>, TaskSampleFilters> filters_;
+    std::pair<QString, int> filter_key_;
     void rebuild();
     QWidget* dataset_page();
     QWidget* task_page();

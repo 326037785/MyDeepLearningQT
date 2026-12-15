@@ -46,6 +46,7 @@ private:
 
 class ClassificationAnnotationWidget final : public QWidget {
 public:
+    SampleBrowser* browser() const { return images_; }
     RoiEditor* roi_editor = nullptr;
     explicit ClassificationAnnotationWidget(QWidget* parent = nullptr, QTabWidget* inspector = nullptr);
 

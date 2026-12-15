@@ -8,6 +8,7 @@
 #include <training/training_service.h>
 
 #include <QString>
+#include <QSet>
 #include <QImage>
 
 #include <array>
@@ -76,6 +77,8 @@ public:
     const QString& selected_model_id() const { return selected_model_id_; }
     const QString& selected_weight_id() const { return selected_weight_id_; }
     const InferenceResultSet* selected_inference_result() const;
+    jocelin::result::cls::ClsScopeMetrics classification_metrics(
+        const InferenceResultSet& results, const QSet<QString>* paths = nullptr) const;
     TaskDatasetBinding& binding();
     const TaskDatasetBinding& binding() const;
     const DatasetConfig& source_dataset() const;
@@ -127,7 +130,8 @@ public:
         const jocelin::config::Device& device,
         const jocelin::model::ModelEntry& model,
         const jocelin::model::ModelWeight& weight,
-        const std::string& output_directory = {}) const;
+        const std::string& output_directory = {},
+        const QSet<QString>& image_paths = {}) const;
 
     void record_training_started(const std::string& model_id);
     void record_inference_started();

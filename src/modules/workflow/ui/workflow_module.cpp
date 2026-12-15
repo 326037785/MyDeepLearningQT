@@ -516,9 +516,14 @@ void WorkflowModule::bindActiveWorkflow() {
     refreshValidation();
 }
 
-void WorkflowModule::unbindWorkflowViews() {
+void WorkflowModule::unbindWorkflowViews(bool closing_project) {
     if (scene_) scene_->set_model(nullptr, nullptr);
-    if (node_workspace_) node_workspace_->clear_node();
+    if (node_workspace_) {
+        node_workspace_->clear_node();
+        if (closing_project) {
+            node_workspace_->clear_filters();
+        }
+    }
     if (property_editor_) property_editor_->show_workflow();
 }
 
@@ -808,6 +813,7 @@ void WorkflowModule::openNodeWorkspace(int node_id) {
     }
     const QString dataset = graph().node(node_id).kind == NodeKind::TaskConfig
         ? connectedDatasetDirectory(node_id) : QString{};
+    node_workspace_->workflow_id = project_.active_workflow().id;
     node_workspace_->edit_node(&graph(), node_id, dataset);
     shell_.show_task(node_workspace_);
     run_action_->setVisible(false);

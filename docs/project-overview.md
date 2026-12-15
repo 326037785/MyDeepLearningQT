@@ -119,7 +119,13 @@ Inference saves ordinary Project state before execution. The worker writes new a
 
 On success, Qt prepares result.json and relocates artifact paths to the final branch. It publishes the branch and Workflow reference using a temporary backup for rollback. Memory changes after commit. Inference or commit failure preserves the valid result and its files. Temporary output and backup directories serve only this replacement operation.
 
-Rerunning a branch replaces only its latest result. Other models, branches and Nodes keep their results.
+Each branch retains the latest result for each source sample and image path. Subset inference replaces the records and artifacts for the images in that run. Other images keep their existing results.
+
+### Sample filters
+
+Annotation, Split and Inference each keep their own filter for each TaskNode until the project closes. A sample must match every active dimension. Within a dimension any selected value matches. Class matching uses ground truth and excludes SG background. Split filters affect browsing only. Smart split, reset and split counts remain global.
+
+Inference combines the filters with text search. Selecting no images runs the visible collection. Results computes classification metrics from visible images with valid labels and results across the complete model class space. Detection keeps the latest run metrics and segmentation keeps per-image metrics.
 
 ## Persistence
 
@@ -184,6 +190,6 @@ Studio records one diagnostic for the model, run and activity log.
 
 ## Sample scope at the Core boundary
 
-Only selected, annotated Train and Validation samples enter a Core training request. Test and Unassigned samples are inference-only; Unassigned means Test by default without rewriting the persisted assignment or its manual/automatic provenance. Derived validation copies only eligible Train samples. Prediction can use samples from any split and does not require annotation. The inference Test filter includes Unassigned; the separate Unassigned filter narrows that subset.
+Only selected, annotated Train and Validation samples enter a Core training request. Studio treats Unassigned samples as Test without changing their stored split or manual flag. They remain eligible for automatic splitting. Test samples are excluded from training. Derived validation copies only eligible Train samples. Prediction can use samples from any split and does not require annotation.
 
 OD keeps the current Core constraints: one image per sample, a Validation set containing ground-truth boxes, and explicitly reviewed empty targets. These constraints do not change the shared selection or split rules.

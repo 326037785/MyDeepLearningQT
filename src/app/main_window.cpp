@@ -115,7 +115,7 @@ void MainWindow::buildUi() {
     project_module_->confirm_annotation_transition = [this] {
         return workflow_->node_workspace().confirm_annotation_transition();
     };
-    project_module_->before_switch = [this] { workflow_->unbindWorkflowViews(); };
+    project_module_->before_switch = [this] { workflow_->unbindWorkflowViews(true); };
     project_module_->after_switch = [this] { workflow_->bindActiveWorkflow(); };
     project_module_->show_workflow = [this] { workflow_->showWorkflowWorkspace(); };
     project_module_->changed = [this] { workflow_->refreshProjectUi(); };

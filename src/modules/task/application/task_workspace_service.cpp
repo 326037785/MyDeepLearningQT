@@ -464,10 +464,13 @@ TaskSplitStats TaskWorkspaceService::split_stats() const {
     for (const auto& sample : binding().samples) {
         if (!sample.selected) continue;
         const std::string split = normalized_split(sample.split);
-        if (split == "train") ++stats.train;
-        else if (split == "validation") ++stats.validation;
-        else if (split == "test") ++stats.test;
-        else ++stats.unassigned;
+        if (split == "train") {
+            ++stats.train;
+        } else if (split == "validation") {
+            ++stats.validation;
+        } else {
+            ++stats.test;
+        }
     }
     if (stats.validation == 0 && stats.train > 0) {
         stats.derived_validation = stats.train == 1
@@ -926,11 +929,7 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
             continue;
         }
         const std::string split = normalized_split(sample_binding.split);
-        // Patch training builds its own window split from every source image;
-        // only an explicit Test assignment stays out of training.
-        if (patch_mode) {
-            if (split == "test") continue;
-        } else if (split != "train" && split != "validation") {
+        if (split != "train" && split != "validation") {
             continue;
         }
         if (!sample_binding.quality_issues.empty()) {
@@ -942,10 +941,8 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
         sample.sample_id = sample_binding.sample_id;
         if (split == "validation") {
             sample.split = jocelin::meta::AiMetaData::Split::Validation;
-        } else if (split == "train" || !patch_mode) {
-            sample.split = jocelin::meta::AiMetaData::Split::Train;
         } else {
-            sample.split = jocelin::meta::AiMetaData::Split::Unassigned;
+            sample.split = jocelin::meta::AiMetaData::Split::Train;
         }
         sample.image_paths = sample_binding.image_paths;
         // Core uses the first input as the sample's spatial reference.
@@ -1120,7 +1117,8 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
 InferenceInputs TaskWorkspaceService::build_inference_request(
     const jocelin::config::Device& device,
     const jocelin::model::ModelEntry& model,
-    const jocelin::model::ModelWeight& weight, const std::string& output_directory) const
+    const jocelin::model::ModelWeight& weight, const std::string& output_directory,
+    const QSet<QString>& image_paths) const
 {
     const auto& config = task();
     const jocelin::config::ToolType task_type = jocelin::config::tool_type_from_string(config.task);
@@ -1172,8 +1170,10 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
         for (size_t i = 0; i < sample.image_paths.size(); ++i) {
             const std::string& image = sample.image_paths[i];
             const auto name = QFileInfo(QString::fromStdString(image)).fileName().toStdString();
-            if (config.inference_use_all_images || requested.count(image) != 0 ||
-                requested.count(name) != 0) {
+            const bool include = image_paths.isEmpty()
+                ? config.inference_use_all_images || requested.count(image) != 0 || requested.count(name) != 0
+                : image_paths.contains(QString::fromStdString(image));
+            if (include) {
                 images.push_back(image);
                 targets.push_back(target);
                 const QRect roi = sample.image_roi(i);
@@ -1258,6 +1258,36 @@ void TaskWorkspaceService::record_inference_started() {
     task().runtime.inference_status = "running";
 }
 
+jocelin::result::cls::ClsScopeMetrics TaskWorkspaceService::classification_metrics(
+    const InferenceResultSet& results, const QSet<QString>* paths) const {
+    const auto* model = find_model(QString::fromStdString(results.model_id));
+    if (!model || !inference_class_space_matches(*model)) {
+        return {};
+    }
+    const auto labels = class_permutation(training_classes(), model->classes);
+    QHash<QString, int> targets;
+    for (const TaskSampleBinding& sample : binding().samples) {
+        if (sample.selected && sample.annotation_state == "annotated" && sample.class_label >= 0 &&
+            sample.class_label < static_cast<int>(labels->size())) {
+            targets.insert(QString::fromStdString(sample.sample_id), labels->at(sample.class_label));
+        }
+    }
+    const int count = static_cast<int>(model->classes.size());
+    std::vector<int> predictions;
+    std::vector<int> truth;
+    for (const ResultReference& entry : results.samples) {
+        const auto* value = std::get_if<jocelin::result::cls::ClsResult>(&entry.result);
+        const int target = targets.value(QString::fromStdString(entry.source_sample_id), -1);
+        if (target < 0 || !value || value->predicted_class < -1 || value->predicted_class >= count ||
+            (paths && !paths->contains(QString::fromStdString(value->image_path)))) {
+            continue;
+        }
+        predictions.push_back(value->predicted_class);
+        truth.push_back(target);
+    }
+    return jocelin::result::cls::evaluate_scope(predictions, truth, count);
+}
+
 void TaskWorkspaceService::record_inference_result(
     jocelin::inference::InferenceReport report,
     const std::string& model_id,
@@ -1317,6 +1347,31 @@ void TaskWorkspaceService::record_inference_result(
         }
     }, report);
 
+    // A sample may have several input images. Replace only the images in this run.
+    const auto image_key = [](const ResultReference& entry) {
+        return std::visit([](const auto& value) {
+            return QFileInfo(QString::fromStdString(value.image_path)).absoluteFilePath();
+        }, entry.result);
+    };
+    QSet<QString> updated;
+    for (const ResultReference& entry : set.samples) {
+        updated.insert(image_key(entry));
+    }
+    for (const InferenceResultSet& existing : runtime.results) {
+        if (existing.model_id != model_id || existing.weight_id != weight_id) {
+            continue;
+        }
+        for (const ResultReference& entry : existing.samples) {
+            const QString path = image_key(entry);
+            const TaskSampleBinding* sample = samples_by_path.value(path, nullptr);
+            if (sample && sample->sample_id == entry.source_sample_id && !updated.contains(path)) {
+                set.samples.push_back(entry);
+            }
+        }
+    }
+    if (task().task == "cls") {
+        set.aggregate_metrics = classification_metrics(set);
+    }
     runtime.results.erase(
         std::remove_if(
             runtime.results.begin(), runtime.results.end(),

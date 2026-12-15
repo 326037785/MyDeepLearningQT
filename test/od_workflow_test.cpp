@@ -232,8 +232,8 @@ int main(int argc, char** argv) try {
     control<QPushButton>(window, "workspaceStep5Button")->click();
     QComboBox* device = control<QComboBox>(window, "inferenceDeviceType");
     device->setCurrentIndex(device->findData("cpu"));
-    QComboBox* scope = control<QComboBox>(window, "inferenceSampleSplitFilter");
-    scope->setCurrentIndex(scope->findData("validation"));
+    QWidget* scope = control<QWidget>(window, "inferenceSampleFilter");
+    control<QAction>(*scope, "sampleSplit_validation")->trigger();
     QWidget* browser = control<QWidget>(window, "inferenceProjectModelBrowser");
     QTreeWidget* rows = control<QTreeWidget>(*browser, "projectModelBrowserList");
     require(rows->topLevelItemCount() == 1, "OD model did not reach the Inference ModelList");

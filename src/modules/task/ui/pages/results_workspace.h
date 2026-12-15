@@ -14,6 +14,7 @@ class QTableWidget;
 
 namespace studio {
 
+class InferenceWorkspace;
 class ClassificationCanvas;
 class ImageResultCanvas;
 class ProjectModelBrowser;
@@ -24,6 +25,7 @@ struct InferenceResultSet;
 class ResultsWorkspace final : public QWidget {
 public:
     explicit ResultsWorkspace(QWidget* parent = nullptr);
+    InferenceWorkspace* inference = nullptr;
     void set_service(TaskWorkspaceService* service);
     void set_models(const std::vector<jocelin::model::ModelEntry>& models);
     void refresh();

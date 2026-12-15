@@ -69,8 +69,8 @@ The annotation save preference applies across tasks. See
 [UI component boundaries](docs/annotation-tool-layering.md).
 
 Only selected, annotated Train and Validation samples enter Core training
-requests. Test and Unassigned samples are inference-only; Unassigned means Test
-by default. Prediction may use any split without requiring annotation.
+requests. Samples default to Test and stay out of training until reassigned.
+Prediction may use any split without requiring annotation.
 
 ## Binding and result ownership
 

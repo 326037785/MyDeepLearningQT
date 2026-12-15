@@ -1429,6 +1429,7 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     images_ = new SampleBrowser(samples_panel);
     images_->setIconSize(QSize(56, 42));
     images_->setObjectName("annotationImageList");
+    samples_layout->addWidget(images_->filter());
     samples_layout->addWidget(images_, 1);
 
     auto* viewport_panel = new QFrame(content);
@@ -1554,12 +1555,8 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     connect(toggle_classes, &QToolButton::toggled, this, [this](bool shown) {
         set_side_panel_width(2, shown, 360);
     });
-    connect(previous, &QToolButton::clicked, this, [this] { if (current_index_ > 0 && confirm_transition()) load_index(current_index_ - 1); });
-    connect(next, &QToolButton::clicked, this, [this] {
-        if (current_index_ + 1 < static_cast<int>(sample_bindings_.size()) && confirm_transition()) {
-            load_index(current_index_ + 1);
-        }
-    });
+    connect(previous, &QToolButton::clicked, this, [this] { images_->move_visible(-1); });
+    connect(next, &QToolButton::clicked, this, [this] { images_->move_visible(1); });
     auto select_tool = [this](AnnotationTool tool) {
         canvas_->set_tool(tool);
         canvas_->setFocus(Qt::ShortcutFocusReason);
@@ -1948,7 +1945,17 @@ bool SegmentationAnnotationWidget::confirm_transition() {
 }
 
 void SegmentationAnnotationWidget::load_index(int index) {
-    if (index < 0 || index >= static_cast<int>(sample_bindings_.size())) {
+    if (index < 0) {
+        current_index_ = -1;
+        canvas_->clear();
+        roi_editor->set_sample({}, {});
+        context_->clear();
+        context_->setToolTip({});
+        state_->setText(tr("No matching samples"));
+        refresh_inference_layers();
+        return;
+    }
+    if (index >= static_cast<int>(sample_bindings_.size())) {
         return;
     }
     const TaskSampleBinding& sample = sample_bindings_[static_cast<size_t>(index)];

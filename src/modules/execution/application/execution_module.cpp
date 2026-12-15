@@ -907,8 +907,14 @@ void ExecutionModule::start_inference(
         active_inference_model_id_ = model_id;
         active_inference_weight_id_ = launch.weight_id;
         active_inference_staging_ = project_.prepare_inference_directory(node_id, model_id, launch.weight_id);
+        // Separate batches even when Core reuses a result filename for a new subset.
+        const QString batch = QDir(active_inference_staging_).filePath(
+            QFileInfo(active_inference_staging_).fileName().right(36));
+        if (!QDir().mkpath(batch)) {
+            throw std::runtime_error("cannot create inference batch directory");
+        }
         auto request = service.build_inference_request(
-            launch.device, *model, *inference_weight, active_inference_staging_.toStdString());
+            launch.device, *model, *inference_weight, batch.toStdString(), launch.image_paths);
         service.record_inference_started();
         editing_changed(false);
         workspace_.setEnabled(true);

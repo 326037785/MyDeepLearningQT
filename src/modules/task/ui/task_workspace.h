@@ -1,5 +1,7 @@
 #pragma once
 
+#include "modules/task/ui/samples/sample_filter.h"
+
 #include "modules/task/application/model_weight_selection.h"
 #include "modules/task/application/task_workspace_service.h"
 
@@ -21,6 +23,7 @@ namespace studio {
 
 struct TrainingProgress;
 
+class SampleBrowser;
 class ClassificationAnnotationWidget;
 class DetectionAnnotationWidget;
 class DatasetSelectionView;
@@ -36,6 +39,7 @@ struct InferenceLaunchRequest;
 
 class TaskWorkspace final : public QWidget {
 public:
+    TaskSampleFilters filters;
     enum class Step { Data = 0, Annotation, Split, Training, Inference, Results };
 
     explicit TaskWorkspace(QWidget* parent = nullptr);
@@ -76,6 +80,7 @@ public:
     std::function<void(const QString&)> status;
 
 private:
+    SampleBrowser* annotation_browser_ = nullptr;
     QWidget* build_annotation_page();
     void build_segmentation_classes();
     void refresh_segmentation_classes(const std::string& class_id);

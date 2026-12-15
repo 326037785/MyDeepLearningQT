@@ -54,6 +54,22 @@ inline QImage prediction_overlay_from_result(
             }
         }
     }
+    // Presentation-only hatching; preserve the foreground alpha and class hue.
+    constexpr int hatch_spacing = 8;
+    for (int y = 0; y < overlay.height(); ++y) {
+        QRgb* pixels = reinterpret_cast<QRgb*>(overlay.scanLine(y));
+        for (int x = (hatch_spacing - y % hatch_spacing) % hatch_spacing;
+             x < overlay.width(); x += hatch_spacing) {
+            const QRgb pixel = pixels[x];
+            if (qAlpha(pixel) == 0) {
+                continue;
+            }
+            pixels[x] = qRgba(qRed(pixel) + (255 - qRed(pixel)) / 2,
+                              qGreen(pixel) + (255 - qGreen(pixel)) / 2,
+                              qBlue(pixel) + (255 - qBlue(pixel)) / 2,
+                              qAlpha(pixel));
+        }
+    }
     return overlay;
 }
 

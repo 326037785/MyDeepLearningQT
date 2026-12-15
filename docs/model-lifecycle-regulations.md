@@ -177,7 +177,7 @@ Qt 在构建推理请求时按 Core 的有效窗口尺寸换算参数。现场�
 
 ## 4. 单个 branch 的替换
 
-再次推理只更新所选 model_id + weight_id 的 latest result。
+再次推理只更新所选 model_id + weight_id 下本次处理的图片。按样本 ID 和图片路径保留每张图片的最新结果，提交时一并保留其余图片的结果文件。筛选条件只保存在当前项目会话的页面中。
 
 ```text
 保存普通 Project 状态
@@ -243,7 +243,7 @@ Rebind validation 只判断绑定是否相同。文件缺失、损坏输入和�
 
 ## 8. 删除和替换 DataNode
 
-追加 Dataset 图片时，新图片排在现有 inventory 末尾，保留已有 sample 的元信息、标注、划分和推理结果；新增 sample 使用默认元信息（Unassigned，未标注），不触发自动重新划分。划分由用户主动执行。
+追加 Dataset 图片时，新图片排在现有 inventory 末尾，保留已有 sample 的元信息、标注、划分和推理结果；新增 sample 使用默认元信息（Unassigned，界面按 Test 展示，未标注），不触发自动重新划分。划分由用户主动执行。
 
 删除和替换操作只影响当前 edge 连接的 TaskNode。
 

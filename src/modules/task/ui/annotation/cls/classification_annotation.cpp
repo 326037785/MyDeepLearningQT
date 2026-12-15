@@ -196,6 +196,7 @@ ClassificationAnnotationWidget::ClassificationAnnotationWidget(QWidget* parent, 
     images_->setContextMenuPolicy(Qt::CustomContextMenu);
     images_layout->addWidget(images_title_);
     images_layout->addWidget(images_hint);
+    images_layout->addWidget(images_->filter());
     images_layout->addWidget(images_, 1);
 
     auto* preview_panel = new QFrame(splitter);
@@ -439,7 +440,17 @@ void ClassificationAnnotationWidget::resizeEvent(QResizeEvent* event) {
 }
 
 void ClassificationAnnotationWidget::load_row(int row) {
-    if (row < 0 || row >= image_paths_.size()) return;
+    if (row < 0 || row >= image_paths_.size()) {
+        current_row_ = -1;
+        current_image_ = {};
+        context_->clear();
+        context_->setToolTip({});
+        roi_editor->set_sample({}, {});
+        refresh_inference_result();
+        assign_->setEnabled(false);
+        preview_->setText(tr("No matching samples"));
+        return;
+    }
     current_row_ = row;
     current_image_ = QImage(image_paths_[row]);
     const QSize dimensions = current_image_.size();
@@ -623,6 +634,9 @@ void ClassificationAnnotationWidget::assign_selected(int class_index) {
     std::vector<std::string> sample_ids;
     sample_ids.reserve(static_cast<size_t>(selected.size()));
     for (QListWidgetItem* item : selected) {
+        if (item->isHidden()) {
+            continue;
+        }
         const int row = images_->row(item);
         class_labels_[row] = class_index;
         sample_ids.push_back(sample_bindings_[static_cast<size_t>(row)].sample_id);

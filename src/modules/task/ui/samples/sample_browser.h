@@ -1,5 +1,7 @@
 #pragma once
 
+#include "modules/task/ui/samples/sample_filter.h"
+
 #include <QAbstractItemView>
 #include <QListWidget>
 #include <QMenu>
@@ -23,6 +25,13 @@ struct SampleBrowserEntry {
 class SampleBrowser final : public QListWidget {
 public:
     explicit SampleBrowser(QWidget* parent = nullptr);
+
+    SampleFilter* filter() const { return filter_; }
+    void bind_filter(TaskWorkspaceService* service, SampleFilterState* state);
+    void apply_filter(bool notify = true);
+    int adjacent_row(int direction) const;
+    void move_visible(int direction);
+    std::function<void()> visibility_changed;
 
     void set_entries(const std::vector<SampleBrowserEntry>& entries);
 
@@ -51,6 +60,8 @@ public:
 private:
     void set_current_row_silently(int row);
 
+    SampleFilter* filter_;
+    TaskWorkspaceService* service_ = nullptr;
     bool changing_current_ = false;
     int accepted_row_ = -1;
 };

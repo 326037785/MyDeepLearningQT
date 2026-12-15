@@ -100,6 +100,7 @@ DetectionAnnotationWidget::DetectionAnnotationWidget(QTabWidget* inspector, QWid
     samples_->setAccessibleName(tr("Samples"));
     samples_->setIconSize(QSize(56, 42));
     samples_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    samples_layout->addWidget(samples_->filter());
     samples_layout->addWidget(samples_, 1);
 
     QFrame* center = new QFrame(splitter);
@@ -219,8 +220,8 @@ DetectionAnnotationWidget::DetectionAnnotationWidget(QTabWidget* inspector, QWid
     connect(zoom_out, &QToolButton::clicked, this, [this] {
         canvas_->zoom_at(canvas_->rect().center(), 1.0 / 1.2);
     });
-    connect(previous_, &QToolButton::clicked, this, [this] { samples_->setCurrentRow(samples_->currentRow() - 1); });
-    connect(next_, &QToolButton::clicked, this, [this] { samples_->setCurrentRow(samples_->currentRow() + 1); });
+    connect(previous_, &QToolButton::clicked, this, [this] { samples_->move_visible(-1); });
+    connect(next_, &QToolButton::clicked, this, [this] { samples_->move_visible(1); });
     connect(save, &QToolButton::clicked, this, [this] { save_current(); });
 
     QUndoStack* history = &canvas_->history;
@@ -255,6 +256,10 @@ DetectionAnnotationWidget::DetectionAnnotationWidget(QTabWidget* inspector, QWid
     shortcut(QKeySequence::Redo, [redo] { redo->click(); });
     shortcut(QKeySequence(Qt::Key_Escape), [this] { canvas_->cancel_edit(); });
 
+    samples_->visibility_changed = [this] {
+        previous_->setEnabled(samples_->adjacent_row(-1) >= 0);
+        next_->setEnabled(samples_->adjacent_row(1) >= 0);
+    };
     samples_->current_requested = [this](int index, const QString&) {
         if (index == current_index_) {
             return true;
@@ -357,8 +362,7 @@ void DetectionAnnotationWidget::set_service(TaskWorkspaceService* service) {
 
 void DetectionAnnotationWidget::load_sample(int index) {
     current_index_ = index;
-    previous_->setEnabled(samples_->currentRow() > 0);
-    next_->setEnabled(samples_->currentRow() >= 0 && samples_->currentRow() + 1 < samples_->count());
+    samples_->visibility_changed();
     if (index < 0) {
         current_sample_id_.clear();
         sample_context_->clear();

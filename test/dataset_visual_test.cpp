@@ -1,4 +1,5 @@
 #include "modules/task/ui/annotation/cls/classification_annotation.h"
+#include "modules/task/ui/samples/sample_browser.h"
 #include "modules/task/ui/annotation/sg/annotation_region_edit_service.h"
 #include "modules/workflow/ui/dataset/dataset_import_dialog.h"
 #include "modules/workflow/application/dataset_import_service.h"
@@ -331,7 +332,12 @@ int main(int argc, char** argv) {
     annotation_sample.annotation_state = "annotated";
     studio::SegmentationAnnotationWidget annotation;
     annotation.resize(1000, 600);
-    annotation.set_task_dataset({annotation_sample});
+    studio::TaskSampleBinding outside_scope;
+    outside_scope.sample_id = "outside-scope";
+    outside_scope.image_paths = {directory.filePath("val.png").toStdString()};
+    outside_scope.selected = true;
+    annotation.set_task_dataset({annotation_sample, outside_scope});
+    annotation.browser()->setCurrentRow(1);
     studio::InferenceResultSet segmentation_results;
     jocelin::result::sg::SgResult prediction;
     prediction.image_path = annotation_sample.image_paths.front();
@@ -398,7 +404,7 @@ int main(int argc, char** argv) {
     auto* canvas = annotation.findChild<studio::MaskCanvas*>("segmentationMaskCanvas");
     auto* annotation_list = annotation.findChild<QListWidget*>("annotationImageList");
     auto* annotation_quality = annotation.findChild<QLabel*>("annotationQualitySummary");
-    if (!canvas || !annotation_list || annotation_list->count() != 1) {
+    if (!canvas || !annotation_list || annotation_list->count() != 2) {
         return 11;
     }
     QElapsedTimer thumbnail_wait;
@@ -416,6 +422,10 @@ int main(int argc, char** argv) {
     auto* prediction_layer = annotation.findChild<QCheckBox*>("predictionLayerCheck");
     auto* heatmap_layer = annotation.findChild<QCheckBox*>("heatmapLayerCheck");
     auto* mask_layer = annotation.findChild<QCheckBox*>("maskLayerCheck");
+    if (!heatmap_layer || heatmap_layer->isEnabled()) {
+        return 87;
+    }
+    annotation_list->setCurrentRow(0);
     if (!prediction_layer || !prediction_layer->isEnabled() || !heatmap_layer ||
         !heatmap_layer->isEnabled() || !mask_layer || mask_layer->isEnabled())
         return 87;

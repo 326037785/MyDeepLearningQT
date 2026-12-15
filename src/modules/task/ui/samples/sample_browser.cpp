@@ -3,11 +3,15 @@
 
 #include "modules/task/ui/samples/thumbnail_loader.h"
 #include <QSignalBlocker>
+#include "modules/task/presentation/sample_presentation.h"
+#include "modules/task/application/task_workspace_service.h"
 #include <algorithm>
 
 namespace studio {
 
 SampleBrowser::SampleBrowser(QWidget* parent) : QListWidget(parent) {
+    filter_ = new SampleFilter(parent);
+    filter_->changed = [this] { apply_filter(); };
     attach_thumbnails(this, Qt::UserRole + 3);
     setTextElideMode(Qt::ElideMiddle);
     setUniformItemSizes(true);
@@ -49,6 +53,72 @@ SampleBrowser::SampleBrowser(QWidget* parent) : QListWidget(parent) {
     });
 }
 
+void SampleBrowser::bind_filter(TaskWorkspaceService* service, SampleFilterState* state) {
+    service_ = service;
+    filter_->bind(service, state);
+}
+
+int SampleBrowser::adjacent_row(int direction) const {
+    for (int i = currentRow() + direction; i >= 0 && i < count(); i += direction) {
+        if (!isRowHidden(i)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void SampleBrowser::move_visible(int direction) {
+    const int row = adjacent_row(direction);
+    if (row >= 0) {
+        setCurrentRow(row);
+    }
+}
+
+void SampleBrowser::apply_filter(bool notify) {
+    if (!service_ || service_->source_node_id() == 0) {
+        return;
+    }
+    const QSignalBlocker blocker(this);
+    const int previous = currentRow();
+    QHash<QString, const TaskSampleBinding*> samples;
+    for (const TaskSampleBinding& sample : service_->binding().samples) {
+        samples.insert(QString::fromStdString(sample.sample_id), &sample);
+    }
+    for (int i = 0; i < count(); ++i) {
+        QListWidgetItem* entry = item(i);
+        const TaskSampleBinding* sample = samples.value(entry->data(Qt::UserRole).toString(), nullptr);
+        const bool hidden = !sample || !filter_->matches(*sample);
+        if (sample) {
+            const QString old_split = entry->data(Qt::UserRole + 4).toString();
+            const QString split = split_label(sample->split);
+            if (!old_split.isEmpty() && old_split != split && entry->text().endsWith(old_split)) {
+                entry->setText(entry->text().chopped(old_split.size()) + split);
+                entry->setData(Qt::UserRole + 4, split);
+            }
+        }
+        if (hidden && entry->isSelected()) {
+            entry->setSelected(false);
+        }
+        if (entry->isHidden() != hidden) {
+            entry->setHidden(hidden);
+        }
+    }
+    if (previous < 0 || isRowHidden(previous)) {
+        int next = adjacent_row(1);
+        if (next < 0) {
+            next = adjacent_row(-1);
+        }
+        setCurrentRow(next, selectedItems().isEmpty() ? QItemSelectionModel::ClearAndSelect : QItemSelectionModel::NoUpdate);
+        accepted_row_ = next;
+        if (notify && current_requested && previous != next) {
+            current_requested(current_source_index(), current_sample_id());
+        }
+    }
+    if (visibility_changed) {
+        visibility_changed();
+    }
+}
+
 void SampleBrowser::set_entries(const std::vector<SampleBrowserEntry>& entries) {
     const QString previous = current_sample_id();
     QStringList ids;
@@ -75,6 +145,7 @@ void SampleBrowser::set_entries(const std::vector<SampleBrowserEntry>& entries) 
             item->setIcon(QIcon());
         }
         item->setData(Qt::UserRole + 1, entry.source_index);
+        item->setData(Qt::UserRole + 4, entry.split_state);
         item->setToolTip(entry.tooltip);
         item->setSizeHint(QSize(0, 64));
         item->setData(Qt::UserRole + 3, entry.image_path);
@@ -90,7 +161,10 @@ void SampleBrowser::set_entries(const std::vector<SampleBrowserEntry>& entries) 
         setCurrentRow(0);
     }
     accepted_row_ = currentRow();
-    restore_sample_anchor(this, anchor);
+    apply_filter(false);
+    if (anchor.isValid() && !isRowHidden(anchor.row())) {
+        restore_sample_anchor(this, anchor);
+    }
 }
 
 void SampleBrowser::update_entry_state(int source_index,
@@ -118,6 +192,7 @@ void SampleBrowser::update_entry_state(int source_index,
         }
         second_line += split_state;
     }
+    value->setData(Qt::UserRole + 4, split_state);
     value->setText(second_line.isEmpty()
         ? display_name
         : display_name + QStringLiteral("\n") + second_line);
@@ -130,6 +205,9 @@ std::vector<std::string> SampleBrowser::selected_sample_ids() const {
     std::vector<std::string> ids;
     ids.reserve(static_cast<size_t>(selectedItems().size()));
     for (const QListWidgetItem* item : selectedItems()) {
+        if (item->isHidden()) {
+            continue;
+        }
         ids.push_back(item->data(Qt::UserRole).toString().toStdString());
     }
     return ids;
@@ -172,8 +250,7 @@ void SampleBrowser::append_context_actions(QMenu& menu, const std::vector<std::s
         auto* split_menu = menu.addMenu(tr("Assign split"));
         for (const auto& option : {
                  std::pair<const char*, const char*>("Train", "train"),
-                 {"Validation", "validation"}, {"Test", "test"},
-                 {"Unassigned", "unassigned"}}) {
+                 {"Validation", "validation"}, {"Test", "test"}}) {
             auto* action = split_menu->addAction(tr(option.first));
             connect(action, &QAction::triggered, this,
                     [this, ids, value = std::string(option.second)] {

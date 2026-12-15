@@ -3,6 +3,7 @@
 #include <common/config/runtime_route.h>
 
 #include <QString>
+#include <QSet>
 
 namespace studio {
 
@@ -15,6 +16,7 @@ struct InferenceLaunchRequest {
     QString model_id;
     QString weight_id;
     jocelin::config::Device device;
+    QSet<QString> image_paths;
 };
 
 } // namespace studio

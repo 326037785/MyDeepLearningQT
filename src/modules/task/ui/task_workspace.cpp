@@ -15,6 +15,7 @@
 #include "modules/task/ui/pages/training_workspace.h"
 #include "modules/task/ui/pages/inference_workspace.h"
 #include "modules/task/ui/pages/results_workspace.h"
+#include "modules/task/ui/samples/sample_browser.h"
 #include "modules/task/ui/models/project_model_browser.h"
 #include "modules/task/application/catalog/task_module_catalog.h"
 #include "common/ui/ui_metrics.h"
@@ -104,6 +105,9 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
     pages_->addWidget(inference_);
     results_ = new ResultsWorkspace(pages_);
     pages_->addWidget(results_);
+    split_->filter_state = &filters.split;
+    inference_->filter_state = &filters.inference;
+    results_->inference = inference_;
     root->addWidget(pages_, 1);
 
     connect(back, &QToolButton::clicked, this, [this] {
@@ -200,7 +204,9 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
     };
     inference_->changed = [this] { domain_changed(); };
     inference_->start_requested = [this](const InferenceLaunchRequest& request) {
-        if (infer_requested) infer_requested(node_id_, request);
+        if (infer_requested) {
+            infer_requested(node_id_, request);
+        }
     };
     inference_->convert_weight_requested = [this](const QString& model_id, const QString& weight_id,
                                                     jocelin::config::WeightType target) {
@@ -383,9 +389,9 @@ QWidget* TaskWorkspace::build_annotation_page() {
         if (!service_ || !confirm_annotation_transition()) {
             return;
         }
-        for (const auto& node_id : sample_ids) service_->set_sample_split(node_id, split);
-        refresh_annotation();
-        if (split_) split_->refresh();
+        for (const std::string& id : sample_ids) {
+            service_->set_sample_split(id, split);
+        }
         domain_changed();
     };
     segmentation_->samples_empty_requested = [this](const std::vector<std::string>& ids) {
@@ -520,6 +526,11 @@ void TaskWorkspace::bind(
     }
     try {
         service_ = std::make_unique<TaskWorkspaceService>(*graph_, node_id_);
+        const std::string& kind = service_->task().task;
+        annotation_browser_ = kind == "od" ? detection_annotation_->browser()
+            : kind == "sg" ? segmentation_->browser() : classification_->browser();
+        annotation_browser_->bind_filter(service_.get(), &filters.annotation);
+        annotation_browser_->filter()->before_change = [this] { return confirm_annotation_transition(); };
         service_->inference_selection_changed = [this] {
             inference_->synchronize_result_selection();
             results_->refresh();
@@ -587,6 +598,7 @@ void TaskWorkspace::refresh_annotation() {
         return;
     }
     const TaskNodeConfig& task = service_->task();
+    annotation_browser_->filter()->refresh_classes();
     const bool detection = task.task == "od";
     detection_annotation_->setVisible(detection);
     const bool segmentation = task.task == "sg";
@@ -739,7 +751,7 @@ void TaskWorkspace::activate_step(Step step) {
         data_->refresh();
     }
     active_step_ = step;
-    if (step == Step::Inference && inference_ && inference_dirty_) {
+    if ((step == Step::Inference || step == Step::Results) && inference_ && inference_dirty_) {
         inference_dirty_ = false;
         inference_->refresh_samples();
     }
@@ -763,6 +775,9 @@ void TaskWorkspace::activate_step(Step step) {
         segmentation_->refresh_inference_layers();
     } else if (step == Step::Annotation && service_ && service_->task().task == "cls") {
         classification_->refresh_inference_result();
+    }
+    if (step == Step::Annotation && annotation_browser_) {
+        annotation_browser_->apply_filter();
     }
     if (step == Step::Split && split_ && split_dirty_) {
         split_dirty_ = false;
@@ -789,6 +804,13 @@ void TaskWorkspace::domain_changed() {
     if (active_step_ == Step::Annotation) {
         split_dirty_ = true;
         inference_dirty_ = true;
+        // Finish the editor's save/undo transaction before moving to another sample.
+        QTimer::singleShot(0, this, [this] {
+            if (service_ && annotation_browser_ && active_step_ == Step::Annotation) {
+                annotation_browser_->filter()->refresh_classes();
+                annotation_browser_->apply_filter();
+            }
+        });
     }
     if (changed) changed();
     refresh_step_availability();
@@ -858,10 +880,13 @@ void TaskWorkspace::finish_inference(bool failed)
 {
     set_runtime_busy(false);
     inference_->finish(failed);
-    refresh_annotation();
     results_->refresh();
     if (!failed) {
-        activate_step(Step::Annotation);
+        if (annotation_binding_dirty_) {
+            refresh_annotation();
+        } else {
+            refresh_inference_result();
+        }
     }
     if (changed) changed();
 }
