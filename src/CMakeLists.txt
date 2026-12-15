@@ -49,5 +49,7 @@ set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" PROPERTY VS_STARTUP_PROJECT DeepLea
 if(MSVC)
     set_property(TARGET DeepLearningStudio PROPERTY VS_DEBUGGER_ENVIRONMENT
         "PATH=${VTK_RUNTIME_DIR};${TBB_RUNTIME_DIR};${LIBUV_RUNTIME_DIR};${LIBTORCH_RUNTIME_DIR};%PATH%")
+    set_property(TARGET DeepLearningStudio PROPERTY VS_DEBUGGER_WORKING_DIRECTORY
+        "$<$<CONFIG:Integration>:$<TARGET_FILE_DIR:DeepLearningStudio>>")
 endif()
 studio_copy_runtime(DeepLearningStudio)

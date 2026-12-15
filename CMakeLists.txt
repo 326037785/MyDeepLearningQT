@@ -1,4 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
+if(CMAKE_GENERATOR MATCHES "^Visual Studio")
+    set(CMAKE_CXX_FLAGS_INTEGRATION_INIT "/Od /Zi /DNDEBUG")
+    set(CMAKE_EXE_LINKER_FLAGS_INTEGRATION_INIT "/DEBUG:FULL")
+endif()
 project(DeepLearningStudio LANGUAGES CXX)
 
 set(STUDIO_REQUIRED_BUILD_DIRECTORY "${CMAKE_SOURCE_DIR}/build" CACHE PATH
@@ -19,6 +23,26 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/.build-artifacts/lib/$<C
 if(MSVC)
     add_compile_options(/utf-8 /bigobj /FS)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+    if("Integration" IN_LIST CMAKE_CONFIGURATION_TYPES)
+        # Use Release SDK binaries, including SDK targets with a config-independent location.
+        set(CMAKE_MAP_IMPORTED_CONFIG_INTEGRATION "Release;")
+        if(NOT CMAKE_CXX_FLAGS_INTEGRATION MATCHES "(^| )/[Oo][d12x]($| )")
+            string(APPEND CMAKE_CXX_FLAGS_INTEGRATION " /Od")
+        endif()
+        if(NOT CMAKE_CXX_FLAGS_INTEGRATION MATCHES "(^| )/[Zz][iI]($| )")
+            string(APPEND CMAKE_CXX_FLAGS_INTEGRATION " /Zi")
+        endif()
+        if(NOT CMAKE_CXX_FLAGS_INTEGRATION MATCHES "(^| )[/-]DNDEBUG($| )")
+            string(APPEND CMAKE_CXX_FLAGS_INTEGRATION " /DNDEBUG")
+        endif()
+        set(CMAKE_CXX_FLAGS_INTEGRATION "${CMAKE_CXX_FLAGS_INTEGRATION}" CACHE STRING
+            "C++ compiler flags for Integration builds" FORCE)
+        if(NOT CMAKE_EXE_LINKER_FLAGS_INTEGRATION MATCHES "(^| )/DEBUG(:[A-Za-z]+)?($| )")
+            string(APPEND CMAKE_EXE_LINKER_FLAGS_INTEGRATION " /DEBUG:FULL")
+            set(CMAKE_EXE_LINKER_FLAGS_INTEGRATION "${CMAKE_EXE_LINKER_FLAGS_INTEGRATION}" CACHE STRING
+                "Executable linker flags for Integration builds" FORCE)
+        endif()
+    endif()
 endif()
 
 # Optional runtime hints for older OpenCV/LibTorch installations.
@@ -59,6 +83,12 @@ if(MSVC AND NOT TARGET torch::cudart AND Torch_DIR)
 endif()
 
 find_package(DeepLearning CONFIG REQUIRED)
+if(MSVC AND "Integration" IN_LIST CMAKE_CONFIGURATION_TYPES)
+    # The Core build must provide matching libraries and debug information.
+    foreach(core_target DeepLearning::Core DeepLearning::Geometry DeepLearning::Image DeepLearning::Tensor)
+        set_property(TARGET ${core_target} PROPERTY MAP_IMPORTED_CONFIG_INTEGRATION Integration)
+    endforeach()
+endif()
 
 get_filename_component(LIBTORCH_INSTALL_PREFIX "${Torch_DIR}/../../.." ABSOLUTE)
 set(LIBTORCH_RUNTIME_DIR "${LIBTORCH_INSTALL_PREFIX}/lib" CACHE PATH
