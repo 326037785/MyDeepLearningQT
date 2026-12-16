@@ -130,7 +130,9 @@ ExecutionModule::ExecutionModule(ProjectManager& project, NodeWorkspace& workspa
         warning->setAttribute(Qt::WA_DeleteOnClose);
         warning->open();
     };
-    inference_job_.progress = [this](size_t done, size_t total, const QString& image) { inference_progress(done, total, image); };
+    inference_job_.progress = [this](size_t done, size_t total, const QString& image, double ms_per_image) {
+        inference_progress(done, total, image, ms_per_image);
+    };
     inference_job_.completed = [this](InferenceOutcome outcome) { inference_completed(std::move(outcome)); };
     connect(&conversion_job_, &QFutureWatcher<ConversionOutcome>::finished,
             this, [this] { weight_conversion_completed(); });
@@ -345,9 +347,10 @@ void ExecutionModule::training_completed(const TrainingOutcome& result) {
     changed();
 }
 
-void ExecutionModule::inference_progress(size_t done, size_t total, const QString& image) {
+void ExecutionModule::inference_progress(
+    size_t done, size_t total, const QString& image, double ms_per_image) {
     workspace_.update_inference_progress(
-        active_inference_node_id_, done, total, image);
+        active_inference_node_id_, done, total, image, ms_per_image);
     QString display_name = tr("Task image");
     if (active_inference_node_id_ != 0 &&
         graph().nodes().count(active_inference_node_id_) != 0) {
@@ -376,7 +379,8 @@ void ExecutionModule::inference_completed(InferenceOutcome outcome) {
     if (!error) {
         try {
             project_.commit_inference_result(active_inference_node_id_, active_inference_model_id_,
-                active_inference_weight_id_, std::move(outcome.report), active_inference_staging_);
+                active_inference_weight_id_, std::move(outcome.report), active_inference_staging_,
+                std::move(outcome.inference_times_ms));
         } catch (const std::exception& failure) {
             error = describe_error(failure, ErrorDomain::Studio);
         }

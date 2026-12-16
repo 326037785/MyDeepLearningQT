@@ -47,6 +47,8 @@ public:
     void cancel_polygon();
 
     bool painting() const { return painting_; }
+    bool shape_started() const { return shape_started_; }
+    bool has_hover_point() const { return has_hover_point_; }
     bool polygon_active() const { return !polygon_points_.isEmpty(); }
     const QList<QPoint>& polygon_points() const { return polygon_points_; }
     const QPoint& shape_start() const { return shape_start_; }
@@ -56,6 +58,8 @@ private:
     AnnotationTool tool_ = AnnotationTool::Brush;
     int brush_size_ = 18;
     bool painting_ = false;
+    bool shape_started_ = false;
+    bool has_hover_point_ = false;
     QPoint stroke_last_point_{-1, -1};
     QPoint shape_start_{-1, -1};
     QPoint hover_point_{-1, -1};

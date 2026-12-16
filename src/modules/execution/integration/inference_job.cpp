@@ -1,5 +1,6 @@
 #include "modules/execution/integration/inference_job.h"
 #include <QtConcurrent/QtConcurrentRun>
+#include <QElapsedTimer>
 #include <runtime/device_service.h>
 
 #include <algorithm>
@@ -61,7 +62,15 @@ void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::
                 if (!samples.targets.empty()) {
                     batch.targets.assign(samples.targets.begin() + start, samples.targets.begin() + end);
                 }
+                QElapsedTimer timer;
+                timer.start();
                 auto report = job.infer(batch);
+                const double elapsed_ms = static_cast<double>(timer.nsecsElapsed()) / 1000000.0;
+                const double ms_per_image = count > 0
+                    ? elapsed_ms / static_cast<double>(count) : 0.0;
+                for (size_t index = start; index < end; ++index) {
+                    outcome.inference_times_ms[samples.image_paths[index]] = ms_per_image;
+                }
                 if (start == 0) {
                     outcome.report = std::move(report);
                 } else {
@@ -74,9 +83,9 @@ void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::
                 }
 
                 const QString image = QString::fromStdString(samples.image_paths[end - 1]);
-                QMetaObject::invokeMethod(this, [this, end, total, image] {
+                QMetaObject::invokeMethod(this, [this, end, total, image, ms_per_image] {
                     if (progress) {
-                        progress(end, total, image);
+                        progress(end, total, image, ms_per_image);
                     }
                 }, Qt::QueuedConnection);
                 start = end;

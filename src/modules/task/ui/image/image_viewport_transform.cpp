@@ -46,12 +46,19 @@ QPoint ImageViewportTransform::map_to_image(const QPointF& viewport_point,
     const QRectF target = target_rect(image_size, viewport_size);
     if (target.isEmpty() || !target.contains(viewport_point)) return {-1, -1};
 
-    const double normalized_x = (viewport_point.x() - target.left()) / target.width();
-    const double normalized_y = (viewport_point.y() - target.top()) / target.height();
-
+    const QPointF position = map_to_image_unclamped(viewport_point, image_size, viewport_size);
     return {
-        std::clamp(static_cast<int>(normalized_x * image_size.width()), 0, image_size.width() - 1),
-        std::clamp(static_cast<int>(normalized_y * image_size.height()), 0, image_size.height() - 1)};
+        std::clamp(static_cast<int>(position.x()), 0, image_size.width() - 1),
+        std::clamp(static_cast<int>(position.y()), 0, image_size.height() - 1)};
+}
+
+QPointF ImageViewportTransform::map_to_image_unclamped(const QPointF& viewport_point,
+                                                       const QSize& image_size,
+                                                       const QSize& viewport_size) const {
+    const QRectF target = target_rect(image_size, viewport_size);
+    if (target.isEmpty()) return {-1.0, -1.0};
+    return {(viewport_point.x() - target.left()) * image_size.width() / target.width(),
+            (viewport_point.y() - target.top()) * image_size.height() / target.height()};
 }
 
 bool ImageViewportTransform::zoom_at(const QPointF& viewport_anchor,

@@ -20,6 +20,11 @@ public:
     QPoint map_to_image(const QPointF& viewport_point,
                         const QSize& image_size,
                         const QSize& viewport_size) const;
+    // Maps any viewport position into continuous image coordinates, including
+    // positions outside the image; callers clip the resulting target geometry.
+    QPointF map_to_image_unclamped(const QPointF& viewport_point,
+                                   const QSize& image_size,
+                                   const QSize& viewport_size) const;
 
     bool zoom_at(const QPointF& viewport_anchor,
                  double factor,

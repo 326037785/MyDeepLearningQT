@@ -55,7 +55,8 @@ public:
         int node_id,
         size_t done,
         size_t total,
-        const QString& image);
+        const QString& image,
+        double ms_per_image);
     void finish_inference(int node_id, bool failed);
 
     std::function<void()> back_requested;

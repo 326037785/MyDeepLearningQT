@@ -51,12 +51,17 @@ void AnnotationToolInteraction::set_tool(AnnotationTool tool) {
     }
     tool_ = tool;
     painting_ = false;
+    shape_started_ = false;
+    has_hover_point_ = false;
     stroke_last_point_ = {-1, -1};
     shape_start_ = {-1, -1};
+    hover_point_ = {-1, -1};
 }
 
 void AnnotationToolInteraction::reset() {
     painting_ = false;
+    shape_started_ = false;
+    has_hover_point_ = false;
     stroke_last_point_ = {-1, -1};
     shape_start_ = {-1, -1};
     hover_point_ = {-1, -1};
@@ -64,34 +69,31 @@ void AnnotationToolInteraction::reset() {
 }
 
 AnnotationGesture AnnotationToolInteraction::press(const QPoint& point) {
-    if (point.x() < 0) {
-        return {};
-    }
     AnnotationGesture gesture;
     gesture.point = point;
+    hover_point_ = point;
+    has_hover_point_ = true;
     if (tool_ == AnnotationTool::Pick || tool_ == AnnotationTool::Fill) {
         gesture.kind = AnnotationGesture::Kind::Point;
     } else if (tool_ == AnnotationTool::Polygon) {
         polygon_points_.append(point);
-        hover_point_ = point;
     } else if (tool_ == AnnotationTool::Brush || tool_ == AnnotationTool::Eraser) {
         painting_ = true;
         stroke_last_point_ = point;
-        hover_point_ = point;
         gesture.kind = AnnotationGesture::Kind::StrokeStart;
     } else if (tool_ == AnnotationTool::Rectangle || tool_ == AnnotationTool::Ellipse ||
                tool_ == AnnotationTool::ThresholdRoi || tool_ == AnnotationTool::GrabCutRoi) {
         painting_ = true;
+        shape_started_ = true;
         shape_start_ = point;
-        hover_point_ = point;
     }
     return gesture;
 }
 
 AnnotationGesture AnnotationToolInteraction::move(const QPoint& point) {
     hover_point_ = point;
-    if (!painting_ || (tool_ != AnnotationTool::Brush && tool_ != AnnotationTool::Eraser) ||
-        point.x() < 0) {
+    has_hover_point_ = true;
+    if (!painting_ || (tool_ != AnnotationTool::Brush && tool_ != AnnotationTool::Eraser)) {
         return {};
     }
     AnnotationGesture gesture;
@@ -111,7 +113,7 @@ AnnotationGesture AnnotationToolInteraction::release() {
     AnnotationGesture gesture;
     if (tool_ == AnnotationTool::Brush || tool_ == AnnotationTool::Eraser) {
         gesture.kind = AnnotationGesture::Kind::StrokeEnd;
-    } else if (shape_start_.x() >= 0 && hover_point_.x() >= 0) {
+    } else if (shape_started_ && has_hover_point_) {
         gesture.rect = QRect(shape_start_, hover_point_).normalized();
         if (tool_ == AnnotationTool::Rectangle) {
             gesture.kind = AnnotationGesture::Kind::Rectangle;
@@ -122,6 +124,7 @@ AnnotationGesture AnnotationToolInteraction::release() {
                 ? AnnotationGesture::Kind::GrabCutRoi : AnnotationGesture::Kind::ThresholdRoi;
         }
     }
+    shape_started_ = false;
     shape_start_ = {-1, -1};
     return gesture;
 }
@@ -142,6 +145,7 @@ AnnotationGesture AnnotationToolInteraction::finish_polygon() {
 void AnnotationToolInteraction::cancel_polygon() {
     polygon_points_.clear();
     hover_point_ = {-1, -1};
+    has_hover_point_ = false;
 }
 
 void SelectionTransformInteraction::reset() {

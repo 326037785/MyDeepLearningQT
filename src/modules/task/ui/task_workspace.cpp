@@ -871,9 +871,9 @@ void TaskWorkspace::inference_started() {
 }
 
 void TaskWorkspace::update_inference_progress(
-    size_t done, size_t total, const QString& image)
+    size_t done, size_t total, const QString& image, double ms_per_image)
 {
-    inference_->update_progress(done, total, image);
+    inference_->update_progress(done, total, image, ms_per_image);
 }
 
 void TaskWorkspace::finish_inference(bool failed)

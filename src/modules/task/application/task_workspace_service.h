@@ -14,6 +14,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -139,7 +140,8 @@ public:
         jocelin::inference::InferenceReport report,
         const std::string& model_id,
         const std::string& weight_id,
-        const std::string& output_directory);
+        const std::string& output_directory,
+        const std::map<std::string, double>& inference_times_ms = {});
 
 private:
     TaskSampleBinding& require_sample(const std::string& sample_id);

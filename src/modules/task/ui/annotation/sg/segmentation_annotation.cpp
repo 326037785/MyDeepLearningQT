@@ -262,6 +262,10 @@ public:
         iterations_->setRange(1, 20);
         iterations_->setValue(5);
         form->addRow(tr("Iterations"), iterations_);
+        invert_ = new QCheckBox(tr("Invert selection"), this);
+        invert_->setObjectName("grabCutInvertSelection");
+        invert_->setToolTip(tr("Treat background as the current class and foreground as background."));
+        form->addRow(tr("Selection"), invert_);
         layout->addLayout(form);
         QDialogButtonBox* buttons = new QDialogButtonBox(
             QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -273,6 +277,7 @@ public:
         connect(iterations_, qOverload<int>(&QSpinBox::valueChanged), this, [this](int) {
             apply_->setEnabled(false);
         });
+        connect(invert_, &QCheckBox::toggled, this, [this](bool) { refresh_preview(); });
         connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
         refresh_preview();
@@ -300,12 +305,14 @@ private:
                         background_model, foreground_model, iterations_->value(),
                         cv::GC_INIT_WITH_RECT);
             foreground_ = QImage(roi_.size(), QImage::Format_Grayscale8);
+            const bool invert = invert_->isChecked();
             for (int y = 0; y < local.height(); ++y) {
                 uchar* target = foreground_.scanLine(y);
                 const uchar* row = labels.ptr<uchar>(local.y() + y);
                 for (int x = 0; x < local.width(); ++x) {
                     const uchar label = row[local.x() + x];
-                    target[x] = (label == cv::GC_FGD || label == cv::GC_PR_FGD) ? 255 : 0;
+                    const bool is_foreground = label == cv::GC_FGD || label == cv::GC_PR_FGD;
+                    target[x] = (is_foreground != invert) ? 255 : 0;
                 }
             }
             preview_->setPixmap(QPixmap::fromImage(foreground_).scaled(
@@ -321,6 +328,7 @@ private:
     QImage foreground_;
     QLabel* preview_ = nullptr;
     QSpinBox* iterations_ = nullptr;
+    QCheckBox* invert_ = nullptr;
     QPushButton* apply_ = nullptr;
 };
 
@@ -331,8 +339,6 @@ QColor class_color(int value) {
         QColor(181, 94, 150), QColor(118, 148, 45)};
     return colors[value % static_cast<int>(std::size(colors))];
 }
-
-constexpr int kAnnotationWorkingMargin = 24;
 
 QImage neutral_mask_overlay(const QImage& source) {
     if (source.isNull()) return {};
@@ -553,8 +559,18 @@ void MaskCanvas::apply_threshold_roi(
     finish_edit(before);
 }
 
-void MaskCanvas::apply_grabcut_roi(const QRect& roi, const QImage& foreground) {
-    if (mask_.isNull() || foreground.size() != roi.size() || !mask_.rect().contains(roi)) {
+void MaskCanvas::apply_grabcut_roi(const QRect& requested_roi, const QImage& foreground) {
+    if (mask_.isNull() || foreground.isNull()) {
+        return;
+    }
+    const QRect roi = requested_roi.normalized();
+    if (foreground.size() != roi.size() || !roi.intersects(mask_.rect())) {
+        return;
+    }
+    const QRect clipped = roi.intersected(mask_.rect());
+    const QRect source_rect(clipped.topLeft() - roi.topLeft(), clipped.size());
+    const QImage input = source_rect == foreground.rect() ? foreground : foreground.copy(source_rect);
+    if (input.size() != clipped.size()) {
         return;
     }
     const int value = resolve_class();
@@ -562,10 +578,10 @@ void MaskCanvas::apply_grabcut_roi(const QRect& roi, const QImage& foreground) {
         return;
     }
     const QImage before = mask_;
-    for (int y = 0; y < roi.height(); ++y) {
-        const uchar* source = foreground.constScanLine(y);
-        uchar* target = mask_.scanLine(roi.y() + y) + roi.x();
-        for (int x = 0; x < roi.width(); ++x) {
+    for (int y = 0; y < clipped.height(); ++y) {
+        const uchar* source = input.constScanLine(y);
+        uchar* target = mask_.scanLine(clipped.y() + y) + clipped.x();
+        for (int x = 0; x < clipped.width(); ++x) {
             target[x] = static_cast<uchar>(source[x] ? value : 0);
         }
     }
@@ -628,11 +644,7 @@ QPoint MaskCanvas::image_point(const QPoint& widget_point) const {
 }
 
 QPoint MaskCanvas::annotation_point(const QPoint& widget_point) const {
-    const QRectF target = image_target();
-    if (target.isEmpty() ||
-        !target.adjusted(-kAnnotationWorkingMargin, -kAnnotationWorkingMargin,
-                         kAnnotationWorkingMargin, kAnnotationWorkingMargin)
-             .contains(widget_point)) {
+    if (image_.isNull()) {
         return {-1, -1};
     }
     const QPointF position = image_position(widget_point);
@@ -641,10 +653,10 @@ QPoint MaskCanvas::annotation_point(const QPoint& widget_point) const {
 }
 
 QPointF MaskCanvas::image_position(const QPointF& widget_point) const {
-    const QRectF target = image_target();
-    if (target.isEmpty() || image_.isNull()) return {-1.0, -1.0};
-    return {(widget_point.x() - target.left()) * image_.width() / target.width(),
-            (widget_point.y() - target.top()) * image_.height() / target.height()};
+    if (image_.isNull() || image_target().isEmpty()) return {-1.0, -1.0};
+    const QRect viewport = ImageViewportTransform::fit_viewport(size());
+    return viewport_.map_to_image_unclamped(
+        widget_point - QPointF(viewport.topLeft()), image_.size(), viewport.size());
 }
 
 QPointF MaskCanvas::widget_position(const QPointF& image_point) const {
@@ -756,8 +768,8 @@ void MaskCanvas::paintEvent(QPaintEvent*) {
          interaction_.tool() == AnnotationTool::Ellipse ||
          interaction_.tool() == AnnotationTool::ThresholdRoi ||
          interaction_.tool() == AnnotationTool::GrabCutRoi) &&
-        interaction_.painting() && interaction_.shape_start().x() >= 0 &&
-        interaction_.hover_point().x() >= 0) {
+        interaction_.painting() && interaction_.shape_started() &&
+        interaction_.has_hover_point()) {
         const QRectF shape(
             QRectF(map_point(interaction_.shape_start()),
                    map_point(interaction_.hover_point())).normalized());
@@ -772,7 +784,7 @@ void MaskCanvas::paintEvent(QPaintEvent*) {
         for (const QPoint& point : interaction_.polygon_points()) {
             preview << map_point(point);
         }
-        if (interaction_.hover_point().x() >= 0) {
+        if (interaction_.has_hover_point()) {
             preview << map_point(interaction_.hover_point());
         }
         painter.setBrush(Qt::NoBrush);
@@ -827,6 +839,9 @@ void MaskCanvas::mousePressEvent(QMouseEvent* event) {
 
     const QPoint image_pixel = image_point(event->pos());
     if (tool == AnnotationTool::Pick) {
+        if (image_pixel.x() < 0) {
+            return;
+        }
         const AnnotationGesture gesture = interaction_.press(image_pixel);
         if (gesture.kind != AnnotationGesture::Kind::Point) {
             return;
@@ -841,6 +856,9 @@ void MaskCanvas::mousePressEvent(QMouseEvent* event) {
         return;
     }
     if (tool == AnnotationTool::Fill) {
+        if (image_pixel.x() < 0) {
+            return;
+        }
         const AnnotationGesture gesture = interaction_.press(image_pixel);
         if (gesture.kind == AnnotationGesture::Kind::Point) {
             fill_at(gesture.point);
@@ -848,9 +866,6 @@ void MaskCanvas::mousePressEvent(QMouseEvent* event) {
         return;
     }
     const QPoint point = annotation_point(event->pos());
-    if (point.x() < 0) {
-        return;
-    }
     const bool polygon_starting = tool == AnnotationTool::Polygon &&
         !interaction_.polygon_active();
     if (tool == AnnotationTool::Brush || tool == AnnotationTool::Eraser) {
@@ -973,7 +988,8 @@ void MaskCanvas::mouseReleaseEvent(QMouseEvent* event) {
     }
     if (gesture.kind == AnnotationGesture::Kind::Rectangle) {
         update();
-        if (!gesture.rect.intersects(mask_.rect())) {
+        const QRect rect = gesture.rect.intersected(mask_.rect());
+        if (rect.isEmpty()) {
             return;
         }
         const int value = resolve_class();
@@ -984,7 +1000,7 @@ void MaskCanvas::mouseReleaseEvent(QMouseEvent* event) {
         QPainter painter(&mask_);
         painter.setPen(Qt::NoPen);
         painter.setBrush(QColor(value, value, value));
-        painter.drawRect(gesture.rect);
+        painter.drawRect(rect);
     } else if (!stroke_preview_.isNull()) {
         const QImage preview = std::exchange(stroke_preview_, {});
         update();
@@ -1085,7 +1101,7 @@ int MaskCanvas::resolve_class() const {
 }
 
 void MaskCanvas::paint_at(const QPoint& point) {
-    if (point.x() < 0 || mask_.isNull()) {
+    if (mask_.isNull()) {
         return;
     }
     QPainter painter(stroke_preview_.isNull() ? &mask_ : &stroke_preview_);
@@ -1102,7 +1118,7 @@ void MaskCanvas::paint_at(const QPoint& point) {
 }
 
 void MaskCanvas::paint_segment(const QPoint& from, const QPoint& to) {
-    if (from.x() < 0 || to.x() < 0 || mask_.isNull()) {
+    if (mask_.isNull()) {
         return;
     }
     const int value = interaction_.tool() == AnnotationTool::Eraser ? 0 : class_value_;
@@ -1120,7 +1136,7 @@ void MaskCanvas::paint_segment(const QPoint& from, const QPoint& to) {
 }
 
 void MaskCanvas::fill_at(const QPoint& point) {
-    if (mask_.isNull() || point.x() < 0) {
+    if (mask_.isNull() || !mask_.rect().contains(point)) {
         return;
     }
     const int value = resolve_class();

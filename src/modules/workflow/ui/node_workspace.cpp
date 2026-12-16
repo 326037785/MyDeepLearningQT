@@ -397,10 +397,11 @@ void NodeWorkspace::update_inference_progress(
     int node_id,
     size_t done,
     size_t total,
-    const QString& image)
+    const QString& image,
+    double ms_per_image)
 {
     if (node_id == node_id_ && task_workspace_)
-        task_workspace_->update_inference_progress(done, total, image);
+        task_workspace_->update_inference_progress(done, total, image, ms_per_image);
 }
 
 void NodeWorkspace::finish_inference(int node_id, bool failed)

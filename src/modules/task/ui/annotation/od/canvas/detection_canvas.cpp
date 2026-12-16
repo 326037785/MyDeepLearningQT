@@ -87,7 +87,8 @@ void DetectionCanvas::fit()
 
 void DetectionCanvas::zoom_at(const QPointF& anchor, double factor)
 {
-    if (viewport_.zoom_at(anchor, factor, image_.size(), size())) {
+    const QRect viewport = ImageViewportTransform::fit_viewport(size());
+    if (viewport_.zoom_at(anchor - QPointF(viewport.topLeft()), factor, image_.size(), viewport.size())) {
         zoom_changed();
         update();
     }
@@ -145,7 +146,8 @@ void DetectionCanvas::paintEvent(QPaintEvent*)
             paint_box(painter, box, outline, false, selected);
         }
         if (gesture_.painting() || !draft_.isEmpty()) {
-            const QRectF preview = gesture_.painting()
+            painter.setClipRect(rect());
+            const QRectF preview = gesture_.painting() && gesture_.shape_started() && gesture_.has_hover_point()
                 ? QRectF(QRect(gesture_.shape_start(), gesture_.hover_point()).normalized()) : draft_;
             painter.setPen(QPen(Qt::white, 2));
             painter.setBrush(Qt::NoBrush);
@@ -169,7 +171,6 @@ void DetectionCanvas::mousePressEvent(QMouseEvent* event)
     if (event->button() != Qt::LeftButton) {
         return;
     }
-    const QPoint image_point = viewport_.map_to_image(point, image_.size(), size());
     const int hit = box_at(point);
     if (move_mode_ && hit == selected_ && selected_box()) {
         transform_.begin_drag(SelectionTransformInteraction::Handle::Body, to_source(point));
@@ -179,7 +180,7 @@ void DetectionCanvas::mousePressEvent(QMouseEvent* event)
     move_mode_ = false;
     selected_ = gesture_.tool() == AnnotationTool::Rectangle ? -1 : hit;
     if (can_draw()) {
-        gesture_.press(image_point);
+        gesture_.press(source_pixel(point));
     }
     selection_changed();
     update_cursor();
@@ -227,7 +228,7 @@ void DetectionCanvas::mouseMoveEvent(QMouseEvent* event)
     } else if (transform_.dragging() && selected_box()) {
         transform_.update_drag(detection_box_rect(boxes_[static_cast<size_t>(selected_)]), to_source(point));
     } else if (gesture_.painting()) {
-        gesture_.move(clamped_pixel(point));
+        gesture_.move(source_pixel(point));
     }
     update();
 }
@@ -256,13 +257,14 @@ void DetectionCanvas::mouseReleaseEvent(QMouseEvent* event)
         }
         update_cursor();
     } else if (gesture_.painting()) {
-        gesture_.move(clamped_pixel(event->localPos()));
+        gesture_.move(source_pixel(event->localPos()));
         const AnnotationGesture completed = gesture_.release();
+        const QRect clipped = completed.rect.intersected(image_.rect());
         if (completed.kind == AnnotationGesture::Kind::Rectangle &&
-            completed.rect.width() > 1 && completed.rect.height() > 1 &&
+            clipped.width() > 1 && clipped.height() > 1 &&
             QLineF(to_widget(completed.rect).topLeft(), to_widget(completed.rect).bottomRight()).length()
                 >= QApplication::startDragDistance()) {
-            finish_box(completed.rect);
+            finish_box(clipped);
         }
     }
     update();
@@ -275,13 +277,16 @@ void DetectionCanvas::wheelEvent(QWheelEvent* event)
 }
 
 QRectF DetectionCanvas::image_rect() const
-{ return viewport_.target_rect(image_.size(), size()); }
+{
+    const QRect viewport = ImageViewportTransform::fit_viewport(size());
+    return viewport_.target_rect(image_.size(), viewport.size()).translated(viewport.topLeft());
+}
 
 QPointF DetectionCanvas::to_source(const QPointF& point) const
 {
-    const QRectF target = image_rect();
-    return {(point.x() - target.x()) * image_.width() / target.width(),
-            (point.y() - target.y()) * image_.height() / target.height()};
+    const QRect viewport = ImageViewportTransform::fit_viewport(size());
+    return viewport_.map_to_image_unclamped(
+        point - QPointF(viewport.topLeft()), image_.size(), viewport.size());
 }
 
 QRectF DetectionCanvas::to_widget(const QRectF& box) const
@@ -293,11 +298,11 @@ QRectF DetectionCanvas::to_widget(const QRectF& box) const
             box.width() * sx, box.height() * sy};
 }
 
-QPoint DetectionCanvas::clamped_pixel(const QPointF& point) const
+QPoint DetectionCanvas::source_pixel(const QPointF& point) const
 {
     const QPointF source = to_source(point);
-    return {static_cast<int>(std::clamp(source.x(), 0.0, image_.width() - 1.0)),
-            static_cast<int>(std::clamp(source.y(), 0.0, image_.height() - 1.0))};
+    return {static_cast<int>(std::floor(source.x())),
+            static_cast<int>(std::floor(source.y()))};
 }
 
 QRectF DetectionCanvas::moved_rect() const
@@ -376,14 +381,18 @@ void DetectionCanvas::paint_box(QPainter& painter, const Box& box, const QRectF&
 
 void DetectionCanvas::finish_box(const QRect& rect)
 {
-    draft_ = rect;
+    const QRect clipped = rect.intersected(image_.rect());
+    if (clipped.isEmpty()) {
+        return;
+    }
+    draft_ = clipped;
     update();
     const int class_label = request_class ? request_class() : -1;
     draft_ = {};
     if (class_label >= 0) {
-        const QPointF center = QRectF(rect).center();
+        const QPointF center = QRectF(clipped).center();
         Box box{class_label,
-                {0.0, center.x(), center.y(), double(rect.width()), double(rect.height())}, std::nullopt};
+                {0.0, center.x(), center.y(), double(clipped.width()), double(clipped.height())}, std::nullopt};
         history.push(new DetectionBoxEdit(boxes_, static_cast<int>(boxes_.size()), std::nullopt, box));
     }
 }

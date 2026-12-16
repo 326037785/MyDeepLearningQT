@@ -135,6 +135,9 @@ struct TrainingSettings {
 struct ResultReference {
     std::string source_sample_id;
     std::variant<jocelin::result::cls::ClsResult, jocelin::result::sg::SgResult, jocelin::result::od::OdResult> result;
+    // Optional Qt scheduler observation: average per-image inference time in
+    // milliseconds for the batch that produced this result record.
+    std::optional<double> inference_time_ms = std::nullopt;
 };
 
 struct InferenceResultSet {

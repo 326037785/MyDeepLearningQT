@@ -1009,7 +1009,7 @@ void InferenceWorkspace::begin() {
 }
 
 void InferenceWorkspace::update_progress(
-    size_t done, size_t total, const QString& image)
+    size_t done, size_t total, const QString& image, double ms_per_image)
 {
     set_runtime_state(state_, QStringLiteral("running"));
     progress_->setValue(total > 0
@@ -1029,10 +1029,11 @@ void InferenceWorkspace::update_progress(
                     .arg(sample->image_paths.size());
         }
     }
-    current_image_->setText(tr("%1 / %2 · %3")
+    current_image_->setText(tr("%1 / %2 · %3 · %4 ms/image")
         .arg(done)
         .arg(total)
-        .arg(display_name));
+        .arg(display_name)
+        .arg(QString::number(ms_per_image, 'f', 2)));
     current_image_->setToolTip(image);
 }
 

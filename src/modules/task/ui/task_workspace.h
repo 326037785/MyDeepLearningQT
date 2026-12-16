@@ -58,7 +58,7 @@ public:
     void finish_training(bool stopped,
                          bool failed);
     void inference_started();
-    void update_inference_progress(size_t done, size_t total, const QString& image);
+    void update_inference_progress(size_t done, size_t total, const QString& image, double ms_per_image);
     void finish_inference(bool failed);
 
     std::function<void()> back_requested;

@@ -1292,7 +1292,8 @@ void TaskWorkspaceService::record_inference_result(
     jocelin::inference::InferenceReport report,
     const std::string& model_id,
     const std::string& weight_id,
-    const std::string& output_directory)
+    const std::string& output_directory,
+    const std::map<std::string, double>& inference_times_ms)
 {
     auto& runtime = task().runtime;
 
@@ -1330,8 +1331,14 @@ void TaskWorkspaceService::record_inference_result(
         }
         return sample->sample_id;
     };
+    QHash<QString, double> image_times;
+    for (const auto& [path, time_ms] : inference_times_ms) {
+        if (std::isfinite(time_ms) && time_ms >= 0.0) {
+            image_times.insert(QFileInfo(QString::fromStdString(path)).absoluteFilePath(), time_ms);
+        }
+    }
 
-    std::visit([&set, &sample_id_for](auto& batch) {
+    std::visit([&set, &sample_id_for, &image_times](auto& batch) {
         using Report = std::decay_t<decltype(batch)>;
         if constexpr (std::is_same_v<Report, jocelin::result::cls::ClsInferenceResult>) {
             set.aggregate_metrics = batch.metrics;
@@ -1343,7 +1350,15 @@ void TaskWorkspaceService::record_inference_result(
         set.samples.reserve(batch.samples.size());
         for (auto& record : batch.samples) {
             const std::string& sample_id = sample_id_for(record.image_path);
-            set.samples.push_back({sample_id, std::move(record)});
+            const QString path = QFileInfo(QString::fromStdString(record.image_path)).absoluteFilePath();
+            const auto timing = image_times.constFind(path);
+            ResultReference reference;
+            reference.source_sample_id = sample_id;
+            if (timing != image_times.cend()) {
+                reference.inference_time_ms = timing.value();
+            }
+            reference.result = std::move(record);
+            set.samples.push_back(std::move(reference));
         }
     }, report);
 

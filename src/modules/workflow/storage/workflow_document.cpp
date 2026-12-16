@@ -695,11 +695,15 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime, const std::string& 
                 }
                 return data;
             }, value.result);
-            samples.append(QJsonObject{
+            QJsonObject sample_object{
                 {"source_sample_id", QString::fromStdString(value.source_sample_id)},
                 {"task", std::holds_alternative<jocelin::result::cls::ClsResult>(value.result) ? "cls" :
                     std::holds_alternative<jocelin::result::sg::SgResult>(value.result) ? "sg" : "od"},
-                {"result", payload}});
+                {"result", payload}};
+            if (value.inference_time_ms) {
+                sample_object.insert("inference_time_ms", *value.inference_time_ms);
+            }
+            samples.append(sample_object);
         }
         QJsonObject aggregate_metrics;
         if (task == "od") {
@@ -790,9 +794,18 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
             if (!sample_entry.isObject())
                 invalid_document(sample_context, "must be an object");
             const auto sample = sample_entry.toObject();
-            require_exact_fields(sample, {"source_sample_id", "task", "result"}, sample_context);
+            QJsonObject sample_fields = sample;
+            sample_fields.remove("inference_time_ms");
+            require_exact_fields(sample_fields, {"source_sample_id", "task", "result"}, sample_context);
             ResultReference result;
             result.source_sample_id = required_string(sample, "source_sample_id", sample_context).toStdString();
+            if (sample.contains("inference_time_ms")) {
+                const double time_ms = required_number(sample, "inference_time_ms", sample_context);
+                if (time_ms < 0.0) {
+                    invalid_document(sample_context, "inference_time_ms must be nonnegative");
+                }
+                result.inference_time_ms = time_ms;
+            }
             const auto task = required_string(sample, "task", sample_context);
             if (task.toStdString() != task_name)
                 invalid_document(sample_context, "result task does not match the Task node");

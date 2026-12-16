@@ -77,7 +77,7 @@ private:
 
     QRectF to_widget(const QRectF& box) const;
 
-    QPoint clamped_pixel(const QPointF& point) const;
+    QPoint source_pixel(const QPointF& point) const;
 
     QRectF moved_rect() const;
 
