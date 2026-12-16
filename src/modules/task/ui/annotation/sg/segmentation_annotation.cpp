@@ -364,7 +364,7 @@ MaskCanvas::MaskCanvas(QWidget* parent)
     setMinimumSize(280, 160);
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
-    setCursor(Qt::CrossCursor);
+    update_tool_cursor();
     connect(undo_stack_, &QUndoStack::canUndoChanged, this, [this](bool) {
         if (undo_state_changed) undo_state_changed(can_undo(), can_redo());
     });
@@ -405,6 +405,7 @@ bool MaskCanvas::load(const QString& image_path, const QString& mask_path, QStri
     stroke_before_ = {};
     stroke_preview_ = {};
     rebuild_overlay();
+    update_tool_cursor();
     update();
     if (dirty_changed) dirty_changed(false);
     if (zoom_changed) zoom_changed(zoom_percent());
@@ -438,6 +439,8 @@ void MaskCanvas::clear() {
     interaction_.reset();
     stroke_before_ = {};
     stroke_preview_ = {};
+    brush_cursor_position_.reset();
+    update_tool_cursor();
     update();
     if (dirty_changed) dirty_changed(false);
     if (zoom_changed) zoom_changed(zoom_percent());
@@ -689,10 +692,33 @@ void MaskCanvas::set_tool(AnnotationTool tool) {
             polygon_active_changed(false);
         }
     }
-    setCursor(tool == AnnotationTool::Pan ? Qt::OpenHandCursor :
-              tool == AnnotationTool::TransformSelection ? Qt::ArrowCursor :
-              tool == AnnotationTool::Pick ? Qt::PointingHandCursor : Qt::CrossCursor);
+    update_tool_cursor();
     update();
+}
+
+void MaskCanvas::update_tool_cursor() {
+    const AnnotationTool tool = interaction_.tool();
+    if (pan_.active()) {
+        setCursor(Qt::ClosedHandCursor);
+    } else if (tool == AnnotationTool::Brush || tool == AnnotationTool::Eraser) {
+        setCursor(!image_.isNull() && editing_enabled_ ? Qt::BlankCursor : Qt::ArrowCursor);
+    } else {
+        setCursor(tool == AnnotationTool::Pan ? Qt::OpenHandCursor :
+                  tool == AnnotationTool::TransformSelection ? Qt::ArrowCursor :
+                  tool == AnnotationTool::Pick ? Qt::PointingHandCursor : Qt::CrossCursor);
+    }
+}
+
+QRectF MaskCanvas::brush_cursor_rect() const {
+    const AnnotationTool tool = interaction_.tool();
+    if (!brush_cursor_position_ || image_.isNull() || !editing_enabled_ || pan_.active() ||
+        (tool != AnnotationTool::Brush && tool != AnnotationTool::Eraser)) {
+        return {};
+    }
+    const QPointF center = QPointF(annotation_point(*brush_cursor_position_)) + QPointF(0.5, 0.5);
+    const double radius = interaction_.brush_size() / 2.0;
+    const QPointF extent(radius, radius);
+    return QRectF(widget_position(center - extent), widget_position(center + extent));
 }
 
 int MaskCanvas::zoom_percent() const {
@@ -798,6 +824,21 @@ void MaskCanvas::paintEvent(QPaintEvent*) {
     if (transform_region_) {
         paint_transform_controls(painter);
     }
+    const QRectF brush = brush_cursor_rect();
+    if (!brush.isEmpty()) {
+        QColor color = class_value_ > 0 ? class_colors_.value(class_value_, class_color(class_value_))
+                                       : kStrokePreviewColor;
+        color.setAlphaF(overlay_opacity_);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawEllipse(brush);
+        painter.setBrush(Qt::NoBrush);
+        const Qt::PenStyle style = interaction_.tool() == AnnotationTool::Eraser ? Qt::DashLine : Qt::SolidLine;
+        painter.setPen(QPen(QColor(0, 0, 0, 210), 2, style));
+        painter.drawEllipse(brush);
+        painter.setPen(QPen(QColor(255, 255, 255, 230), 1, style));
+        painter.drawEllipse(brush);
+    }
 }
 
 void MaskCanvas::mousePressEvent(QMouseEvent* event) {
@@ -805,6 +846,7 @@ void MaskCanvas::mousePressEvent(QMouseEvent* event) {
         return;
     }
     setFocus(Qt::MouseFocusReason);
+    brush_cursor_position_ = event->pos();
     const AnnotationTool tool = interaction_.tool();
 
     if (event->button() == Qt::LeftButton && tool == AnnotationTool::TransformSelection) {
@@ -826,8 +868,12 @@ void MaskCanvas::mousePressEvent(QMouseEvent* event) {
     }
     if (event->button() == Qt::MiddleButton ||
         (event->button() == Qt::LeftButton && tool == AnnotationTool::Pan)) {
+        const QRectF previous = brush_cursor_rect();
         pan_.begin(event->pos());
-        setCursor(Qt::ClosedHandCursor);
+        update_tool_cursor();
+        if (!previous.isEmpty()) {
+            update(previous.adjusted(-3, -3, 3, 3).toAlignedRect());
+        }
         return;
     }
     if (event->button() == Qt::RightButton && tool == AnnotationTool::Polygon) {
@@ -889,6 +935,17 @@ void MaskCanvas::mousePressEvent(QMouseEvent* event) {
 }
 
 void MaskCanvas::mouseMoveEvent(QMouseEvent* event) {
+    const QRectF previous_brush = brush_cursor_rect();
+    brush_cursor_position_ = event->pos();
+    const QRectF current_brush = brush_cursor_rect();
+    if (previous_brush != current_brush) {
+        if (!previous_brush.isEmpty()) {
+            update(previous_brush.adjusted(-3, -3, 3, 3).toAlignedRect());
+        }
+        if (!current_brush.isEmpty()) {
+            update(current_brush.adjusted(-3, -3, 3, 3).toAlignedRect());
+        }
+    }
     if (pan_.active()) {
         viewport_.pan_by(pan_.move(event->pos()));
         update();
@@ -946,6 +1003,15 @@ void MaskCanvas::mouseMoveEvent(QMouseEvent* event) {
     }
 }
 
+void MaskCanvas::leaveEvent(QEvent* event) {
+    const QRectF previous = brush_cursor_rect();
+    brush_cursor_position_.reset();
+    if (!previous.isEmpty()) {
+        update(previous.adjusted(-3, -3, 3, 3).toAlignedRect());
+    }
+    QWidget::leaveEvent(event);
+}
+
 void MaskCanvas::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton && transform_.dragging()) {
         finish_transform_drag();
@@ -955,8 +1021,16 @@ void MaskCanvas::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() == Qt::MiddleButton ||
         (event->button() == Qt::LeftButton && tool == AnnotationTool::Pan)) {
         pan_.end();
-        setCursor(tool == AnnotationTool::Pan ? Qt::OpenHandCursor :
-                  tool == AnnotationTool::TransformSelection ? Qt::ArrowCursor : Qt::CrossCursor);
+        if (rect().contains(event->pos())) {
+            brush_cursor_position_ = event->pos();
+        } else {
+            brush_cursor_position_.reset();
+        }
+        update_tool_cursor();
+        const QRectF brush = brush_cursor_rect();
+        if (!brush.isEmpty()) {
+            update(brush.adjusted(-3, -3, 3, 3).toAlignedRect());
+        }
         return;
     }
     if (event->button() != Qt::LeftButton) {
@@ -1553,7 +1627,7 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     });
     canvas_->setMinimumWidth(560);
     canvas_->set_brush_size(18);
-    canvas_->set_overlay_opacity(0.34);
+    canvas_->set_overlay_opacity(opacity_slider_->value() / 100.0);
     canvas_->set_tool(AnnotationTool::Pan);
     viewport_layout->addWidget(canvas_, 1);
 

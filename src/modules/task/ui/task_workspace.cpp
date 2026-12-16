@@ -800,9 +800,6 @@ void TaskWorkspace::activate_step(Step step) {
     if (step != Step::Annotation && !confirm_annotation_transition()) {
         return;
     }
-    if (step != Step::Annotation && active_step_ == Step::Annotation && annotation_browser_) {
-        annotation_browser_->clear_transient_sample_ids(false);
-    }
     if (step == Step::Data && active_step_ == Step::Annotation && service_) {
         data_->refresh();
     }
@@ -865,6 +862,10 @@ void TaskWorkspace::open_annotation_sample(const QString& sample_id,
         })) {
         return;
     }
+    if (!step_buttons_[static_cast<size_t>(Step::Annotation)]->isEnabled() ||
+        !confirm_annotation_transition()) {
+        return;
+    }
     QSet<QString> scope;
     for (const QString& id : sample_ids) {
         if (!id.isEmpty()) {
@@ -873,16 +874,15 @@ void TaskWorkspace::open_annotation_sample(const QString& sample_id,
     }
     scope.insert(sample_id);
     annotation_browser_->set_transient_sample_ids(scope, sample_id);
-    annotation_browser_->apply_filter(false);
     if (active_step_ != Step::Annotation) {
         activate_step(Step::Annotation);
-        if (active_step_ != Step::Annotation) {
-            annotation_browser_->clear_transient_sample_ids(false);
-            return;
-        }
+    } else {
+        annotation_browser_->apply_filter();
     }
-    if (!annotation_browser_->activate_sample_id(sample_id)) {
-        annotation_browser_->clear_transient_sample_ids();
+    // The existing Annotation filters may exclude the requested sample.
+    // Keep the Results subset and let the browser select a visible sample.
+    if (annotation_browser_->currentItem() && !annotation_browser_->currentItem()->isHidden()) {
+        annotation_browser_->scrollToItem(annotation_browser_->currentItem(), QAbstractItemView::EnsureVisible);
     }
 }
 

@@ -5,6 +5,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QToolButton>
+#include <QVBoxLayout>
 
 namespace studio {
 
@@ -27,9 +28,13 @@ protected:
 } // namespace
 
 SampleFilter::SampleFilter(QWidget* parent) : QWidget(parent) {
-    QHBoxLayout* layout = new QHBoxLayout(this);
+    QVBoxLayout* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(4);
+    QHBoxLayout* layout = new QHBoxLayout;
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(4);
+    root->addLayout(layout);
     splits_ = new QToolButton(this);
     classes_ = new QToolButton(this);
     for (QToolButton* button : {splits_, classes_}) {

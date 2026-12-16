@@ -65,6 +65,7 @@ private:
     void set_current_row_silently(int row);
 
     SampleFilter* filter_;
+    QToolButton* release_scope_ = nullptr;
     TaskWorkspaceService* service_ = nullptr;
     bool changing_current_ = false;
     int accepted_row_ = -1;

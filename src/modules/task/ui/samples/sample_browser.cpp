@@ -3,6 +3,8 @@
 
 #include "modules/task/ui/samples/thumbnail_loader.h"
 #include <QSignalBlocker>
+#include <QLayout>
+#include <QToolButton>
 #include "modules/task/presentation/sample_presentation.h"
 #include "modules/task/application/task_workspace_service.h"
 #include <algorithm>
@@ -12,6 +14,21 @@ namespace studio {
 SampleBrowser::SampleBrowser(QWidget* parent) : QListWidget(parent) {
     filter_ = new SampleFilter(parent);
     filter_->changed = [this] { apply_filter(); };
+    release_scope_ = new QToolButton(filter_);
+    release_scope_->setObjectName("releaseResultsSubsetButton");
+    release_scope_->setProperty("panelCommand", true);
+    release_scope_->setAccessibleName(tr("Release Results subset"));
+    release_scope_->setToolTip(tr("Release the Results subset and keep the current sample filters."));
+    release_scope_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    release_scope_->setMinimumHeight(24);
+    filter_->layout()->addWidget(release_scope_);
+    release_scope_->hide();
+    connect(release_scope_, &QToolButton::clicked, this, [this] {
+        if (filter_->before_change && !filter_->before_change()) {
+            return;
+        }
+        clear_transient_sample_ids();
+    });
     attach_thumbnails(this, Qt::UserRole + 3);
     setTextElideMode(Qt::ElideMiddle);
     setUniformItemSizes(true);
@@ -59,8 +76,7 @@ void SampleBrowser::bind_filter(TaskWorkspaceService* service, SampleFilterState
     transient_sample_ids_.clear();
     transient_focus_sample_id_.clear();
     filter_->bind(service, state);
-    filter_->setEnabled(true);
-    filter_->setToolTip({});
+    release_scope_->hide();
 }
 
 void SampleBrowser::set_transient_sample_ids(const QSet<QString>& sample_ids,
@@ -68,8 +84,8 @@ void SampleBrowser::set_transient_sample_ids(const QSet<QString>& sample_ids,
     transient_scope_active_ = true;
     transient_sample_ids_ = sample_ids;
     transient_focus_sample_id_ = focus_sample_id;
-    filter_->setEnabled(false);
-    filter_->setToolTip(tr("Browsing the current Results working set."));
+    release_scope_->setText(tr("Results subset (%1) · Release").arg(transient_sample_ids_.size()));
+    release_scope_->show();
 }
 
 void SampleBrowser::clear_transient_sample_ids(bool apply) {
@@ -79,8 +95,7 @@ void SampleBrowser::clear_transient_sample_ids(bool apply) {
     transient_scope_active_ = false;
     transient_sample_ids_.clear();
     transient_focus_sample_id_.clear();
-    filter_->setEnabled(true);
-    filter_->setToolTip({});
+    release_scope_->hide();
     if (apply) {
         apply_filter();
     }
@@ -117,8 +132,8 @@ void SampleBrowser::apply_filter(bool notify) {
         QListWidgetItem* entry = item(i);
         const QString sample_id = entry->data(Qt::UserRole).toString();
         const TaskSampleBinding* sample = samples.value(sample_id, nullptr);
-        const bool visible = sample && (transient_scope_active_
-            ? transient_sample_ids_.contains(sample_id) : filter_->matches(*sample));
+        const bool visible = sample && filter_->matches(*sample) &&
+            (!transient_scope_active_ || transient_sample_ids_.contains(sample_id));
         const bool hidden = !visible;
         if (visible && transient_scope_active_ && sample_id == transient_focus_sample_id_) {
             focus_row = i;

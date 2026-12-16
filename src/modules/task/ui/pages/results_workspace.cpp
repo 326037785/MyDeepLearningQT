@@ -21,11 +21,20 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QFontMetrics>
+#include <QItemSelectionModel>
+#include <QKeySequence>
+#include <QPainter>
 #include <QLabel>
 #include <QPushButton>
 #include <QSet>
+#include <QShortcut>
+#include <QStyle>
+#include <QStyledItemDelegate>
+#include <QStyleOptionViewItem>
 #include <QSignalBlocker>
 #include <QTableWidget>
+#include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -36,7 +45,6 @@
 
 namespace studio {
 
-using task_page::metric_card;
 using task_page::weight_type_label;
 
 namespace {
@@ -70,59 +78,139 @@ QString result_image_path(const ResultReference& reference) {
     }, reference.result);
 }
 
+class ResultsCellDelegate final : public QStyledItemDelegate {
+public:
+    explicit ResultsCellDelegate(QObject* parent) : QStyledItemDelegate(parent) {}
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override {
+        QStyledItemDelegate::paint(painter, option, index);
+        painter->save();
+        painter->setPen(QColor("#EDF1F3"));
+        painter->drawLine(option.rect.bottomLeft(), option.rect.bottomRight());
+        if (index.column() == 0 && (option.state & QStyle::State_Selected)) {
+            painter->fillRect(QRect(option.rect.left(), option.rect.top(), 3, option.rect.height()),
+                              QColor("#0A8E69"));
+        }
+        const QVariant fraction = index.data(Qt::UserRole + 1);
+        if (fraction.isValid()) {
+            const int text_width = option.fontMetrics.horizontalAdvance(index.data(Qt::DisplayRole).toString());
+            const int bar_width = std::min(46, option.rect.width() - text_width - 42);
+            if (bar_width >= 28) {
+                const QRectF track(option.rect.left() + 12, option.rect.center().y() - 2.5, bar_width, 5);
+                painter->setRenderHint(QPainter::Antialiasing);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(QColor("#DAE6E7"));
+                painter->drawRoundedRect(track, 2.5, 2.5);
+                const double value = std::clamp(fraction.toDouble(), 0.0, 1.0);
+                if (value > 0.0) {
+                    painter->setBrush(QColor("#49AC9C"));
+                    painter->drawRoundedRect(QRectF(track.left(), track.top(),
+                                                    track.width() * value, track.height()), 2.5, 2.5);
+                }
+            }
+        }
+        painter->restore();
+    }
+};
+
 } // namespace
 
 ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
-    auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(ThemeTokens::Space2, ThemeTokens::Space1,
-                             ThemeTokens::Space2, ThemeTokens::Space2);
-    root->setSpacing(ThemeTokens::Space1);
+    setObjectName("resultsWorkspace");
+    setStyleSheet(QStringLiteral(R"(
+        QWidget#resultsWorkspace { background: #F4F7F8; }
+        QWidget#resultsWorkspace QLabel { font-size: 14px; color: #263B47; }
+        QWidget#resultsWorkspace QLabel[resultsTitle=true] { font-size: 23px; font-weight: 700; }
+        QWidget#resultsWorkspace QLabel[resultsSectionTitle=true] { font-size: 17px; font-weight: 600; }
+        QWidget#resultsWorkspace QLabel[resultsCaption=true] { font-size: 13px; color: #5B707C; }
+        QWidget#resultsWorkspace QLabel[resultsMetricValue=true] { font-size: 29px; font-weight: 700; color: #173F46; }
+        QWidget#resultsWorkspace QLabel[resultsMetricValue=true][resultsPrimary=true] { color: #087A5C; }
+        QWidget#resultsWorkspace QLabel[resultsSupportValue=true] { font-size: 15px; font-weight: 600; color: #263B47; }
+        QWidget#resultsWorkspace QFrame[resultsPanel=true] { background: white; border: 1px solid #DCE4E7; border-radius: 9px; }
+        QWidget#resultsWorkspace QFrame[resultsMetricBlock=true] { border: 0; border-right: 1px solid #E6EBED; }
+        QWidget#resultsWorkspace QComboBox, QWidget#resultsWorkspace QDoubleSpinBox,
+        QWidget#resultsWorkspace QPushButton, QWidget#resultsWorkspace QToolButton {
+            font-size: 14px; padding: 5px 10px; border-radius: 5px;
+        }
+        QWidget#resultsWorkspace QToolButton { background: white; border: 1px solid #C8D6DA; }
+        QWidget#resultsWorkspace QToolButton:hover { border-color: #70BFAE; }
+        QWidget#resultsWorkspace QPushButton#resultsMetricToggle:checked {
+            background: #E0F6F1; color: #087A5C; border-color: #92D3C5;
+        }
+        QWidget#resultsWorkspace QTableWidget#taskResultsTable {
+            border: 0; border-radius: 0; background: white; font-size: 14px;
+        }
+        QWidget#resultsWorkspace QTableWidget#taskResultsTable::item { padding: 0 12px; }
+        QWidget#resultsWorkspace QTableWidget#taskResultsTable::item:selected { background: #E1F5F1; color: #123C35; }
+        QWidget#resultsWorkspace QTableWidget#taskResultsTable QHeaderView::section {
+            background: #F2F6F7; color: #49616E; font-size: 13px;
+            font-weight: 600; padding: 6px 12px; border: 0; border-bottom: 1px solid #DCE4E7;
+        }
+        QWidget#resultsWorkspace QFrame#resultsFooter { border: 0; border-top: 1px solid #DEE7EA; }
+    )"));
 
-    auto* top = new QHBoxLayout;
-    top->setSpacing(ThemeTokens::Space1);
-    top->addWidget(new QLabel(tr("Model"), this));
-    model_combo_ = new QComboBox(this);
+    QHBoxLayout* centered = new QHBoxLayout(this);
+    centered->setContentsMargins(12, 0, 12, 16);
+    centered->setSpacing(0);
+    QWidget* body = new QWidget(this);
+    body->setMaximumWidth(1424);
+    centered->addStretch(1);
+    centered->addWidget(body, 1000);
+    centered->addStretch(1);
+    QVBoxLayout* root = new QVBoxLayout(body);
+    root->setContentsMargins(0, 12, 0, 0);
+    root->setSpacing(14);
+
+    QHBoxLayout* top = new QHBoxLayout;
+    top->setSpacing(10);
+    QLabel* title = new QLabel(tr("Results"), body);
+    title->setProperty("resultsTitle", true);
+    top->addWidget(title);
+    top->addSpacing(8);
+    top->addWidget(new QLabel(tr("Model"), body));
+    model_combo_ = new QComboBox(body);
     model_combo_->setObjectName("resultsModelSelector");
     model_combo_->setMinimumContentsLength(14);
     model_combo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    model_combo_->setMaximumWidth(320);
-    top->addWidget(model_combo_);
-    top->addWidget(new QLabel(tr("Weight"), this));
-    weight_combo_ = new QComboBox(this);
+    model_combo_->setMinimumWidth(150);
+    model_combo_->setMaximumWidth(300);
+    top->addWidget(model_combo_, 1);
+    top->addWidget(new QLabel(tr("Weight"), body));
+    weight_combo_ = new QComboBox(body);
     weight_combo_->setObjectName("resultsWeightBranch");
-    weight_combo_->setMinimumContentsLength(14);
+    weight_combo_->setMinimumContentsLength(22);
     weight_combo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    weight_combo_->setMaximumWidth(280);
-    top->addWidget(weight_combo_);
+    weight_combo_->setMinimumWidth(220);
+    weight_combo_->setMaximumWidth(330);
+    top->addWidget(weight_combo_, 1);
     top->addStretch();
-    open_folder_ = new QPushButton(tr("Open folder"), this);
+    open_folder_ = new QPushButton(tr("Open folder"), body);
     open_folder_->setObjectName("openTaskResultsFolderButton");
-    open_folder_->setProperty("compact", true);
     open_folder_->setToolTip(tr("Open the persisted result directory"));
     top->addWidget(open_folder_);
-    export_button_ = new QPushButton(tr("Export"), this);
+    export_button_ = new QPushButton(tr("Export"), body);
     export_button_->setObjectName("exportTaskResultsButton");
-    export_button_->setProperty("accentSecondary", true);
+    export_button_->setProperty("primary", true);
     export_button_->setToolTip(tr("Export the selected persisted result"));
     top->addWidget(export_button_);
     root->addLayout(top);
 
-    content_ = new QWidget(this);
+    content_ = new QWidget(body);
     content_->setObjectName("taskResultsContent");
-    auto* content_layout = new QVBoxLayout(content_);
+    QVBoxLayout* content_layout = new QVBoxLayout(content_);
     content_layout->setContentsMargins(0, 0, 0, 0);
-    content_layout->setSpacing(ThemeTokens::Space1);
+    content_layout->setSpacing(14);
 
     performance_panel_ = new QFrame(content_);
     performance_panel_->setObjectName("taskResultsPerformance");
-    performance_panel_->setProperty("sectionPanel", true);
-    auto* performance_layout = new QVBoxLayout(performance_panel_);
-    performance_layout->setContentsMargins(ThemeTokens::Space2, ThemeTokens::Space1,
-                                           ThemeTokens::Space2, ThemeTokens::Space2);
-    performance_layout->setSpacing(ThemeTokens::Space1);
-    auto* performance_header = new QHBoxLayout;
-    auto* performance_title = new QLabel(tr("PERFORMANCE"), performance_panel_);
-    performance_title->setProperty("eyebrow", true);
+    performance_panel_->setProperty("resultsPanel", true);
+    QVBoxLayout* performance_layout = new QVBoxLayout(performance_panel_);
+    performance_layout->setContentsMargins(18, 12, 18, 16);
+    performance_layout->setSpacing(12);
+    QHBoxLayout* performance_header = new QHBoxLayout;
+    QLabel* performance_title = new QLabel(tr("Performance"), performance_panel_);
+    performance_title->setProperty("resultsSectionTitle", true);
     performance_header->addWidget(performance_title);
     performance_header->addStretch();
     performance_header->addWidget(new QLabel(tr("Scope"), performance_panel_));
@@ -132,86 +220,163 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
     performance_scope_->addItem(tr("Train"), QStringLiteral("train"));
     performance_scope_->addItem(tr("Validation"), QStringLiteral("validation"));
     performance_scope_->addItem(tr("Test"), QStringLiteral("test"));
+    performance_scope_->setMinimumWidth(140);
     performance_header->addWidget(performance_scope_);
     performance_layout->addLayout(performance_header);
     performance_layout_ = new QGridLayout;
-    performance_layout_->setHorizontalSpacing(ThemeTokens::Space2);
-    performance_layout_->setVerticalSpacing(ThemeTokens::Space1);
+    performance_layout_->setHorizontalSpacing(0);
+    performance_layout_->setVerticalSpacing(12);
     performance_layout->addLayout(performance_layout_);
     content_layout->addWidget(performance_panel_);
 
-    auto* samples_header = new QHBoxLayout;
-    auto* samples_title = new QLabel(tr("SAMPLE RESULTS"), content_);
-    samples_title->setProperty("eyebrow", true);
+    QFrame* samples_panel = new QFrame(content_);
+    samples_panel->setProperty("resultsPanel", true);
+    QVBoxLayout* samples_layout = new QVBoxLayout(samples_panel);
+    samples_layout->setContentsMargins(1, 1, 1, 1);
+    samples_layout->setSpacing(0);
+    QWidget* toolbar = new QWidget(samples_panel);
+    QVBoxLayout* toolbar_layout = new QVBoxLayout(toolbar);
+    toolbar_layout->setContentsMargins(16, 12, 16, 12);
+    toolbar_layout->setSpacing(8);
+    QHBoxLayout* samples_header = new QHBoxLayout;
+    QLabel* samples_title = new QLabel(tr("Sample results"), toolbar);
+    samples_title->setProperty("resultsSectionTitle", true);
     samples_header->addWidget(samples_title);
-    samples_header->addStretch();
-    state_ = new QLabel(content_);
+    state_ = new QLabel(toolbar);
     state_->setObjectName("taskResultsState");
-    state_->setProperty("meta", true);
+    state_->setProperty("resultsCaption", true);
     samples_header->addWidget(state_);
-    content_layout->addLayout(samples_header);
+    samples_header->addStretch();
 
-    auto* filters = new QHBoxLayout;
-    filters->setSpacing(ThemeTokens::Space1);
-    sample_filter_ = new SampleFilter(content_);
+    sample_filter_ = new SampleFilter(toolbar);
     sample_filter_->setObjectName("resultsSampleFilter");
-    sample_filter_->setMaximumWidth(360);
-    filters->addWidget(sample_filter_);
-    metric_filter_ = new QComboBox(content_);
+    sample_filter_->setMinimumWidth(250);
+    sample_filter_->setMaximumWidth(340);
+    for (QToolButton* button : sample_filter_->findChildren<QToolButton*>()) {
+        button->setFixedHeight(std::max(34, button->fontMetrics().height() + 16));
+    }
+    samples_header->addWidget(sample_filter_);
+    metric_toggle_ = new QPushButton(tr("Metric filter +"), toolbar);
+    metric_toggle_->setObjectName("resultsMetricToggle");
+    metric_toggle_->setCheckable(true);
+    samples_header->addWidget(metric_toggle_);
+    toolbar_layout->addLayout(samples_header);
+
+    metric_rule_ = new QWidget(toolbar);
+    QHBoxLayout* filters = new QHBoxLayout(metric_rule_);
+    filters->setContentsMargins(0, 0, 0, 0);
+    filters->setSpacing(8);
+    filters->addStretch();
+    metric_filter_ = new QComboBox(metric_rule_);
     metric_filter_->setObjectName("resultsMetricFilter");
+    metric_filter_->setMinimumWidth(175);
     metric_filter_->setEnabled(false);
     filters->addWidget(metric_filter_);
-    metric_condition_ = new QComboBox(content_);
+    metric_condition_ = new QComboBox(metric_rule_);
     metric_condition_->setObjectName("resultsMetricCondition");
     metric_condition_->addItem(tr("≥"), 0);
     metric_condition_->addItem(tr("≤"), 1);
+    metric_condition_->setMinimumWidth(64);
     metric_condition_->setEnabled(false);
     filters->addWidget(metric_condition_);
-    metric_value_ = new QDoubleSpinBox(content_);
+    metric_value_ = new QDoubleSpinBox(metric_rule_);
     metric_value_->setObjectName("resultsMetricValue");
     metric_value_->setDecimals(4);
     metric_value_->setRange(-1000000.0, 1000000.0);
     metric_value_->setSingleStep(0.1);
     metric_value_->setKeyboardTracking(false);
+    metric_value_->setMinimumWidth(125);
     metric_value_->setEnabled(false);
     filters->addWidget(metric_value_);
-    filters->addStretch();
-    content_layout->addLayout(filters);
+    QPushButton* clear_filter = new QPushButton(tr("Clear"), metric_rule_);
+    filters->addWidget(clear_filter);
+    toolbar_layout->addWidget(metric_rule_);
+    metric_rule_->hide();
+    samples_layout->addWidget(toolbar);
 
-    table_ = new QTableWidget(content_);
+    table_ = new QTableWidget(samples_panel);
     table_->setObjectName("taskResultsTable");
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setSelectionMode(QAbstractItemView::SingleSelection);
     table_->verticalHeader()->hide();
     table_->setSortingEnabled(false);
-    table_->setAlternatingRowColors(true);
+    table_->setAlternatingRowColors(false);
+    table_->setShowGrid(false);
+    table_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    table_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     table_->horizontalHeader()->setMinimumSectionSize(72);
+    table_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    table_->horizontalHeader()->setMinimumHeight(39);
     table_->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
-    table_->horizontalHeader()->setSortIndicatorShown(true);
+    table_->verticalHeader()->setDefaultSectionSize(std::max(40, table_->fontMetrics().height() + 16));
+    table_->horizontalHeader()->setSortIndicatorShown(false);
     table_->horizontalHeader()->setSectionsClickable(true);
-    content_layout->addWidget(table_, 1);
+    table_->setItemDelegate(new ResultsCellDelegate(table_));
+    samples_layout->addWidget(table_, 1);
+
+    QFrame* footer = new QFrame(samples_panel);
+    footer->setObjectName("resultsFooter");
+    QHBoxLayout* footer_layout = new QHBoxLayout(footer);
+    footer_layout->setContentsMargins(16, 10, 16, 10);
+    selected_sample_ = new QLabel(tr("Selected: —"), footer);
+    selected_sample_->setProperty("resultsCaption", true);
+    footer_layout->addWidget(selected_sample_);
+    footer_layout->addStretch();
+    QLabel* shortcut_hint = new QLabel(tr("Double-click a row or press Enter"), footer);
+    shortcut_hint->setProperty("resultsCaption", true);
+    footer_layout->addWidget(shortcut_hint);
+    open_annotation_ = new QPushButton(tr("Open in Annotation"), footer);
+    open_annotation_->setObjectName("resultsOpenAnnotation");
+    open_annotation_->setProperty("primary", true);
+    open_annotation_->setEnabled(false);
+    footer_layout->addWidget(open_annotation_);
+    samples_layout->addWidget(footer);
+    content_layout->addWidget(samples_panel, 1);
     root->addWidget(content_, 1);
 
-    empty_state_ = new QFrame(this);
+    const QList<QWidget*> controls{model_combo_, weight_combo_, open_folder_, export_button_,
+                                  performance_scope_, metric_toggle_, metric_filter_, metric_condition_,
+                                  metric_value_, clear_filter, open_annotation_};
+    for (QWidget* control : controls) {
+        control->setMinimumHeight(std::max(34, control->fontMetrics().height() + 16));
+    }
+
+    empty_state_ = new QFrame(body);
     empty_state_->setObjectName("taskResultsEmptyState");
     empty_state_->setProperty("emptyState", true);
-    empty_state_->setMaximumHeight(44);
-    auto* empty_layout = new QHBoxLayout(empty_state_);
-    empty_layout->setContentsMargins(ThemeTokens::Space2, ThemeTokens::Space1,
-                                     ThemeTokens::Space2, ThemeTokens::Space1);
-    auto* empty_copy = new QLabel(
+    QHBoxLayout* empty_layout = new QHBoxLayout(empty_state_);
+    empty_layout->setContentsMargins(18, 12, 18, 12);
+    QLabel* empty_copy = new QLabel(
         tr("No persisted result for this model and weight format."), empty_state_);
-    empty_copy->setProperty("meta", true);
+    empty_copy->setProperty("resultsCaption", true);
     empty_layout->addWidget(empty_copy);
     empty_layout->addStretch();
     empty_state_->hide();
     root->addWidget(empty_state_);
 
-    empty_filler_ = new QWidget(this);
+    empty_filler_ = new QWidget(body);
     empty_filler_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     empty_filler_->hide();
     root->addWidget(empty_filler_, 1);
+
+    connect(metric_toggle_, &QPushButton::toggled, this, [this](bool expanded) {
+        metric_rule_->setVisible(expanded);
+        if (!expanded) {
+            const bool was_active = metric_filter_->currentIndex() > 0;
+            const QSignalBlocker blocker(metric_filter_);
+            metric_filter_->setCurrentIndex(0);
+            metric_condition_->setEnabled(false);
+            metric_value_->setEnabled(false);
+            metric_toggle_->setText(tr("Metric filter +"));
+            if (was_active && !rebuilding_) {
+                refresh_table();
+            }
+        }
+    });
+    connect(clear_filter, &QPushButton::clicked, this, [this] {
+        metric_toggle_->setChecked(false);
+    });
 
     connect(model_combo_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
         if (rebuilding_ || !service_) {
@@ -254,6 +419,7 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
         const bool active = metric_filter_->currentIndex() > 0;
         metric_condition_->setEnabled(active);
         metric_value_->setEnabled(active);
+        metric_toggle_->setText(active ? tr("Metric filter · 1") : tr("Metric filter +"));
         if (!rebuilding_) {
             refresh_table();
         }
@@ -278,6 +444,7 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
             sort_column_ = column;
             sort_descending_ = false;
         }
+        table_->horizontalHeader()->setSortIndicatorShown(true);
         table_->horizontalHeader()->setSortIndicator(
             sort_column_, sort_descending_ ? Qt::DescendingOrder : Qt::AscendingOrder);
         refresh_table();
@@ -293,24 +460,45 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
     connect(export_button_, &QPushButton::clicked, this, [this] {
         export_results();
     });
-    connect(table_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
+    const auto open_sample = [this](int row) {
         if (!open_annotation_requested || row < 0 ||
             row >= static_cast<int>(rows_.size())) {
             return;
         }
         const QString sample_id = rows_[static_cast<size_t>(row)].sample_id;
-        if (sample_id.isEmpty()) {
+        if (sample_id.isEmpty() || !rows_[static_cast<size_t>(row)].openable) {
             return;
         }
         QStringList working_set;
         QSet<QString> seen;
         for (const RowData& data : rows_) {
-            if (!data.sample_id.isEmpty() && !seen.contains(data.sample_id)) {
+            if (data.openable && !data.sample_id.isEmpty() && !seen.contains(data.sample_id)) {
                 seen.insert(data.sample_id);
                 working_set.push_back(data.sample_id);
             }
         }
         open_annotation_requested(sample_id, working_set);
+    };
+    connect(table_, &QTableWidget::cellDoubleClicked, this, [open_sample](int row, int) {
+        open_sample(row);
+    });
+    connect(open_annotation_, &QPushButton::clicked, this, [this, open_sample] {
+        open_sample(table_->currentRow());
+    });
+    for (int key : {int(Qt::Key_Return), int(Qt::Key_Enter)}) {
+        QShortcut* shortcut = new QShortcut(QKeySequence(key), table_);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(shortcut, &QShortcut::activated, this, [this, open_sample] {
+            open_sample(table_->currentRow());
+        });
+    }
+    connect(table_, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
+        const bool valid = row >= 0 && row < static_cast<int>(rows_.size());
+        selected_sample_->setText(valid
+            ? tr("Selected: %1").arg(rows_[static_cast<size_t>(row)].cells.value(0))
+            : tr("Selected: —"));
+        open_annotation_->setEnabled(valid && rows_[static_cast<size_t>(row)].openable &&
+                                     static_cast<bool>(open_annotation_requested));
     });
     UiMetrics::apply_semantic_metrics(this);
     refresh();
@@ -422,17 +610,47 @@ void ResultsWorkspace::rebuild_performance_cards(const QString& task) {
         fields.append({"result_count", tr("Images")});
         fields.append({"mean_time_ms", tr("Mean time (ms)")});
     }
-    const int columns = task == "od" ? 5 : 6;
-    for (int index = 0; index < fields.size(); ++index) {
-        QLabel* value = nullptr;
-        QWidget* card = metric_card(fields[index].second, value, performance_panel_);
-        const int row = index / columns;
-        const int column = index % columns;
-        performance_layout_->addWidget(card, row, column);
+    const int quality_count = fields.isEmpty() ? 0 : fields.size() - 2;
+    const int quality_rows = task == "od" ? 2 : 1;
+    for (int index = 0; index < quality_count; ++index) {
+        QFrame* card = new QFrame(performance_panel_);
+        card->setProperty("resultsMetricBlock", true);
+        QVBoxLayout* layout = new QVBoxLayout(card);
+        layout->setContentsMargins(index % 4 == 0 ? 4 : 18, 0, 12, 0);
+        layout->setSpacing(4);
+        QLabel* name = new QLabel(fields[index].second, card);
+        name->setProperty("resultsCaption", true);
+        name->setWordWrap(true);
+        QLabel* value = new QLabel(QStringLiteral("—"), card);
+        value->setProperty("resultsMetricValue", true);
+        if (fields[index].first == "mean_iou") {
+            value->setProperty("resultsPrimary", true);
+        }
+        layout->addWidget(name);
+        layout->addWidget(value);
+        performance_layout_->addWidget(card, index / 4, index % 4);
         performance_cards_.push_back({fields[index].first, value});
     }
-    for (int column = 0; column < 6; ++column) {
-        performance_layout_->setColumnStretch(column, column < columns ? 1 : 0);
+    if (!fields.isEmpty()) {
+        QWidget* support = new QWidget(performance_panel_);
+        QGridLayout* support_layout = new QGridLayout(support);
+        support_layout->setContentsMargins(18, 0, 0, 0);
+        support_layout->setHorizontalSpacing(14);
+        support_layout->setVerticalSpacing(8);
+        for (int index = quality_count; index < fields.size(); ++index) {
+            QLabel* name = new QLabel(fields[index].second, support);
+            name->setProperty("resultsCaption", true);
+            QLabel* value = new QLabel(QStringLiteral("—"), support);
+            value->setProperty("resultsSupportValue", true);
+            value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            support_layout->addWidget(name, index - quality_count, 0);
+            support_layout->addWidget(value, index - quality_count, 1);
+            performance_cards_.push_back({fields[index].first, value});
+        }
+        performance_layout_->addWidget(support, 0, 4, quality_rows, 1, Qt::AlignVCenter);
+    }
+    for (int column = 0; column < 5; ++column) {
+        performance_layout_->setColumnStretch(column, column == 4 ? 2 : 1);
     }
     rebuilding_ = false;
 }
@@ -497,13 +715,33 @@ void ResultsWorkspace::configure_table(const QString& task) {
     }
     table_->setColumnCount(columns_.size());
     table_->setHorizontalHeaderLabels(headers);
-    table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    if (columns_.size() > 1) {
-        table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
-        table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Interactive);
-        table_->setColumnWidth(0, 200);
-        table_->setColumnWidth(1, 110);
+    table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    const QFontMetrics header_metrics(table_->horizontalHeader()->font());
+    const QFontMetrics cell_metrics(table_->font());
+    for (int column = 0; column < columns_.size(); ++column) {
+        const Column& field = columns_[column];
+        int width = std::max(header_metrics.horizontalAdvance(field.title) + 48,
+                             cell_metrics.horizontalAdvance(QStringLiteral("0.0000")) + 32);
+        if (field.key == "sample") {
+            width = std::max(width, 260);
+        } else if (field.key == "split") {
+            width = std::max(width, 128);
+        } else if (field.key == "mean_iou") {
+            width = std::max(width, 150);
+        } else if (field.numeric) {
+            width = std::max(width, 110);
+        } else {
+            width = std::max(width, 150);
+        }
+        table_->setColumnWidth(column, width);
     }
+    {
+        const QSignalBlocker blocker(metric_toggle_);
+        metric_toggle_->setChecked(false);
+        metric_toggle_->setText(tr("Metric filter +"));
+        metric_rule_->hide();
+    }
+    table_->horizontalHeader()->setSortIndicatorShown(sort_column_ >= 0 && sort_column_ < columns_.size());
     if (sort_column_ >= columns_.size()) {
         sort_column_ = -1;
         sort_descending_ = false;
@@ -651,6 +889,13 @@ void ResultsWorkspace::refresh_table() {
         configure_table(task);
         configured_table_task_ = task;
     }
+    QString previous_sample;
+    QString previous_image;
+    const int previous_row = table_->currentRow();
+    if (previous_row >= 0 && previous_row < static_cast<int>(rows_.size())) {
+        previous_sample = rows_[static_cast<size_t>(previous_row)].sample_id;
+        previous_image = rows_[static_cast<size_t>(previous_row)].image_path;
+    }
     rows_.clear();
     if (!result_set) {
         table_->setRowCount(0);
@@ -703,6 +948,8 @@ void ResultsWorkspace::refresh_table() {
         }
         RowData row;
         row.sample_id = sample_id;
+        row.image_path = image_path;
+        row.openable = sample && !sample->image_paths.empty();
         row.tooltip = tooltip;
         row.order = order++;
         auto add_text = [&row](const QString& text) {
@@ -827,28 +1074,46 @@ void ResultsWorkspace::refresh_table() {
         rows_.push_back(std::move(row));
     }
     sort_rows();
+    int selected_row = rows_.empty() ? -1 : 0;
     table_->setUpdatesEnabled(false);
-    table_->clearContents();
-    table_->setRowCount(static_cast<int>(rows_.size()));
-    for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-        const RowData& data = rows_[static_cast<size_t>(row)];
-        for (int column = 0; column < columns_.size(); ++column) {
-            auto* item = new QTableWidgetItem(data.cells.value(column));
-            item->setFlags(item->flags() & ~Qt::ItemIsEditable);
-            if (columns_[column].numeric) {
-                item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    {
+        const QSignalBlocker blocker(table_);
+        table_->clearSelection();
+        table_->setCurrentCell(-1, -1);
+        table_->clearContents();
+        table_->setRowCount(static_cast<int>(rows_.size()));
+        for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
+            const RowData& data = rows_[static_cast<size_t>(row)];
+            if (data.sample_id == previous_sample && data.image_path == previous_image) {
+                selected_row = row;
             }
-            if (column == 0 && !data.tooltip.isEmpty()) {
-                item->setToolTip(data.tooltip);
+            for (int column = 0; column < columns_.size(); ++column) {
+                QTableWidgetItem* item = new QTableWidgetItem(data.cells.value(column));
+                item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+                if (columns_[column].numeric) {
+                    item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                }
+                if (columns_[column].key == "mean_iou") {
+                    item->setData(Qt::UserRole + 1, data.sort_values.value(column));
+                }
+                if (column == 0 && !data.tooltip.isEmpty()) {
+                    item->setToolTip(data.tooltip);
+                }
+                table_->setItem(row, column, item);
             }
-            table_->setItem(row, column, item);
         }
+    }
+    selected_sample_->setText(tr("Selected: —"));
+    open_annotation_->setEnabled(false);
+    if (selected_row >= 0) {
+        table_->setCurrentCell(selected_row, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        table_->scrollToItem(table_->item(selected_row, 0), QAbstractItemView::EnsureVisible);
     }
     table_->setUpdatesEnabled(true);
     if (rows_.empty()) {
-        state_->setText(tr("No matching sample results."));
+        state_->setText(tr("No matching sample results. 0 / %1").arg(result_set->samples.size()));
     } else {
-        state_->setText(tr("%1 result(s)").arg(rows_.size()));
+        state_->setText(tr("%1 / %2").arg(rows_.size()).arg(result_set->samples.size()));
     }
 }
 
@@ -894,6 +1159,9 @@ void ResultsWorkspace::refresh() {
     }
     update_empty_state();
     if (!selected_result_set()) {
+        rows_.clear();
+        selected_sample_->setText(tr("Selected: —"));
+        open_annotation_->setEnabled(false);
         if (table_) {
             table_->setRowCount(0);
         }

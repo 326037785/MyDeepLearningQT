@@ -11,6 +11,11 @@
 #include <checkpoint/checkpoint_catalog.h>
 #include <infer_network/ov/common/openvino_runtime.h>
 #include <QComboBox>
+#include <QCheckBox>
+#include <QHeaderView>
+#include <QTableWidget>
+#include <QPushButton>
+#include <QUuid>
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -52,6 +57,97 @@ void copy_weight_files(jocelin::config::WeightType format, const QString& source
         }
     }
 }
+
+// The class table describes source channel order, not the target Node order.
+class ImportClassList final : public QWidget {
+public:
+    ImportClassList(bool segmentation, const std::vector<jocelin::model::ModelClass>& node_classes,
+                    QSpinBox* count, QWidget* parent)
+        : QWidget(parent), segmentation_(segmentation), node_classes_(node_classes), count_(count) {
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        register_ = new QCheckBox(tr("Register model class list"), this);
+        register_->setObjectName("importRegisterClasses");
+        layout->addWidget(register_);
+        details_ = new QWidget(this);
+        auto* details_layout = new QVBoxLayout(details_);
+        details_layout->setContentsMargins(0, 0, 0, 0);
+        auto* use_node = new QPushButton(tr("Use Node classes"), details_);
+        use_node->setObjectName("importUseNodeClasses");
+        details_layout->addWidget(use_node);
+        table_ = new QTableWidget(details_);
+        table_->setObjectName("importModelClasses");
+        table_->setColumnCount(1);
+        table_->setHorizontalHeaderLabels({tr("Class name (output order)")});
+        table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        table_->setMinimumHeight(150);
+        details_layout->addWidget(table_);
+        error_ = new QLabel(details_);
+        error_->setWordWrap(true);
+        details_layout->addWidget(error_);
+        layout->addWidget(details_);
+        details_->hide();
+        connect(register_, &QCheckBox::toggled, this, [this](bool enabled) {
+            if (enabled) resize_rows();
+            details_->setVisible(enabled);
+        });
+        connect(count_, qOverload<int>(&QSpinBox::valueChanged), this, [this](int) {
+            if (register_->isChecked()) resize_rows();
+        });
+        connect(use_node, &QPushButton::clicked, this, [this] {
+            if (static_cast<int>(node_classes_.size()) != count_->value()) {
+                error_->setText(tr("Node class count differs from model output count."));
+                return;
+            }
+            resize_rows();
+            for (int i = segmentation_ ? 1 : 0; i < table_->rowCount(); ++i) {
+                table_->item(i, 0)->setText(QString::fromStdString(node_classes_[static_cast<size_t>(i)].name));
+            }
+            error_->clear();
+        });
+    }
+
+    bool collect(std::vector<jocelin::model::ModelClass>& classes) {
+        classes.clear();
+        if (!register_->isChecked()) return true;
+        std::set<std::string> names;
+        for (int i = 0; i < table_->rowCount(); ++i) {
+            const std::string name = table_->item(i, 0)->text().trimmed().toStdString();
+            if (name.empty() || !names.insert(name).second) {
+                error_->setText(tr("Enter a unique, nonempty name for every output class."));
+                classes.clear();
+                return false;
+            }
+            const std::string id = segmentation_ && i == 0 ? "background" :
+                QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+            classes.push_back({id, name});
+        }
+        return true;
+    }
+
+private:
+    void resize_rows() {
+        table_->setRowCount(count_->value());
+        for (int i = 0; i < table_->rowCount(); ++i) {
+            table_->setVerticalHeaderItem(i, new QTableWidgetItem(QString::number(i)));
+            if (!table_->item(i, 0)) table_->setItem(i, 0, new QTableWidgetItem);
+        }
+        if (segmentation_ && table_->rowCount() > 0) {
+            auto* background = table_->item(0, 0);
+            background->setText(QStringLiteral("background"));
+            background->setFlags(background->flags() & ~Qt::ItemIsEditable);
+        }
+        error_->clear();
+    }
+
+    bool segmentation_;
+    std::vector<jocelin::model::ModelClass> node_classes_;
+    QSpinBox* count_;
+    QCheckBox* register_;
+    QWidget* details_;
+    QTableWidget* table_;
+    QLabel* error_;
+};
 
 } // namespace
 
@@ -228,6 +324,7 @@ void ModelActions::import_model(int node_id) {
             throw std::runtime_error("OpenVINO classification model package requires classes");
         }
         const int declared_class_channels = config.num_classes;
+        bool class_list_confirmed = false;
         std::optional<jocelin::checkpoint::CheckpointMetadata> metadata;
         if (!inference_package) {
             try {
@@ -307,8 +404,15 @@ void ModelActions::import_model(int node_id) {
             count->setValue(std::max(2, config.num_classes));
             layout->addRow(task.task == "sg" ? tr("Output classes (including background)") : tr("Output classes"), count);
             QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+            ImportClassList* class_list = new ImportClassList(task.task == "sg", task_service.training_classes(), count, &dialog);
+            layout->addRow(class_list);
             layout->addRow(buttons);
-            connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+            connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+                if (class_list->collect(classes)) {
+                    class_list_confirmed = true;
+                    dialog.accept();
+                }
+            });
             connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
             if (dialog.exec() != QDialog::Accepted) {
                 return;
@@ -330,6 +434,32 @@ void ModelActions::import_model(int node_id) {
         const std::string imported_scale = jocelin::config::to_string(config.model_scale);
         if (!supports_model_spec(imported_task, imported_scale, config.model_index)) {
             throw std::runtime_error("imported model spec is not registered for this task");
+        }
+        const bool package_class_space = manifest_spec && manifest_has_class_space &&
+            declared_class_channels == config.num_classes &&
+            (task.task != "sg" || classes.front().name == "background");
+        if (!class_list_confirmed && !package_class_space && (metadata || manifest_spec) && !inference_package) {
+            QDialog dialog(dialog_parent_);
+            dialog.setObjectName("importModelClassDialog");
+            dialog.setWindowTitle(tr("Model class list"));
+            auto* layout = new QFormLayout(&dialog);
+            auto* count = new QSpinBox(&dialog);
+            count->setRange(1, std::max(1, config.num_classes));
+            count->setValue(config.num_classes);
+            count->setEnabled(false);
+            layout->addRow(tr("Output classes"), count);
+            auto* class_list = new ImportClassList(task.task == "sg", task_service.training_classes(), count, &dialog);
+            layout->addRow(class_list);
+            auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+            layout->addRow(buttons);
+            connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+                if (class_list->collect(classes)) {
+                    class_list_confirmed = true;
+                    dialog.accept();
+                }
+            });
+            connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+            if (dialog.exec() != QDialog::Accepted) return;
         }
         const QString stamp = QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmsszzz");
         const QString asset_directory = QDir(project_.node_models_directory(node_id))
@@ -353,10 +483,8 @@ void ModelActions::import_model(int node_id) {
         model.metric = object.value("metric").toDouble(0.0);
         model.creation_mode = jocelin::model::ModelCreationMode::Import;
         model.training_status = jocelin::model::ModelTrainingStatus::Imported;
-        const bool software_package = manifest_spec && manifest_has_class_space &&
-            object.value("software_trained").toBool() && declared_class_channels == config.num_classes;
-        model.imported_from_software_training = software_package;
-        if (software_package) {
+        model.imported_from_software_training = manifest_spec && object.value("software_trained").toBool();
+        if (class_list_confirmed || package_class_space) {
             model.classes = std::move(classes);
         }
         for (const auto& weight : import_weights) {

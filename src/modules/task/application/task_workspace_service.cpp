@@ -1133,14 +1133,13 @@ std::vector<jocelin::model::ModelClass> TaskWorkspaceService::training_classes()
 
 bool TaskWorkspaceService::training_class_space_matches(const jocelin::model::ModelEntry& model) const {
     const auto classes = training_classes();
-    return std::equal(model.classes.begin(), model.classes.end(), classes.begin(), classes.end(),
+    return !model.classes.empty() && std::equal(model.classes.begin(), model.classes.end(), classes.begin(), classes.end(),
         [](const auto& source, const auto& target) { return source.name == target.name; });
 }
 
 bool TaskWorkspaceService::inference_class_space_matches(const jocelin::model::ModelEntry& model) const {
-    const bool trusted = model.creation_mode != jocelin::model::ModelCreationMode::Import ||
-        model.imported_from_software_training;
-    return trusted && class_permutation(model.classes, training_classes()).has_value();
+    const auto labels = class_permutation(model.classes, training_classes());
+    return labels.has_value() && (model.task != jocelin::config::ToolType::Sg || labels->front() == 0);
 }
 
 ModelPatchSettings TaskWorkspaceService::model_patch_settings(const jocelin::model::ModelEntry& model) const {
@@ -1462,10 +1461,8 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
 
     const std::set<std::string> requested(
         config.inference_images.begin(), config.inference_images.end());
-    const bool trusted = model.creation_mode != jocelin::model::ModelCreationMode::Import ||
-        model.imported_from_software_training;
-    const auto labels = trusted ? class_permutation(training_classes(), model.classes) : std::nullopt;
-    if (!labels) {
+    const auto labels = class_permutation(training_classes(), model.classes);
+    if (!labels || (model.task == jocelin::config::ToolType::Sg && labels->front() != 0)) {
         throw std::runtime_error("selected model class space does not match the current Task");
     }
     const int num_classes = static_cast<int>(model.classes.size());

@@ -50,10 +50,10 @@ public:
     void mark_saved();
     void clear();
     bool save(const QString& mask_path, QString* error);
-    void set_brush_size(int size) { interaction_.set_brush_size(size); }
-    void set_class_value(int value) { class_value_ = value; }
+    void set_brush_size(int size) { interaction_.set_brush_size(size); update(); }
+    void set_class_value(int value) { class_value_ = value; update(); }
     void set_class_display(const QHash<int, QColor>& colors, const QSet<int>& hidden);
-    void set_editing_enabled(bool enabled) { editing_enabled_ = enabled; }
+    void set_editing_enabled(bool enabled) { editing_enabled_ = enabled; update_tool_cursor(); update(); }
     void remap_class_labels(const std::vector<int>& labels);
     void set_eraser(bool eraser) { set_tool(eraser ? AnnotationTool::Eraser : AnnotationTool::Brush); }
     void set_tool(AnnotationTool tool);
@@ -111,6 +111,7 @@ protected:
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
@@ -124,6 +125,8 @@ private:
     QPointF image_position(const QPointF& widget_point) const;
     QPointF widget_position(const QPointF& image_point) const;
     int resolve_class() const;
+    void update_tool_cursor();
+    QRectF brush_cursor_rect() const;
     void paint_at(const QPoint& point);
     void paint_segment(const QPoint& from, const QPoint& to);
     void fill_at(const QPoint& point);
@@ -157,6 +160,7 @@ private:
     bool editing_enabled_ = true;
     ImagePanInteraction pan_;
     int class_value_ = 0;
+    std::optional<QPoint> brush_cursor_position_;
     AnnotationToolInteraction interaction_;
     SelectionTransformInteraction transform_;
     std::optional<LabelRegionSelection> transform_region_;

@@ -631,8 +631,6 @@ void ExecutionModule::start_training(
                 throw std::runtime_error(
                     "selected Task model has no available LibTorch training weight");
             const bool trained_here = parent->creation_mode != jocelin::model::ModelCreationMode::Import;
-            const bool known_software_source = !parent->classes.empty() &&
-                (trained_here || parent->imported_from_software_training);
             const bool same_class_space = service.training_class_space_matches(*parent);
             if (launch.mode == "inherit") {
                 if (!trained_here || !same_class_space || parent->task != tool_type ||
@@ -650,7 +648,7 @@ void ExecutionModule::start_training(
                 jocelin::checkpoint::require_matching_spec(metadata, expected);
                 inheritance_class_channels = metadata.num_classes;
                 legacy_domain = ErrorDomain::Unknown;
-            } else if (!known_software_source) {
+            } else if (parent->classes.empty()) {
                 transfer_policy = jocelin::config::TransferPolicy::ResetClassAndBoxOutputs;
             } else if (!same_class_space) {
                 transfer_policy = jocelin::config::TransferPolicy::ResetClassOutput;

@@ -46,6 +46,8 @@ private:
     };
     struct RowData {
         QString sample_id;
+        QString image_path;
+        bool openable = false;
         QStringList cells;
         QVector<QVariant> sort_values;
         QString tooltip;
@@ -93,10 +95,14 @@ private:
 
     SampleFilter* sample_filter_ = nullptr;
     SampleFilterState local_filter_state_;
+    QPushButton* metric_toggle_ = nullptr;
+    QWidget* metric_rule_ = nullptr;
     QComboBox* metric_filter_ = nullptr;
     QComboBox* metric_condition_ = nullptr;
     QDoubleSpinBox* metric_value_ = nullptr;
     QTableWidget* table_ = nullptr;
+    QLabel* selected_sample_ = nullptr;
+    QPushButton* open_annotation_ = nullptr;
 
     QVector<Column> columns_;
     std::vector<RowData> rows_;
