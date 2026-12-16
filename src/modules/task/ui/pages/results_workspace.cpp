@@ -23,6 +23,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QTableWidget>
 #include <QUrl>
@@ -84,13 +85,15 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
     model_combo_->setObjectName("resultsModelSelector");
     model_combo_->setMinimumContentsLength(14);
     model_combo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    top->addWidget(model_combo_, 1);
+    model_combo_->setMaximumWidth(320);
+    top->addWidget(model_combo_);
     top->addWidget(new QLabel(tr("Weight"), this));
     weight_combo_ = new QComboBox(this);
     weight_combo_->setObjectName("resultsWeightBranch");
     weight_combo_->setMinimumContentsLength(14);
     weight_combo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    top->addWidget(weight_combo_, 1);
+    weight_combo_->setMaximumWidth(280);
+    top->addWidget(weight_combo_);
     top->addStretch();
     open_folder_ = new QPushButton(tr("Open folder"), this);
     open_folder_->setObjectName("openTaskResultsFolderButton");
@@ -152,6 +155,7 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
     filters->setSpacing(ThemeTokens::Space1);
     sample_filter_ = new SampleFilter(content_);
     sample_filter_->setObjectName("resultsSampleFilter");
+    sample_filter_->setMaximumWidth(360);
     filters->addWidget(sample_filter_);
     metric_filter_ = new QComboBox(content_);
     metric_filter_->setObjectName("resultsMetricFilter");
@@ -168,6 +172,7 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
     metric_value_->setDecimals(4);
     metric_value_->setRange(-1000000.0, 1000000.0);
     metric_value_->setSingleStep(0.1);
+    metric_value_->setKeyboardTracking(false);
     metric_value_->setEnabled(false);
     filters->addWidget(metric_value_);
     filters->addStretch();
@@ -180,6 +185,9 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
     table_->setSelectionMode(QAbstractItemView::SingleSelection);
     table_->verticalHeader()->hide();
     table_->setSortingEnabled(false);
+    table_->setAlternatingRowColors(true);
+    table_->horizontalHeader()->setMinimumSectionSize(72);
+    table_->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
     table_->horizontalHeader()->setSortIndicatorShown(true);
     table_->horizontalHeader()->setSectionsClickable(true);
     content_layout->addWidget(table_, 1);
@@ -212,7 +220,9 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
         const QString model_id = model_combo_->currentData().toString();
         if (service_->selected_model_id() != model_id) {
             service_->select_inference_model(model_id);
-            refresh();
+            if (!service_->inference_selection_changed) {
+                refresh();
+            }
         }
     });
     connect(weight_combo_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
@@ -225,7 +235,9 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
         if (service_->selected_model_id() != model_id ||
             service_->selected_weight_id() != weight_id) {
             service_->select_inference_result(model_id, weight_id);
-            refresh();
+            if (!service_->inference_selection_changed) {
+                refresh();
+            }
         }
     });
     connect(performance_scope_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
@@ -281,6 +293,25 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
     connect(export_button_, &QPushButton::clicked, this, [this] {
         export_results();
     });
+    connect(table_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
+        if (!open_annotation_requested || row < 0 ||
+            row >= static_cast<int>(rows_.size())) {
+            return;
+        }
+        const QString sample_id = rows_[static_cast<size_t>(row)].sample_id;
+        if (sample_id.isEmpty()) {
+            return;
+        }
+        QStringList working_set;
+        QSet<QString> seen;
+        for (const RowData& data : rows_) {
+            if (!data.sample_id.isEmpty() && !seen.contains(data.sample_id)) {
+                seen.insert(data.sample_id);
+                working_set.push_back(data.sample_id);
+            }
+        }
+        open_annotation_requested(sample_id, working_set);
+    });
     UiMetrics::apply_semantic_metrics(this);
     refresh();
 }
@@ -310,6 +341,7 @@ void ResultsWorkspace::set_service(TaskWorkspaceService* service) {
         configured_table_task_.clear();
         columns_.clear();
         rows_.clear();
+        table_->setRowCount(0);
         sort_column_ = -1;
         sort_descending_ = false;
     }
@@ -386,16 +418,21 @@ void ResultsWorkspace::rebuild_performance_cards(const QString& task) {
                   {"false_negatives", tr("False negatives")},
                   {"false_positives_per_negative_image", tr("FP / negative image")}};
     }
+    if (!fields.isEmpty()) {
+        fields.append({"result_count", tr("Images")});
+        fields.append({"mean_time_ms", tr("Mean time (ms)")});
+    }
+    const int columns = task == "od" ? 5 : 6;
     for (int index = 0; index < fields.size(); ++index) {
         QLabel* value = nullptr;
         QWidget* card = metric_card(fields[index].second, value, performance_panel_);
-        const int row = index / 4;
-        const int column = index % 4;
+        const int row = index / columns;
+        const int column = index % columns;
         performance_layout_->addWidget(card, row, column);
         performance_cards_.push_back({fields[index].first, value});
     }
-    for (int column = 0; column < 4; ++column) {
-        performance_layout_->setColumnStretch(column, 1);
+    for (int column = 0; column < 6; ++column) {
+        performance_layout_->setColumnStretch(column, column < columns ? 1 : 0);
     }
     rebuilding_ = false;
 }
@@ -409,6 +446,7 @@ void ResultsWorkspace::configure_table(const QString& task) {
     if (task == "cls") {
         columns_ = {
             {QStringLiteral("sample"), tr("Sample"), false},
+            {QStringLiteral("split"), tr("Split"), false},
             {QStringLiteral("prediction"), tr("Prediction"), false},
             {QStringLiteral("target"), tr("Target"), false},
             {QStringLiteral("confidence"), tr("Confidence"), true},
@@ -417,6 +455,7 @@ void ResultsWorkspace::configure_table(const QString& task) {
     } else if (task == "sg") {
         columns_ = {
             {QStringLiteral("sample"), tr("Sample"), false},
+            {QStringLiteral("split"), tr("Split"), false},
             {QStringLiteral("mean_iou"), tr("Mean IoU"), true},
             {QStringLiteral("precision"), tr("Precision"), true},
             {QStringLiteral("recall"), tr("Recall"), true},
@@ -427,6 +466,7 @@ void ResultsWorkspace::configure_table(const QString& task) {
     } else if (task == "od") {
         columns_ = {
             {QStringLiteral("sample"), tr("Sample"), false},
+            {QStringLiteral("split"), tr("Split"), false},
             {QStringLiteral("detections"), tr("Detections"), true},
             {QStringLiteral("true_positives"), tr("TP"), true},
             {QStringLiteral("false_positives"), tr("FP"), true},
@@ -457,9 +497,12 @@ void ResultsWorkspace::configure_table(const QString& task) {
     }
     table_->setColumnCount(columns_.size());
     table_->setHorizontalHeaderLabels(headers);
-    table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    if (columns_.size() > 0) {
-        table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    if (columns_.size() > 1) {
+        table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
+        table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Interactive);
+        table_->setColumnWidth(0, 200);
+        table_->setColumnWidth(1, 110);
     }
     if (sort_column_ >= columns_.size()) {
         sort_column_ = -1;
@@ -509,6 +552,23 @@ void ResultsWorkspace::refresh_performance() {
     const QString task = QString::fromStdString(service_->task().task);
     const std::optional<QSet<QString>> scope = performance_scope_samples();
     const QSet<QString>* filter = scope.has_value() ? &*scope : nullptr;
+    std::size_t result_count = 0;
+    std::size_t timed_count = 0;
+    double total_time_ms = 0.0;
+    for (const ResultReference& reference : result_set->samples) {
+        if (filter && !filter->contains(QString::fromStdString(reference.source_sample_id))) {
+            continue;
+        }
+        ++result_count;
+        if (reference.inference_time_ms) {
+            total_time_ms += *reference.inference_time_ms;
+            ++timed_count;
+        }
+    }
+    set_performance_value("result_count", QString::number(static_cast<qulonglong>(result_count)));
+    if (timed_count > 0) {
+        set_performance_value("mean_time_ms", QString::number(total_time_ms / timed_count, 'f', 2));
+    }
     if (task == "cls") {
         const auto metrics = service_->classification_metrics(*result_set, filter);
         if (!metrics.available) {
@@ -597,7 +657,6 @@ void ResultsWorkspace::refresh_table() {
         state_->clear();
         return;
     }
-    sample_filter_->refresh_classes();
     const auto& binding = service_->binding();
     QHash<QString, const TaskSampleBinding*> samples_by_id;
     QHash<QString, int> sample_indices;
@@ -622,13 +681,28 @@ void ResultsWorkspace::refresh_table() {
                 continue;
             }
         }
+        const QString image_path = result_image_path(reference);
         QString sample_name = sample_id;
-        QString tooltip = result_image_path(reference);
-        if (sample && source_index >= 0) {
+        QString split_name = QStringLiteral("—");
+        QString tooltip = image_path;
+        if (sample && source_index >= 0 && !sample->image_paths.empty()) {
             sample_name = image_display_name(source_index, *sample);
-            tooltip = sample_image_tooltip(sample_name, *sample, annotation_label(*sample));
+            split_name = split_label(sample->split);
+            if (sample->image_paths.size() > 1) {
+                const QString absolute_path = QFileInfo(image_path).absoluteFilePath();
+                for (size_t i = 0; i < sample->image_paths.size(); ++i) {
+                    if (QFileInfo(QString::fromStdString(sample->image_paths[i])).absoluteFilePath() == absolute_path) {
+                        sample_name += tr(" · %1/%2").arg(i + 1).arg(sample->image_paths.size());
+                        break;
+                    }
+                }
+            }
+            // Results consumes metadata, not image files. Never probe image headers per row.
+            tooltip = tr("Sample: %1\nPath: %2\nSplit: %3\nAnnotation: %4")
+                .arg(sample_name, image_path, split_name, annotation_label(*sample));
         }
         RowData row;
+        row.sample_id = sample_id;
         row.tooltip = tooltip;
         row.order = order++;
         auto add_text = [&row](const QString& text) {
@@ -663,6 +737,7 @@ void ResultsWorkspace::refresh_table() {
                 continue;
             }
             add_text(sample_name);
+            add_text(split_name);
             add_text(classification_class_name(value->predicted_class, model));
             QString target_name = QStringLiteral("—");
             std::optional<double> accuracy;
@@ -687,6 +762,7 @@ void ResultsWorkspace::refresh_table() {
                 continue;
             }
             add_text(sample_name);
+            add_text(split_name);
             const bool available = value->metrics.available;
             add_number(available ? std::optional<double>(value->metrics.mean_iou) : std::nullopt,
                        available ? QString::number(value->metrics.mean_iou, 'f', 4) : QString{});
@@ -705,6 +781,7 @@ void ResultsWorkspace::refresh_table() {
                 continue;
             }
             add_text(sample_name);
+            add_text(split_name);
             add_count(value->detections.size());
             std::optional<std::size_t> tp;
             std::optional<std::size_t> fp;
@@ -794,7 +871,19 @@ void ResultsWorkspace::update_empty_state() {
     }
 }
 
+void ResultsWorkspace::set_active(bool active) {
+    active_ = active;
+    if (active_ && dirty_) {
+        refresh();
+    }
+}
+
 void ResultsWorkspace::refresh() {
+    dirty_ = true;
+    if (!active_ && service_) {
+        return;
+    }
+    dirty_ = false;
     rebuilding_ = true;
     rebuild_selectors();
     rebuilding_ = false;
@@ -818,6 +907,7 @@ void ResultsWorkspace::refresh() {
         }
         return;
     }
+    sample_filter_->refresh_classes();
     refresh_performance();
     refresh_table();
 }

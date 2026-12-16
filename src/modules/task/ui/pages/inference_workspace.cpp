@@ -636,6 +636,15 @@ void InferenceWorkspace::commit_result_selection() {
     const ModelWeightSelection checked = model_browser_->checked_weights();
     if (checked.size() == 1) {
         service_->select_inference_result(checked.front().first, checked.front().second);
+        if (!service_->inference_selection_changed) {
+            refresh_canvas();
+        }
+    }
+}
+
+void InferenceWorkspace::set_active(bool active) {
+    active_ = active;
+    if (active_ && canvas_dirty_) {
         refresh_canvas();
     }
 }
@@ -766,6 +775,11 @@ bool inference_weight_available(const jocelin::model::ModelWeight& weight, const
 } // namespace
 
 void InferenceWorkspace::refresh_canvas() {
+    if (!active_ && service_) {
+        canvas_dirty_ = true;
+        return;
+    }
+    canvas_dirty_ = false;
     if (service_ && !busy_)
         set_runtime_state(state_, service_->selected_inference_result() ? QStringLiteral("completed") : QStringLiteral("idle"));
     if (!canvas_stack_ || !segmentation_canvas_ || !classification_canvas_) return;

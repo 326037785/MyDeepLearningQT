@@ -29,6 +29,10 @@ public:
     SampleFilter* filter() const { return filter_; }
     void bind_filter(TaskWorkspaceService* service, SampleFilterState* state);
     void apply_filter(bool notify = true);
+    void set_transient_sample_ids(const QSet<QString>& sample_ids,
+                                  const QString& focus_sample_id = {});
+    void clear_transient_sample_ids(bool apply = true);
+    bool activate_sample_id(const QString& sample_id);
     int adjacent_row(int direction) const;
     void move_visible(int direction);
     std::function<void()> visibility_changed;
@@ -64,6 +68,9 @@ private:
     TaskWorkspaceService* service_ = nullptr;
     bool changing_current_ = false;
     int accepted_row_ = -1;
+    bool transient_scope_active_ = false;
+    QSet<QString> transient_sample_ids_;
+    QString transient_focus_sample_id_;
 };
 
 } // namespace studio

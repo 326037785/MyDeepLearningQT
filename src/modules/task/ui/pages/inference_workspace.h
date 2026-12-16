@@ -40,6 +40,7 @@ public:
     QSet<QString> visible_paths() const;
     void set_service(TaskWorkspaceService* service);
     void set_models(const std::vector<jocelin::model::ModelEntry>& models);
+    void set_active(bool active);
     void synchronize_result_selection();
     void refresh();
     void refresh_samples();
@@ -62,6 +63,8 @@ public:
 private:
     void update_sample_rows(bool restore_scope);
     QString canvas_key_;
+    bool active_ = true;
+    bool canvas_dirty_ = true;
     void update_models();
     void commit_result_selection();
     void refresh_canvas();

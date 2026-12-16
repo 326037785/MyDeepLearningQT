@@ -55,7 +55,35 @@ SampleBrowser::SampleBrowser(QWidget* parent) : QListWidget(parent) {
 
 void SampleBrowser::bind_filter(TaskWorkspaceService* service, SampleFilterState* state) {
     service_ = service;
+    transient_scope_active_ = false;
+    transient_sample_ids_.clear();
+    transient_focus_sample_id_.clear();
     filter_->bind(service, state);
+    filter_->setEnabled(true);
+    filter_->setToolTip({});
+}
+
+void SampleBrowser::set_transient_sample_ids(const QSet<QString>& sample_ids,
+                                             const QString& focus_sample_id) {
+    transient_scope_active_ = true;
+    transient_sample_ids_ = sample_ids;
+    transient_focus_sample_id_ = focus_sample_id;
+    filter_->setEnabled(false);
+    filter_->setToolTip(tr("Browsing the current Results working set."));
+}
+
+void SampleBrowser::clear_transient_sample_ids(bool apply) {
+    if (!transient_scope_active_) {
+        return;
+    }
+    transient_scope_active_ = false;
+    transient_sample_ids_.clear();
+    transient_focus_sample_id_.clear();
+    filter_->setEnabled(true);
+    filter_->setToolTip({});
+    if (apply) {
+        apply_filter();
+    }
 }
 
 int SampleBrowser::adjacent_row(int direction) const {
@@ -84,10 +112,17 @@ void SampleBrowser::apply_filter(bool notify) {
     for (const TaskSampleBinding& sample : service_->binding().samples) {
         samples.insert(QString::fromStdString(sample.sample_id), &sample);
     }
+    int focus_row = -1;
     for (int i = 0; i < count(); ++i) {
         QListWidgetItem* entry = item(i);
-        const TaskSampleBinding* sample = samples.value(entry->data(Qt::UserRole).toString(), nullptr);
-        const bool hidden = !sample || !filter_->matches(*sample);
+        const QString sample_id = entry->data(Qt::UserRole).toString();
+        const TaskSampleBinding* sample = samples.value(sample_id, nullptr);
+        const bool visible = sample && (transient_scope_active_
+            ? transient_sample_ids_.contains(sample_id) : filter_->matches(*sample));
+        const bool hidden = !visible;
+        if (visible && transient_scope_active_ && sample_id == transient_focus_sample_id_) {
+            focus_row = i;
+        }
         if (sample) {
             const QString old_split = entry->data(Qt::UserRole + 4).toString();
             const QString split = split_label(sample->split);
@@ -103,17 +138,22 @@ void SampleBrowser::apply_filter(bool notify) {
             entry->setHidden(hidden);
         }
     }
-    if (previous < 0 || isRowHidden(previous)) {
-        int next = adjacent_row(1);
+    if (focus_row >= 0 || previous < 0 || isRowHidden(previous)) {
+        int next = focus_row;
+        if (next < 0) {
+            next = adjacent_row(1);
+        }
         if (next < 0) {
             next = adjacent_row(-1);
         }
-        setCurrentRow(next, selectedItems().isEmpty() ? QItemSelectionModel::ClearAndSelect : QItemSelectionModel::NoUpdate);
+        setCurrentRow(next, focus_row >= 0 || selectedItems().isEmpty()
+            ? QItemSelectionModel::ClearAndSelect : QItemSelectionModel::NoUpdate);
         accepted_row_ = next;
         if (notify && current_requested && previous != next) {
             current_requested(current_source_index(), current_sample_id());
         }
     }
+    transient_focus_sample_id_.clear();
     if (visibility_changed) {
         visibility_changed();
     }
@@ -243,6 +283,31 @@ void SampleBrowser::set_current_row_silently(int row) {
     QSignalBlocker blocker(this);
     setCurrentRow(row);
     accepted_row_ = row;
+}
+
+bool SampleBrowser::activate_sample_id(const QString& sample_id) {
+    for (int row = 0; row < count(); ++row) {
+        QListWidgetItem* entry = item(row);
+        if (entry->data(Qt::UserRole).toString() != sample_id) {
+            continue;
+        }
+        if (isRowHidden(row)) {
+            return false;
+        }
+        const bool changed = currentRow() != row;
+        if (changed) {
+            setCurrentRow(row);
+        }
+        scrollToItem(entry, QAbstractItemView::PositionAtCenter);
+        if (current_sample_id() != sample_id) {
+            return false;
+        }
+        if (!changed && current_requested) {
+            return current_requested(current_source_index(), sample_id);
+        }
+        return true;
+    }
+    return false;
 }
 
 void SampleBrowser::append_context_actions(QMenu& menu, const std::vector<std::string>& ids) {

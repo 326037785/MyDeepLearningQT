@@ -30,6 +30,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStyle>
@@ -132,9 +133,14 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
     pages_->addWidget(inference_);
     results_ = new ResultsWorkspace(pages_);
     pages_->addWidget(results_);
+    inference_->set_active(false);
+    results_->set_active(false);
     split_->filter_state = &filters.split;
     inference_->filter_state = &filters.inference;
     results_->filter_state = &filters.results;
+    results_->open_annotation_requested = [this](const QString& sample_id, const QStringList& sample_ids) {
+        open_annotation_sample(sample_id, sample_ids);
+    };
     root->addWidget(pages_, 1);
 
     connect(back, &QToolButton::clicked, this, [this] {
@@ -537,6 +543,8 @@ std::string TaskWorkspace::choose_annotation_class() {
 void TaskWorkspace::bind(
     WorkflowGraph* graph, int node_id)
 {
+    results_->set_active(false);
+    inference_->set_active(false);
     graph_ = graph;
     node_id_ = node_id;
     segmentation_->canvas()->clear();
@@ -602,6 +610,7 @@ void TaskWorkspace::clear() {
     graph_ = nullptr;
     node_id_ = 0;
     annotation_binding_dirty_ = true;
+    annotation_result_dirty_ = true;
     segmentation_->canvas()->clear();
     refresh_segmentation_classes({});
     identity_->setText(tr("Task"));
@@ -698,6 +707,11 @@ void TaskWorkspace::refresh_inference_result() {
         }
     }
     annotation_weight_branch_->setEnabled(annotation_weight_branch_->count() > 0);
+    if (service_ && active_step_ != Step::Annotation) {
+        annotation_result_dirty_ = true;
+        return;
+    }
+    annotation_result_dirty_ = false;
     if (service_ && service_->task().task == "od") {
         detection_annotation_->refresh_prediction();
         return;
@@ -712,17 +726,21 @@ void TaskWorkspace::refresh_inference_result() {
             segmentation_class_names.insert(classes.size() - 1, name);
         }
     }
-    if (model && service_) {
-        segmentation_->set_inference_result(selected, segmentation_class_names,
-                                            model->classes, service_->binding().classes);
-    } else {
-        segmentation_->set_inference_result(selected, segmentation_class_names);
+    if (!service_ || service_->task().task == "sg") {
+        if (model && service_) {
+            segmentation_->set_inference_result(selected, segmentation_class_names,
+                                                model->classes, service_->binding().classes);
+        } else {
+            segmentation_->set_inference_result(selected, segmentation_class_names);
+        }
     }
-    jocelin::metric::cls::ClsScopeMetrics cls_metrics;
-    if (service_ && selected) {
-        cls_metrics = service_->classification_metrics(*selected);
+    if (!service_ || service_->task().task == "cls") {
+        jocelin::metric::cls::ClsScopeMetrics cls_metrics;
+        if (service_ && selected) {
+            cls_metrics = service_->classification_metrics(*selected);
+        }
+        classification_->set_inference_result(selected, classes, selected ? &cls_metrics : nullptr);
     }
-    classification_->set_inference_result(selected, classes, selected ? &cls_metrics : nullptr);
 }
 
 void TaskWorkspace::refresh() {
@@ -782,11 +800,20 @@ void TaskWorkspace::activate_step(Step step) {
     if (step != Step::Annotation && !confirm_annotation_transition()) {
         return;
     }
+    if (step != Step::Annotation && active_step_ == Step::Annotation && annotation_browser_) {
+        annotation_browser_->clear_transient_sample_ids(false);
+    }
     if (step == Step::Data && active_step_ == Step::Annotation && service_) {
         data_->refresh();
     }
+    if (step != Step::Results) {
+        results_->set_active(false);
+    }
+    if (step != Step::Inference) {
+        inference_->set_active(false);
+    }
     active_step_ = step;
-    if ((step == Step::Inference || step == Step::Results) && inference_ && inference_dirty_) {
+    if (step == Step::Inference && inference_ && inference_dirty_) {
         inference_dirty_ = false;
         inference_->refresh_samples();
     }
@@ -799,17 +826,16 @@ void TaskWorkspace::activate_step(Step step) {
         button->style()->unpolish(button);
         button->style()->polish(button);
     }
-    if (step == Step::Annotation && annotation_binding_dirty_) {
+    const bool rebind_annotation = step == Step::Annotation && annotation_binding_dirty_;
+    if (rebind_annotation) {
         // The Data page may replace the complete Task binding through an
         // explicit annotation-package import. Rebind the editor on entry so
         // it cannot retain its pre-import snapshot, while keeping the import
         // action itself responsive.
         refresh_annotation();
     }
-    if (step == Step::Annotation && service_ && service_->task().task == "sg") {
-        segmentation_->refresh_inference_layers();
-    } else if (step == Step::Annotation && service_ && service_->task().task == "cls") {
-        classification_->refresh_inference_result();
+    if (step == Step::Annotation && annotation_result_dirty_) {
+        refresh_inference_result();
     }
     if (step == Step::Annotation && annotation_browser_) {
         annotation_browser_->apply_filter();
@@ -819,7 +845,45 @@ void TaskWorkspace::activate_step(Step step) {
         split_->refresh();
     }
     if (step == Step::Training && training_) training_->refresh();
-    if (step == Step::Results && results_) results_->refresh();
+    if (step == Step::Inference) {
+        inference_->set_active(true);
+    }
+    if (step == Step::Results) {
+        results_->set_active(true);
+    }
+}
+
+void TaskWorkspace::open_annotation_sample(const QString& sample_id,
+                                           const QStringList& sample_ids)
+{
+    if (!service_ || !annotation_browser_ || sample_id.isEmpty()) {
+        return;
+    }
+    const auto& samples = service_->binding().samples;
+    if (std::none_of(samples.begin(), samples.end(), [&sample_id](const TaskSampleBinding& sample) {
+            return QString::fromStdString(sample.sample_id) == sample_id;
+        })) {
+        return;
+    }
+    QSet<QString> scope;
+    for (const QString& id : sample_ids) {
+        if (!id.isEmpty()) {
+            scope.insert(id);
+        }
+    }
+    scope.insert(sample_id);
+    annotation_browser_->set_transient_sample_ids(scope, sample_id);
+    annotation_browser_->apply_filter(false);
+    if (active_step_ != Step::Annotation) {
+        activate_step(Step::Annotation);
+        if (active_step_ != Step::Annotation) {
+            annotation_browser_->clear_transient_sample_ids(false);
+            return;
+        }
+    }
+    if (!annotation_browser_->activate_sample_id(sample_id)) {
+        annotation_browser_->clear_transient_sample_ids();
+    }
 }
 
 bool TaskWorkspace::confirm_annotation_transition() {

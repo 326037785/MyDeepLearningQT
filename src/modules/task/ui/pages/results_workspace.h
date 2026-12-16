@@ -8,6 +8,7 @@
 #include <QVariant>
 #include <QWidget>
 
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -30,8 +31,10 @@ class ResultsWorkspace final : public QWidget {
 public:
     explicit ResultsWorkspace(QWidget* parent = nullptr);
     SampleFilterState* filter_state = nullptr;
+    std::function<void(const QString&, const QStringList&)> open_annotation_requested;
     void set_service(TaskWorkspaceService* service);
     void set_models(const std::vector<jocelin::model::ModelEntry>& models);
+    void set_active(bool active);
     void refresh();
     void export_results();
 
@@ -42,6 +45,7 @@ private:
         bool numeric = false;
     };
     struct RowData {
+        QString sample_id;
         QStringList cells;
         QVector<QVariant> sort_values;
         QString tooltip;
@@ -68,6 +72,8 @@ private:
     TaskWorkspaceService* bound_filter_service_ = nullptr;
     SampleFilterState* bound_filter_state_ = nullptr;
     bool rebuilding_ = false;
+    bool active_ = true;
+    bool dirty_ = true;
     QString configured_task_;
     QString configured_table_task_;
 

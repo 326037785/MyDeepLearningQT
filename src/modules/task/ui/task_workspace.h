@@ -90,6 +90,7 @@ private:
     void refresh_annotation();
     void refresh_inference_result();
     void refresh_step_availability();
+    void open_annotation_sample(const QString& sample_id, const QStringList& sample_ids);
     void domain_changed();
 
     WorkflowGraph* graph_ = nullptr;
@@ -120,6 +121,7 @@ private:
     bool split_dirty_ = false;
     bool inference_dirty_ = false;
     bool annotation_binding_dirty_ = true;
+    bool annotation_result_dirty_ = true;
 };
 
 } // namespace studio
