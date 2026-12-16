@@ -123,7 +123,9 @@ Each branch retains the latest result for each source sample and image path. Sub
 
 ### Sample filters
 
-Annotation, Split and Inference each keep their own filter for each TaskNode until the project closes. A sample must match every active dimension. Within a dimension any selected value matches. Class matching uses ground truth and excludes SG background. Split filters affect browsing only. Smart split, reset and split counts remain global.
+Annotation, Split and Inference each keep their own filter for each TaskNode until the project closes. A sample must match every active dimension. Within a dimension any selected value matches. Class matching uses ground truth and excludes SG background. Split filters affect browsing only. Apply Smart Split and Reset Manual Overrides operate only on the visible sample collection captured before the operation; samples outside it keep their assignments and manual flags. Reset and restoring Automatic also use the current visible collection. Split counts remain global.
+
+Smart Split builds each CL, OD and SG sample's class set from its annotation metadata (CL class label, OD box classes, SG foreground region classes excluding background) without rereading images or masks. Manual assignments stay fixed and contribute to coverage and distribution counts. Automatic samples are assigned by rare-class priority: class coverage across enabled Train, Validation and Test is optimized first, then per-class distribution, then the configured sample counts. Zero-percent splits receive no automatic samples. When coverage conflicts, Train is prioritized before Validation and Test, and a simple deterministic local move/swap pass improves remaining coverage. The ratio target is an optimization goal rather than a hard capacity limit; the seed controls deterministic tie-breaking.
 
 Inference combines the filters with text search. Selecting no images runs the visible collection. Results computes classification metrics from visible images with valid labels and results across the complete model class space. Detection keeps the latest run metrics and segmentation keeps per-image metrics.
 

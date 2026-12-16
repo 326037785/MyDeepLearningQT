@@ -176,7 +176,11 @@ DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
         const std::string id = table_->item(item->row(), 0)->data(Qt::UserRole).toString().toStdString();
         const QString value = item->data(Qt::UserRole).toString();
         if (value == "auto") {
-            service_->restore_automatic_split(id);
+            std::vector<std::string> scope = visible_sample_ids();
+            if (scope.empty()) {
+                scope.push_back(id);
+            }
+            service_->restore_automatic_split(id, scope);
         } else {
             service_->set_sample_split(id, value.toStdString());
         }
@@ -203,16 +207,23 @@ DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
     content->setStretchFactor(1, 1);
     content->setSizes({240, 900});
     root->addWidget(content, 1);
-    connect(apply, &QPushButton::clicked, this, [this] { apply_random_split(); });
+    connect(apply, &QPushButton::clicked, this, [this] { apply_smart_split(); });
     connect(reset, &QPushButton::clicked, this, [this] {
         if (!service_) return;
+        const std::vector<std::string> scope = visible_sample_ids();
+        if (scope.empty()) {
+            if (status) status(tr("No visible samples to reset."));
+            return;
+        }
         const auto settings = service_->binding().split_settings;
         service_->assign_reproducible_split(
             settings.train_percent, settings.validation_percent,
-            settings.test_percent, settings.seed, true);
+            settings.test_percent, settings.seed, true, scope);
         refresh_assignments();
         if (changed) changed();
-        if (status) status(tr("Manual split overrides were reset and the smart split was recalculated."));
+        if (status) status(
+            tr("Manual split overrides were reset for %1 visible sample(s) and the smart split was recalculated.")
+                .arg(static_cast<qulonglong>(scope.size())));
     });
     thumbnails_->visibility_changed = [this] {
         const QSignalBlocker blocker(table_);
@@ -362,17 +373,44 @@ void DatasetSplitView::refresh_stats() {
     test_value_->setText(QString::number(stats.test));
 }
 
-void DatasetSplitView::apply_random_split() {
+std::vector<std::string> DatasetSplitView::visible_sample_ids() const {
+    std::vector<std::string> ids;
+    if (!table_) {
+        return ids;
+    }
+    for (int row = 0; row < table_->rowCount(); ++row) {
+        if (table_->isRowHidden(row)) {
+            continue;
+        }
+        const QTableWidgetItem* item = table_->item(row, 0);
+        if (!item) {
+            continue;
+        }
+        const QString id = item->data(Qt::UserRole).toString();
+        if (!id.isEmpty()) {
+            ids.push_back(id.toStdString());
+        }
+    }
+    return ids;
+}
+
+void DatasetSplitView::apply_smart_split() {
     if (!service_) return;
     try {
+        const std::vector<std::string> scope = visible_sample_ids();
+        if (scope.empty()) {
+            if (status) status(tr("No visible samples to split."));
+            return;
+        }
+        const int seed = static_cast<int>(seed_->value());
         service_->assign_reproducible_split(
             train_percent_->value(), validation_percent_->value(),
-            test_percent_->value(), static_cast<std::uint32_t>(seed_->value()));
+            test_percent_->value(), static_cast<std::uint32_t>(seed), false, scope);
         refresh_assignments();
         if (changed) changed();
         if (status) status(
-            tr("Stratified split applied with seed %1; manual overrides were preserved.")
-                .arg(seed_->value()));
+            tr("Smart split applied to %1 visible sample(s) with seed %2; manual overrides were preserved.")
+                .arg(static_cast<qulonglong>(scope.size())).arg(seed));
     } catch (const std::exception& error) {
         QMessageBox::warning(this, tr("Cannot apply split"), QString::fromUtf8(error.what()));
     }

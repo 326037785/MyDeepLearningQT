@@ -94,12 +94,16 @@ public:
 
     void set_sample_selected(const std::string& sample_id, bool selected);
     void set_sample_split(const std::string& sample_id, const std::string& split);
-    void restore_automatic_split(const std::string& sample_id);
-    void assign_reproducible_split(int train_percent,
-                                   int validation_percent,
-                                   int test_percent,
-                                   std::uint32_t seed,
-                                   bool replace_manual_overrides = false);
+    void restore_automatic_split(
+        const std::string& sample_id,
+        const std::vector<std::string>& sample_ids = {});
+    void assign_reproducible_split(
+        int train_percent,
+        int validation_percent,
+        int test_percent,
+        std::uint32_t seed,
+        bool replace_manual_overrides = false,
+        const std::vector<std::string>& sample_ids = {});
     void set_segmentation_mask(const std::string& sample_id, const QImage& mask);
     void set_segmentation_sample_empty(const std::string& sample_id);
     void set_detection_boxes(const std::string& sample_id,

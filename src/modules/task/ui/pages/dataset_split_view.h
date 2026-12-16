@@ -5,6 +5,8 @@
 #include <QWidget>
 
 #include <functional>
+#include <string>
+#include <vector>
 
 class QLabel;
 class QSpinBox;
@@ -21,13 +23,14 @@ public:
     SampleFilterState* filter_state = nullptr;
     void set_service(TaskWorkspaceService* service);
     void refresh();
-    void apply_random_split();
+    void apply_smart_split();
     std::function<void()> changed;
     std::function<void(const QString&)> status;
 
 private:
     void refresh_assignments(bool split_only = true);
     void refresh_stats();
+    std::vector<std::string> visible_sample_ids() const;
     TaskWorkspaceService* service_ = nullptr;
     SampleBrowser* thumbnails_ = nullptr;
     QTableWidget* table_ = nullptr;

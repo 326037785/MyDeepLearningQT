@@ -203,6 +203,400 @@ std::array<size_t, 3> desired_split_counts(
     return counts;
 }
 
+std::vector<int> sample_foreground_classes(
+    const TaskNodeConfig& task,
+    const TaskSampleBinding& sample,
+    size_t class_count)
+{
+    std::set<int> present;
+    if (sample.annotation_state != "annotated") {
+        return {};
+    }
+    if (task.task == "cls") {
+        if (sample.class_label >= 0 && static_cast<size_t>(sample.class_label) < class_count) {
+            present.insert(sample.class_label);
+        }
+    } else if (task.task == "od") {
+        for (const jocelin::meta::BboxComp& box : sample.bbox_comps) {
+            if (box.class_label >= 0 && static_cast<size_t>(box.class_label) < class_count) {
+                present.insert(box.class_label);
+            }
+        }
+    } else {
+        for (const jocelin::geo::Region& region : sample.regions) {
+            for (const jocelin::geo::Run& run : region.vRun) {
+                if (run.label > 0 && static_cast<size_t>(run.label) < class_count) {
+                    present.insert(run.label);
+                }
+            }
+        }
+    }
+    return {present.begin(), present.end()};
+}
+
+struct SplitSlot {
+    size_t binding_index = 0;
+    std::vector<int> classes;
+    int split = -1;
+    bool manual = false;
+};
+
+struct SplitObjective {
+    int covered_pairs = 0;
+    std::array<int, 3> covered_by_split{};
+    double distribution_error = 0.0;
+    double count_error = 0.0;
+};
+
+bool sample_has_class(const SplitSlot& slot, int label) {
+    return std::binary_search(slot.classes.begin(), slot.classes.end(), label);
+}
+
+SplitObjective evaluate_split_objective(
+    const std::array<std::vector<int>, 3>& class_counts,
+    const std::array<int, 3>& totals,
+    const std::vector<int>& observed_labels,
+    const std::vector<int>& class_totals,
+    const std::array<bool, 3>& enabled,
+    const std::array<int, 3>& percentages,
+    const std::array<size_t, 3>& desired)
+{
+    SplitObjective objective;
+    for (int split = 0; split < 3; ++split) {
+        if (!enabled[split]) {
+            continue;
+        }
+        int covered = 0;
+        for (const int label : observed_labels) {
+            const int actual = class_counts[split][label];
+            if (actual > 0) {
+                ++covered;
+            }
+            const double total = static_cast<double>(class_totals[label]);
+            const double target = total * percentages[split] / 100.0;
+            const double difference = static_cast<double>(actual) - target;
+            objective.distribution_error += difference * difference / std::max(1.0, total);
+        }
+        objective.covered_by_split[split] = covered;
+        objective.covered_pairs += covered;
+        const double total_difference =
+            static_cast<double>(totals[split]) - static_cast<double>(desired[split]);
+        objective.count_error += total_difference * total_difference /
+            static_cast<double>(std::max<size_t>(1, desired[split]));
+    }
+    return objective;
+}
+
+bool better_split_objective(const SplitObjective& candidate, const SplitObjective& current) {
+    constexpr double epsilon = 1e-9;
+    if (candidate.covered_pairs != current.covered_pairs) {
+        return candidate.covered_pairs > current.covered_pairs;
+    }
+    for (int split = 0; split < 3; ++split) {
+        if (candidate.covered_by_split[split] != current.covered_by_split[split]) {
+            return candidate.covered_by_split[split] > current.covered_by_split[split];
+        }
+    }
+    if (candidate.distribution_error + epsilon < current.distribution_error) {
+        return true;
+    }
+    if (candidate.distribution_error > current.distribution_error + epsilon) {
+        return false;
+    }
+    if (candidate.count_error + epsilon < current.count_error) {
+        return true;
+    }
+    if (candidate.count_error > current.count_error + epsilon) {
+        return false;
+    }
+    return false;
+}
+
+void add_slot_counts(
+    size_t slot_index,
+    int split,
+    int delta,
+    const std::vector<SplitSlot>& slots,
+    std::array<std::vector<int>, 3>& class_counts,
+    std::array<int, 3>& totals)
+{
+    totals[split] += delta;
+    for (const int label : slots[slot_index].classes) {
+        class_counts[split][label] += delta;
+    }
+}
+
+void assign_smart_split(
+    const TaskNodeConfig& task,
+    TaskDatasetBinding& binding,
+    int train_percent,
+    int validation_percent,
+    int test_percent,
+    std::uint32_t seed,
+    bool replace_manual_overrides,
+    const std::vector<std::string>& sample_ids)
+{
+    static const std::array<const char*, 3> kSplitNames{
+        "train", "validation", "test"};
+    const std::array<int, 3> percentages{
+        train_percent, validation_percent, test_percent};
+    const std::array<bool, 3> enabled{
+        percentages[0] > 0, percentages[1] > 0, percentages[2] > 0};
+    const size_t class_count = binding.classes.size();
+    std::set<std::string> scope_ids;
+    if (!sample_ids.empty()) {
+        scope_ids.insert(sample_ids.begin(), sample_ids.end());
+    }
+
+    std::vector<SplitSlot> slots;
+    for (size_t index = 0; index < binding.samples.size(); ++index) {
+        TaskSampleBinding& sample = binding.samples[index];
+        if (!sample.selected) {
+            continue;
+        }
+        if (!scope_ids.empty() && scope_ids.count(sample.sample_id) == 0) {
+            continue;
+        }
+        if (replace_manual_overrides) {
+            sample.split_manual = false;
+        }
+        SplitSlot slot;
+        slot.binding_index = index;
+        slot.classes = sample_foreground_classes(task, sample, class_count);
+        if (sample.split_manual && sample.split != "unassigned") {
+            if (sample.split == "train") {
+                slot.split = 0;
+            } else if (sample.split == "validation") {
+                slot.split = 1;
+            } else if (sample.split == "test") {
+                slot.split = 2;
+            } else {
+                throw std::invalid_argument(
+                    "split must be train, validation, test, or unassigned");
+            }
+            slot.manual = true;
+        } else {
+            sample.split_manual = false;
+        }
+        slots.push_back(std::move(slot));
+    }
+    if (slots.empty()) {
+        return;
+    }
+
+    std::vector<int> class_totals(class_count, 0);
+    std::set<int> observed_set;
+    for (const SplitSlot& slot : slots) {
+        for (const int label : slot.classes) {
+            ++class_totals[label];
+            observed_set.insert(label);
+        }
+    }
+    const std::vector<int> observed_labels(observed_set.begin(), observed_set.end());
+    std::vector<int> rare_labels = observed_labels;
+    std::stable_sort(rare_labels.begin(), rare_labels.end(),
+        [&class_totals](int left, int right) {
+            if (class_totals[left] != class_totals[right]) {
+                return class_totals[left] < class_totals[right];
+            }
+            return left < right;
+        });
+    std::array<std::vector<int>, 3> class_counts{
+        std::vector<int>(class_count, 0),
+        std::vector<int>(class_count, 0),
+        std::vector<int>(class_count, 0)};
+    std::array<int, 3> totals{0, 0, 0};
+    std::vector<size_t> automatic_order;
+    for (size_t index = 0; index < slots.size(); ++index) {
+        if (slots[index].manual) {
+            totals[slots[index].split] += 1;
+            for (const int label : slots[index].classes) {
+                class_counts[slots[index].split][label] += 1;
+            }
+        } else {
+            automatic_order.push_back(index);
+        }
+    }
+    const std::array<size_t, 3> desired = desired_split_counts(
+        slots.size(), train_percent, validation_percent, test_percent);
+
+    std::mt19937 generator(seed);
+    std::shuffle(automatic_order.begin(), automatic_order.end(), generator);
+    std::stable_sort(automatic_order.begin(), automatic_order.end(),
+        [&slots, &class_totals](size_t left, size_t right) {
+            int left_rarity = std::numeric_limits<int>::max();
+            for (const int label : slots[left].classes) {
+                left_rarity = std::min(left_rarity, class_totals[label]);
+            }
+            int right_rarity = std::numeric_limits<int>::max();
+            for (const int label : slots[right].classes) {
+                right_rarity = std::min(right_rarity, class_totals[label]);
+            }
+            if (left_rarity != right_rarity) {
+                return left_rarity < right_rarity;
+            }
+            if (slots[left].classes.size() != slots[right].classes.size()) {
+                return slots[left].classes.size() > slots[right].classes.size();
+            }
+            return false;
+        });
+
+    for (const size_t slot_index : automatic_order) {
+        int best_split = -1;
+        SplitObjective best_objective;
+        for (int split = 0; split < 3; ++split) {
+            if (!enabled[split]) {
+                continue;
+            }
+            add_slot_counts(slot_index, split, 1, slots, class_counts, totals);
+            const SplitObjective candidate = evaluate_split_objective(
+                class_counts, totals, observed_labels, class_totals,
+                enabled, percentages, desired);
+            add_slot_counts(slot_index, split, -1, slots, class_counts, totals);
+            if (best_split < 0 || better_split_objective(candidate, best_objective)) {
+                best_split = split;
+                best_objective = candidate;
+            }
+        }
+        if (best_split < 0) {
+            continue;
+        }
+        add_slot_counts(slot_index, best_split, 1, slots, class_counts, totals);
+        slots[slot_index].split = best_split;
+    }
+
+    const auto refine_moves = [&](int max_passes) {
+        for (int pass = 0; pass < max_passes; ++pass) {
+            bool changed = false;
+            SplitObjective current = evaluate_split_objective(
+                class_counts, totals, observed_labels, class_totals,
+                enabled, percentages, desired);
+            for (const size_t slot_index : automatic_order) {
+                const int from = slots[slot_index].split;
+                if (from < 0) {
+                    continue;
+                }
+                int best_split = from;
+                SplitObjective best_objective = current;
+                for (int split = 0; split < 3; ++split) {
+                    if (split == from || !enabled[split]) {
+                        continue;
+                    }
+                    add_slot_counts(slot_index, from, -1, slots, class_counts, totals);
+                    add_slot_counts(slot_index, split, 1, slots, class_counts, totals);
+                    const SplitObjective candidate = evaluate_split_objective(
+                        class_counts, totals, observed_labels, class_totals,
+                        enabled, percentages, desired);
+                    add_slot_counts(slot_index, split, -1, slots, class_counts, totals);
+                    add_slot_counts(slot_index, from, 1, slots, class_counts, totals);
+                    if (better_split_objective(candidate, best_objective)) {
+                        best_split = split;
+                        best_objective = candidate;
+                    }
+                }
+                if (best_split != from) {
+                    add_slot_counts(slot_index, from, -1, slots, class_counts, totals);
+                    add_slot_counts(slot_index, best_split, 1, slots, class_counts, totals);
+                    slots[slot_index].split = best_split;
+                    current = best_objective;
+                    changed = true;
+                }
+            }
+            if (!changed) {
+                break;
+            }
+        }
+    };
+    refine_moves(2);
+
+    bool coverage_improved = true;
+    size_t repair_iterations = 0;
+    while (coverage_improved && repair_iterations < 4096) {
+        coverage_improved = false;
+        ++repair_iterations;
+        const SplitObjective current = evaluate_split_objective(
+            class_counts, totals, observed_labels, class_totals,
+            enabled, percentages, desired);
+        for (int split = 0; split < 3 && !coverage_improved; ++split) {
+            if (!enabled[split]) {
+                continue;
+            }
+            for (const int label : rare_labels) {
+                if (class_counts[split][label] > 0) {
+                    continue;
+                }
+                for (const size_t donor_index : automatic_order) {
+                    if (slots[donor_index].split == split ||
+                        !sample_has_class(slots[donor_index], label)) {
+                        continue;
+                    }
+                    const int donor_split = slots[donor_index].split;
+                    if (donor_split < 0 || !enabled[donor_split]) {
+                        continue;
+                    }
+                    add_slot_counts(donor_index, donor_split, -1, slots, class_counts, totals);
+                    add_slot_counts(donor_index, split, 1, slots, class_counts, totals);
+                    const SplitObjective moved = evaluate_split_objective(
+                        class_counts, totals, observed_labels, class_totals,
+                        enabled, percentages, desired);
+                    const bool move_better = better_split_objective(moved, current);
+                    add_slot_counts(donor_index, split, -1, slots, class_counts, totals);
+                    add_slot_counts(donor_index, donor_split, 1, slots, class_counts, totals);
+                    if (move_better) {
+                        add_slot_counts(donor_index, donor_split, -1, slots, class_counts, totals);
+                        add_slot_counts(donor_index, split, 1, slots, class_counts, totals);
+                        slots[donor_index].split = split;
+                        coverage_improved = true;
+                        break;
+                    }
+                    for (const size_t target_index : automatic_order) {
+                        if (target_index == donor_index || slots[target_index].split != split) {
+                            continue;
+                        }
+                        add_slot_counts(donor_index, donor_split, -1, slots, class_counts, totals);
+                        add_slot_counts(target_index, split, -1, slots, class_counts, totals);
+                        add_slot_counts(donor_index, split, 1, slots, class_counts, totals);
+                        add_slot_counts(target_index, donor_split, 1, slots, class_counts, totals);
+                        const SplitObjective swapped = evaluate_split_objective(
+                            class_counts, totals, observed_labels, class_totals,
+                            enabled, percentages, desired);
+                        const bool swap_better = better_split_objective(swapped, current);
+                        add_slot_counts(target_index, donor_split, -1, slots, class_counts, totals);
+                        add_slot_counts(donor_index, split, -1, slots, class_counts, totals);
+                        add_slot_counts(target_index, split, 1, slots, class_counts, totals);
+                        add_slot_counts(donor_index, donor_split, 1, slots, class_counts, totals);
+                        if (swap_better) {
+                            add_slot_counts(donor_index, donor_split, -1, slots, class_counts, totals);
+                            add_slot_counts(target_index, split, -1, slots, class_counts, totals);
+                            add_slot_counts(donor_index, split, 1, slots, class_counts, totals);
+                            add_slot_counts(target_index, donor_split, 1, slots, class_counts, totals);
+                            slots[donor_index].split = split;
+                            slots[target_index].split = donor_split;
+                            coverage_improved = true;
+                            break;
+                        }
+                    }
+                    if (coverage_improved) {
+                        break;
+                    }
+                }
+                if (coverage_improved) {
+                    break;
+                }
+            }
+        }
+    }
+    refine_moves(1);
+
+    for (const SplitSlot& slot : slots) {
+        if (slot.manual || slot.split < 0) {
+            continue;
+        }
+        TaskSampleBinding& sample = binding.samples[slot.binding_index];
+        sample.split = kSplitNames[slot.split];
+        sample.split_manual = false;
+    }
+}
 
 } // namespace
 
@@ -543,13 +937,16 @@ void TaskWorkspaceService::set_sample_split(const std::string& sample_id, const 
     sample.split_manual = true;
 }
 
-void TaskWorkspaceService::restore_automatic_split(const std::string& sample_id) {
+void TaskWorkspaceService::restore_automatic_split(
+    const std::string& sample_id,
+    const std::vector<std::string>& sample_ids)
+{
     auto& sample = require_sample(sample_id);
     sample.split_manual = false;
     const auto settings = binding().split_settings;
     assign_reproducible_split(
         settings.train_percent, settings.validation_percent,
-        settings.test_percent, settings.seed);
+        settings.test_percent, settings.seed, false, sample_ids);
 }
 
 void TaskWorkspaceService::assign_reproducible_split(
@@ -557,7 +954,8 @@ void TaskWorkspaceService::assign_reproducible_split(
     int validation_percent,
     int test_percent,
     std::uint32_t seed,
-    bool replace_manual_overrides)
+    bool replace_manual_overrides,
+    const std::vector<std::string>& sample_ids)
 {
     if (train_percent < 0 || validation_percent < 0 || test_percent < 0 ||
         train_percent + validation_percent + test_percent != 100)
@@ -570,90 +968,9 @@ void TaskWorkspaceService::assign_reproducible_split(
     settings.seed = seed;
     settings.strategy = "stratified";
 
-    std::array<size_t, 3> manual_counts{};
-    size_t selected_count = 0;
-    std::map<std::string, std::vector<size_t>> strata;
-    for (size_t index = 0; index < binding().samples.size(); ++index) {
-        auto& sample = binding().samples[index];
-        if (!sample.selected) continue;
-        ++selected_count;
-        if (replace_manual_overrides) sample.split_manual = false;
-        if (sample.split_manual && sample.split != "unassigned") {
-            if (sample.split == "train") ++manual_counts[0];
-            else if (sample.split == "validation") ++manual_counts[1];
-            else if (sample.split == "test") ++manual_counts[2];
-            continue;
-        }
-        sample.split_manual = false;
-        strata[split_stratum(task(), sample)].push_back(index);
-    }
-
-    std::mt19937 generator(seed);
-    for (auto& [name, indices] : strata) {
-        std::seed_seq stratum_seed{
-            seed,
-            static_cast<std::uint32_t>(std::hash<std::string>{}(name)),
-            static_cast<std::uint32_t>(indices.size())};
-        std::mt19937 stratum_generator(stratum_seed);
-        std::shuffle(indices.begin(), indices.end(), stratum_generator);
-    }
-    std::vector<size_t> automatic;
-    for (size_t offset = 0;; ++offset) {
-        bool appended = false;
-        for (const auto& [name, indices] : strata) {
-            if (offset >= indices.size()) continue;
-            automatic.push_back(indices[offset]);
-            appended = true;
-        }
-        if (!appended) break;
-    }
-    if (!automatic.empty())
-        std::rotate(
-            automatic.begin(),
-            automatic.begin() + generator() % automatic.size(),
-            automatic.end());
-
-    const auto desired = desired_split_counts(
-        selected_count, train_percent, validation_percent, test_percent);
-    std::array<size_t, 3> remaining{};
-    size_t remaining_total = 0;
-    for (size_t index = 0; index < remaining.size(); ++index) {
-        remaining[index] =
-            desired[index] > manual_counts[index]
-                ? desired[index] - manual_counts[index] : 0;
-        remaining_total += remaining[index];
-    }
-    while (remaining_total < automatic.size()) {
-        size_t best = 0;
-        for (size_t index = 1; index < desired.size(); ++index) {
-            const double best_fill = desired[best] == 0
-                ? std::numeric_limits<double>::infinity()
-                : static_cast<double>(manual_counts[best] + remaining[best]) /
-                      desired[best];
-            const double candidate_fill = desired[index] == 0
-                ? std::numeric_limits<double>::infinity()
-                : static_cast<double>(manual_counts[index] + remaining[index]) /
-                      desired[index];
-            if (candidate_fill < best_fill) best = index;
-        }
-        ++remaining[best];
-        ++remaining_total;
-    }
-    while (remaining_total > automatic.size()) {
-        const auto best = static_cast<size_t>(std::distance(
-            remaining.begin(), std::max_element(remaining.begin(), remaining.end())));
-        if (remaining[best] == 0) break;
-        --remaining[best];
-        --remaining_total;
-    }
-
-    static const std::array<const char*, 3> names{
-        "train", "validation", "test"};
-    size_t cursor = 0;
-    for (size_t split_index = 0; split_index < remaining.size(); ++split_index)
-        for (size_t count = 0; count < remaining[split_index] &&
-                               cursor < automatic.size(); ++count)
-            binding().samples[automatic[cursor++]].split = names[split_index];
+    assign_smart_split(
+        task(), binding(), train_percent, validation_percent, test_percent,
+        seed, replace_manual_overrides, sample_ids);
 }
 
 void TaskWorkspaceService::set_segmentation_mask(
