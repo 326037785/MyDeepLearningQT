@@ -7,6 +7,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <metric/sg/sg_metric.h>
+#include <metric/od/od_metric.h>
 
 #include <cmath>
 #include <stdexcept>
@@ -114,14 +116,13 @@ int main(int argc, char** argv) {
     result_set.weight_id = "libtorch_fp32";
     result_set.weight_format = "libtorch";
     result_set.result_directory = "results/model_1/libtorch";
-    result_set.aggregate_metrics = {true, 0.8, 0.75, 0.77};
-    result_set.aggregate_metrics.accuracy = 0.85;
     studio::ResultReference result;
     result.source_sample_id = "sample-input";
     jocelin::result::cls::ClsResult classification;
     classification.image_path = "dataset/input.png";
     classification.result_name = "input";
     classification.predicted_class = -1;
+    classification.target_class = 0;
     classification.confidence = 0.91;
     classification.probabilities = {0.91, 0.09};
     classification.confidence_threshold = 0.95;
@@ -221,9 +222,10 @@ int main(int argc, char** argv) {
         decoded_task.runtime.results.size() != 1 ||
         decoded_task.runtime.results.front().model_id != "model_1" ||
         decoded_task.runtime.results.front().samples.size() != 1 ||
-        decoded_task.runtime.results.front().aggregate_metrics.accuracy != 0.85 ||
         std::get<jocelin::result::cls::ClsResult>(decoded_task.runtime.results.front().samples.front().result).confidence_threshold != 0.95 ||
         std::get<jocelin::result::cls::ClsResult>(decoded_task.runtime.results.front().samples.front().result).predicted_class != -1 ||
+        !std::get<jocelin::result::cls::ClsResult>(decoded_task.runtime.results.front().samples.front().result).target_class.has_value() ||
+        *std::get<jocelin::result::cls::ClsResult>(decoded_task.runtime.results.front().samples.front().result).target_class != 0 ||
         std::get<jocelin::result::cls::ClsResult>(decoded_task.runtime.results.front().samples.front().result).probabilities != classification.probabilities ||
         std::get<jocelin::result::cls::ClsResult>(decoded_task.runtime.results.front().samples.front().result).interest)
         return 3;
@@ -232,7 +234,6 @@ int main(int argc, char** argv) {
     sg_task.task = "sg";
     sg_task.model_index = 0;
     sg_task.model_scale = "s";
-    sg_task.runtime.results.front().aggregate_metrics = {};
     jocelin::result::sg::SgResult segmentation;
     segmentation.image_path = "dataset/input.png";
     segmentation.image_width = 5;
@@ -240,7 +241,7 @@ int main(int argc, char** argv) {
     segmentation.min_component_area = 2;
     segmentation.aspect_ratio_range = {0.5, std::numeric_limits<double>::max()};
     segmentation.min_component_confidence = 0.8;
-    segmentation.metrics = {true, 0.8, 0.75, 0.77, 0.6};
+    segmentation.metrics = jocelin::metric::sg::evaluate_confusion_matrix({{10, 2}, {3, 20}});
     jocelin::result::sg::SgResult::Component accepted;
     accepted.region = jocelin::geo::Region({{1,1,3,1}});
     accepted.label = 1;
@@ -329,6 +330,27 @@ int main(int argc, char** argv) {
         legacy_filter.morph_radius != 1) {
         return 58;
     }
+    const auto expected_sg_metrics = jocelin::metric::sg::evaluate_confusion_matrix(
+        {{10, 2}, {3, 20}});
+    for (const auto& [path, data] : sg_serialized.inference_assets) {
+        if (!path.endsWith("result.json")) {
+            continue;
+        }
+        const auto result_json = QJsonDocument::fromJson(data).object();
+        if (result_json.contains("aggregate_metrics")) {
+            return 66;
+        }
+        const auto result_samples = result_json.value("samples").toArray();
+        const auto result_payload = result_samples.at(0).toObject()
+            .value("result").toObject();
+        const auto metric_object = result_payload.value("metrics").toObject();
+        if (metric_object.size() != 2 || !metric_object.contains("available") ||
+            !metric_object.contains("confusion_matrix") ||
+            metric_object.contains("precision") || metric_object.contains("recall") ||
+            metric_object.contains("f1") || metric_object.contains("mean_iou")) {
+            return 67;
+        }
+    }
     const auto& restored = std::get<jocelin::result::sg::SgResult>(
         std::get<studio::TaskNodeConfig>(sg_decoded.graph.node(node_id).config)
             .runtime.results.front().samples.front().result);
@@ -337,7 +359,10 @@ int main(int argc, char** argv) {
         restored.components[0].region.vRun != accepted.region.vRun ||
         restored.max_component_area != std::numeric_limits<int64_t>::max() ||
         restored.aspect_ratio_range.high != std::numeric_limits<double>::max() || restored.min_component_confidence != 0.8 ||
-        restored.metrics.mean_iou != 0.6 ||
+        restored.metrics.mean_iou != expected_sg_metrics.mean_iou ||
+        restored.metrics.precision != expected_sg_metrics.precision ||
+        restored.metrics.recall != expected_sg_metrics.recall ||
+        restored.metrics.f1 != expected_sg_metrics.f1 ||
         cv::norm(restored.render_interest_mask(), segmentation.render_interest_mask(), cv::NORM_INF) != 0)
         return 8;
     // Patch sizes keep the Core (height, width) order across save and reopen.
@@ -396,6 +421,206 @@ int main(int argc, char** argv) {
             retired_task_config.runtime.results.front().samples.front().result)
             .metrics.confusion_matrix.empty()) {
         return 64;
+    }
+    if (std::get<jocelin::result::sg::SgResult>(
+            retired_task_config.runtime.results.front().samples.front().result)
+            .metrics.available) {
+        return 64;
+    }
+
+    const auto result_asset = [](const studio::SerializedWorkflow& document,
+                                 QString* path_out = nullptr) {
+        for (const auto& entry : document.inference_assets) {
+            if (entry.first.endsWith("result.json")) {
+                if (path_out) {
+                    *path_out = entry.first;
+                }
+                return entry.second;
+            }
+        }
+        return QByteArray{};
+    };
+    const auto write_result_asset = [](const studio::SerializedWorkflow& document,
+                                       const QString& replaced_path,
+                                       const QJsonObject& replacement,
+                                       const QString& root) {
+        for (const auto& entry : document.inference_assets) {
+            const QString file = QDir(root).filePath(entry.first);
+            QDir().mkpath(QFileInfo(file).absolutePath());
+            if (entry.first == replaced_path) {
+                studio::ProjectStorage::write_atomic(
+                    file, QJsonDocument(replacement).toJson());
+            } else {
+                studio::ProjectStorage::write_atomic(file, entry.second);
+            }
+        }
+    };
+
+    // Legacy result-level aggregate_metrics is ignored; old CL records without
+    // target_class still load and keep their prediction.
+    QString cl_asset_path;
+    const QByteArray cl_asset_data = result_asset(serialized, &cl_asset_path);
+    if (cl_asset_path.isEmpty()) {
+        return 140;
+    }
+    QTemporaryDir legacy_cl_assets;
+    QJsonObject cl_result_json = QJsonDocument::fromJson(cl_asset_data).object();
+    cl_result_json["aggregate_metrics"] = QJsonObject{
+        {"available", true}, {"precision", 0.1}, {"recall", 0.1},
+        {"f1", 0.1}, {"accuracy", 0.1}};
+    QJsonArray cl_samples = cl_result_json.value("samples").toArray();
+    QJsonObject cl_sample = cl_samples.at(0).toObject();
+    QJsonObject cl_payload = cl_sample.value("result").toObject();
+    cl_payload.remove("target_class");
+    cl_sample["result"] = cl_payload;
+    cl_samples[0] = cl_sample;
+    cl_result_json["samples"] = cl_samples;
+    write_result_asset(serialized, cl_asset_path, cl_result_json, legacy_cl_assets.path());
+    const studio::WorkflowDocument legacy_cl_decoded = studio::parse_workflow(
+        serialized.json, legacy_cl_assets.path());
+    const auto& legacy_cl = std::get<jocelin::result::cls::ClsResult>(
+        std::get<studio::TaskNodeConfig>(legacy_cl_decoded.graph.node(node_id).config)
+            .runtime.results.front().samples.front().result);
+    if (legacy_cl.target_class.has_value() || legacy_cl.predicted_class != -1) {
+        return 141;
+    }
+
+    // Old SG result files may still carry derived fields; Core recomputes them
+    // from the authoritative pixel matrix instead of trusting the old values.
+    QString sg_asset_path;
+    const QByteArray sg_asset_data = result_asset(sg_serialized, &sg_asset_path);
+    if (sg_asset_path.isEmpty()) {
+        return 142;
+    }
+    QTemporaryDir legacy_sg_assets;
+    QJsonObject sg_result_json = QJsonDocument::fromJson(sg_asset_data).object();
+    QJsonArray sg_samples = sg_result_json.value("samples").toArray();
+    QJsonObject sg_sample = sg_samples.at(0).toObject();
+    QJsonObject sg_payload = sg_sample.value("result").toObject();
+    QJsonObject sg_metrics = sg_payload.value("metrics").toObject();
+    sg_metrics["precision"] = 0.1;
+    sg_metrics["recall"] = 0.2;
+    sg_metrics["f1"] = 0.3;
+    sg_metrics["mean_iou"] = 0.4;
+    sg_payload["metrics"] = sg_metrics;
+    sg_sample["result"] = sg_payload;
+    sg_samples[0] = sg_sample;
+    sg_result_json["samples"] = sg_samples;
+    write_result_asset(sg_serialized, sg_asset_path, sg_result_json, legacy_sg_assets.path());
+    const studio::WorkflowDocument legacy_sg_decoded = studio::parse_workflow(
+        sg_serialized.json, legacy_sg_assets.path());
+    const auto& legacy_sg = std::get<jocelin::result::sg::SgResult>(
+        std::get<studio::TaskNodeConfig>(legacy_sg_decoded.graph.node(node_id).config)
+            .runtime.results.front().samples.front().result);
+    if (!legacy_sg.metrics.available ||
+        legacy_sg.metrics.mean_iou != expected_sg_metrics.mean_iou ||
+        legacy_sg.metrics.precision != expected_sg_metrics.precision ||
+        legacy_sg.metrics.recall != expected_sg_metrics.recall ||
+        legacy_sg.metrics.f1 != expected_sg_metrics.f1 ||
+        legacy_sg.metrics.confusion_matrix != expected_sg_metrics.confusion_matrix) {
+        return 143;
+    }
+
+    // OD single-image evaluation persists per-class base counts without
+    // matching details; old OD records without evaluation still load.
+    studio::WorkflowGraph od_result_graph;
+    const int od_result_source = od_result_graph.add_node(studio::NodeKind::DatasetInput);
+    const int od_result_node = od_result_graph.add_task_node({"od"});
+    auto& od_result_dataset = std::get<studio::DatasetConfig>(
+        od_result_graph.node(od_result_source).config);
+    od_result_dataset.items = {{"dataset/input.png", {}, true, "od-input"}};
+    od_result_graph.connect(od_result_source, 0, od_result_node, 0);
+    auto& od_result_task = std::get<studio::TaskNodeConfig>(
+        od_result_graph.node(od_result_node).config);
+    studio::InferenceResultSet od_result_set;
+    od_result_set.model_id = "model_1";
+    od_result_set.weight_id = "libtorch_fp32";
+    od_result_set.result_directory = "results/model_1/libtorch";
+    studio::ResultReference od_reference;
+    od_reference.source_sample_id = "od-input";
+    od_reference.inference_time_ms = 12.5;
+    jocelin::result::od::OdResult od_value;
+    od_value.image_path = "dataset/input.png";
+    od_value.source_size = {20, 10};
+    od_value.max_detections = 5;
+    od_value.confidence_threshold = 0.25f;
+    od_value.detections.push_back({0, {0, 5, 5, 4, 4}, 0.9f});
+    jocelin::metric::od::OdImageEvaluation od_evaluation;
+    od_evaluation.per_class = {{1, 0, 0, 0.75}, {0, 1, 1, 0.0}};
+    jocelin::metric::od::OdMatchingDetails od_matching;
+    od_matching.matches.push_back({0, 0, 0.75});
+    od_matching.unmatched_predictions = {1};
+    od_matching.unmatched_targets = {2};
+    od_evaluation.matching = od_matching;
+    od_value.evaluation = od_evaluation;
+    od_reference.result = od_value;
+    od_result_set.samples.push_back(od_reference);
+    od_result_task.runtime.results.push_back(od_result_set);
+    const auto od_serialized = studio::serialize_workflow(
+        od_result_graph, {{od_result_source, {0, 0}}, {od_result_node, {200, 0}}});
+    QString od_asset_path;
+    const QByteArray od_asset_data = result_asset(od_serialized, &od_asset_path);
+    if (od_asset_path.isEmpty()) {
+        return 144;
+    }
+    const QJsonObject od_result_json = QJsonDocument::fromJson(od_asset_data).object();
+    if (od_result_json.contains("aggregate_metrics")) {
+        return 145;
+    }
+    const auto od_payload = od_result_json.value("samples").toArray().at(0).toObject()
+        .value("result").toObject();
+    const auto od_evaluation_json = od_payload.value("evaluation").toObject();
+    if (od_evaluation_json.size() != 1 || !od_evaluation_json.contains("per_class")) {
+        return 146;
+    }
+    for (const auto& entry : od_evaluation_json.value("per_class").toArray()) {
+        const auto counts = entry.toObject();
+        if (counts.size() != 4 || !counts.contains("tp") || !counts.contains("fp") ||
+            !counts.contains("fn") || !counts.contains("matched_iou_sum")) {
+            return 147;
+        }
+    }
+    QTemporaryDir od_assets;
+    write_result_asset(od_serialized, od_asset_path, od_result_json, od_assets.path());
+    const studio::WorkflowDocument od_decoded = studio::parse_workflow(
+        od_serialized.json, od_assets.path());
+    const auto& restored_od = std::get<jocelin::result::od::OdResult>(
+        std::get<studio::TaskNodeConfig>(od_decoded.graph.node(od_result_node).config)
+            .runtime.results.front().samples.front().result);
+    if (!restored_od.evaluation.has_value() || restored_od.evaluation->matching.has_value() ||
+        restored_od.evaluation->per_class.size() != 2 ||
+        restored_od.evaluation->per_class[0].tp != 1 ||
+        restored_od.evaluation->per_class[0].fp != 0 ||
+        restored_od.evaluation->per_class[0].fn != 0 ||
+        restored_od.evaluation->per_class[0].matched_iou_sum != 0.75 ||
+        restored_od.evaluation->per_class[1].fp != 1 ||
+        restored_od.evaluation->per_class[1].fn != 1) {
+        return 148;
+    }
+    const auto& restored_od_reference = std::get<studio::TaskNodeConfig>(
+        od_decoded.graph.node(od_result_node).config).runtime.results.front().samples.front();
+    if (!restored_od_reference.inference_time_ms.has_value() ||
+        *restored_od_reference.inference_time_ms != 12.5) {
+        return 148;
+    }
+    QTemporaryDir legacy_od_assets;
+    QJsonObject legacy_od_json = od_result_json;
+    legacy_od_json["aggregate_metrics"] = QJsonObject{{"recall", 0.5}};
+    QJsonArray legacy_od_samples = legacy_od_json.value("samples").toArray();
+    QJsonObject legacy_od_sample = legacy_od_samples.at(0).toObject();
+    QJsonObject legacy_od_payload = legacy_od_sample.value("result").toObject();
+    legacy_od_payload.remove("evaluation");
+    legacy_od_sample["result"] = legacy_od_payload;
+    legacy_od_samples[0] = legacy_od_sample;
+    legacy_od_json["samples"] = legacy_od_samples;
+    write_result_asset(od_serialized, od_asset_path, legacy_od_json, legacy_od_assets.path());
+    const studio::WorkflowDocument legacy_od_decoded = studio::parse_workflow(
+        od_serialized.json, legacy_od_assets.path());
+    const auto& legacy_od = std::get<jocelin::result::od::OdResult>(
+        std::get<studio::TaskNodeConfig>(legacy_od_decoded.graph.node(od_result_node).config)
+            .runtime.results.front().samples.front().result);
+    if (legacy_od.evaluation.has_value()) {
+        return 149;
     }
 
     const auto rejects = [&assets](const QJsonObject& value) {

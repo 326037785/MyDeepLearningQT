@@ -49,6 +49,7 @@ private:
     DetectionCanvas* canvas_ = nullptr;
     QLabel* sample_context_ = nullptr;
     QLabel* result_details_ = nullptr;
+    QLabel* evaluation_details_ = nullptr;
     AnnotationClassesPanel* class_panel_ = nullptr;
     QToolButton* previous_ = nullptr;
     QToolButton* next_ = nullptr;

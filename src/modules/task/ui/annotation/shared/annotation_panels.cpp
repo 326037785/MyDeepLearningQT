@@ -3,12 +3,14 @@
 #include "common/ui/icon_provider.h"
 
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QIcon>
 #include <QPixmap>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QTableWidget>
 #include <QTabWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -39,18 +41,47 @@ QListWidget* annotation_class_list(QWidget* parent, const char* name) {
     return list;
 }
 
-QLabel* annotation_results_tab(QTabWidget* tabs, const char* details_name) {
+AnnotationResultPage annotation_results_page(
+    QTabWidget* tabs,
+    const char* page_name,
+    const char* details_name,
+    const char* metrics_name,
+    const char* matrix_name)
+{
     QWidget* panel = new QWidget(tabs);
+    panel->setObjectName(QString::fromLatin1(page_name));
     QVBoxLayout* layout = new QVBoxLayout(panel);
     layout->setContentsMargins(8, 8, 8, 8);
-    QLabel* details = new QLabel(QObject::tr("No inference result for this image."), panel);
-    details->setObjectName(QString::fromLatin1(details_name));
-    details->setWordWrap(true);
-    details->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(details);
+    layout->setSpacing(6);
+    AnnotationResultPage result;
+    result.page = panel;
+    result.details = new QLabel(QObject::tr("No inference result for this image."), panel);
+    result.details->setObjectName(QString::fromLatin1(details_name));
+    result.details->setWordWrap(true);
+    result.details->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(result.details);
+    if (metrics_name) {
+        result.metrics = new QLabel(panel);
+        result.metrics->setObjectName(QString::fromLatin1(metrics_name));
+        result.metrics->setWordWrap(true);
+        result.metrics->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        layout->addWidget(result.metrics);
+    }
+    if (matrix_name) {
+        result.matrix = new QTableWidget(panel);
+        result.matrix->setObjectName(QString::fromLatin1(matrix_name));
+        result.matrix->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        result.matrix->setSelectionMode(QAbstractItemView::NoSelection);
+        result.matrix->setCornerButtonEnabled(false);
+        result.matrix->setWordWrap(false);
+        result.matrix->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        result.matrix->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        result.matrix->hide();
+        layout->addWidget(result.matrix, 1);
+    }
     layout->addStretch();
     tabs->addTab(panel, QObject::tr("Results"));
-    return details;
+    return result;
 }
 
 QString prompt_annotation_class_name(QWidget* parent, const QString& title,

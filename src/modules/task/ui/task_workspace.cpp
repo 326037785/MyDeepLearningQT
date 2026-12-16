@@ -22,12 +22,13 @@
 
 #include <QComboBox>
 #include <QColorDialog>
-#include <QCursor>
+#include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QStackedWidget>
@@ -42,6 +43,32 @@
 #include <stdexcept>
 
 namespace studio {
+
+namespace {
+
+class ClickPositionFilter final : public QObject {
+public:
+    ClickPositionFilter(QObject* parent, std::shared_ptr<QPoint> position)
+        : QObject(parent), position_(std::move(position)) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::MouseButtonPress ||
+            event->type() == QEvent::MouseButtonDblClick ||
+            event->type() == QEvent::MouseButtonRelease) {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            if (mouse->button() == Qt::LeftButton) {
+                *position_ = mouse->pos();
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    std::shared_ptr<QPoint> position_;
+};
+
+} // namespace
 
 TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
     setObjectName("taskWorkspace");
@@ -107,7 +134,7 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
     pages_->addWidget(results_);
     split_->filter_state = &filters.split;
     inference_->filter_state = &filters.inference;
-    results_->inference = inference_;
+    results_->filter_state = &filters.results;
     root->addWidget(pages_, 1);
 
     connect(back, &QToolButton::clicked, this, [this] {
@@ -245,6 +272,9 @@ QWidget* TaskWorkspace::build_annotation_page() {
     for (QListWidget* list : {segmentation_classes_, classification_classes, detection_classes}) {
         const std::shared_ptr<bool> current_before_press = std::make_shared<bool>(true);
         const std::shared_ptr<bool> pressed_current_class = std::make_shared<bool>(false);
+        const std::shared_ptr<QPoint> last_click_position = std::make_shared<QPoint>();
+        list->viewport()->installEventFilter(
+            new ClickPositionFilter(list->viewport(), last_click_position));
         connect(list, &QListWidget::currentItemChanged, this,
                 [current_before_press](QListWidgetItem* current, QListWidgetItem*) {
             // Mouse presses change the current item before Qt updates the selection.
@@ -255,7 +285,8 @@ QWidget* TaskWorkspace::build_annotation_page() {
             *pressed_current_class = *current_before_press;
             *current_before_press = true;
         });
-        const auto class_clicked = [this, list, detection_classes, pressed_current_class](QListWidgetItem* item, bool double_click) {
+        const auto class_clicked = [this, list, detection_classes, pressed_current_class,
+                                    last_click_position](QListWidgetItem* item, bool double_click) {
             if (!service_ || !item) {
                 return;
             }
@@ -271,7 +302,7 @@ QWidget* TaskWorkspace::build_annotation_page() {
             }
             const QRect color_rect = list->style()->subElementRect(
                 QStyle::SE_ItemViewItemDecoration, &option, list);
-            const QPoint clicked_position = list->viewport()->mapFromGlobal(QCursor::pos());
+            const QPoint clicked_position = *last_click_position;
             if (!color_rect.contains(clicked_position)) {
                 const QRect check_rect = list->style()->subElementRect(
                     QStyle::SE_ItemViewItemCheckIndicator, &option, list);
@@ -687,7 +718,11 @@ void TaskWorkspace::refresh_inference_result() {
     } else {
         segmentation_->set_inference_result(selected, segmentation_class_names);
     }
-    classification_->set_inference_result(selected, classes);
+    jocelin::metric::cls::ClsScopeMetrics cls_metrics;
+    if (service_ && selected) {
+        cls_metrics = service_->classification_metrics(*selected);
+    }
+    classification_->set_inference_result(selected, classes, selected ? &cls_metrics : nullptr);
 }
 
 void TaskWorkspace::refresh() {

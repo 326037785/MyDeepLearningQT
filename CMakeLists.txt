@@ -85,7 +85,7 @@ endif()
 find_package(DeepLearning CONFIG REQUIRED)
 if(MSVC AND "Integration" IN_LIST CMAKE_CONFIGURATION_TYPES)
     # The Core build must provide matching libraries and debug information.
-    foreach(core_target DeepLearning::Core DeepLearning::Geometry DeepLearning::Image DeepLearning::Tensor)
+    foreach(core_target DeepLearning::Core DeepLearning::Geometry DeepLearning::Image)
         set_property(TARGET ${core_target} PROPERTY MAP_IMPORTED_CONFIG_INTEGRATION Integration)
     endforeach()
 endif()

@@ -2,6 +2,7 @@
 
 #include "modules/workflow/model/workflow.h"
 #include "modules/task/ui/results/result_inspection.h"
+#include <metric/cls/cls_metric.h>
 
 #include <QImage>
 #include <QLabel>
@@ -17,6 +18,7 @@ class QLabel;
 class QListWidget;
 class QPushButton;
 class QResizeEvent;
+class QTableWidget;
 class QTabWidget;
 
 namespace studio {
@@ -54,7 +56,9 @@ public:
                      const QStringList& class_names,
                      const QVector<int>& class_labels,
                      const std::vector<AnnotationClass>& class_metadata = {});
-    void set_inference_result(const InferenceResultSet* result, const QStringList& model_classes = {});
+    void set_inference_result(const InferenceResultSet* result,
+                              const QStringList& model_classes = {},
+                              const jocelin::metric::cls::ClsScopeMetrics* aggregate = nullptr);
     void refresh_inference_result();
 
     std::function<std::vector<AnnotationClass>(const QString&)> class_add_requested;
@@ -100,6 +104,8 @@ private:
     QLabel* image_labels_ = nullptr;
     QLabel* review_state_ = nullptr;
     QLabel* result_details_ = nullptr;
+    QLabel* model_metrics_ = nullptr;
+    QTableWidget* confusion_matrix_ = nullptr;
     QLabel* images_title_ = nullptr;
     QLabel* empty_hint_ = nullptr;
     QPushButton* assign_ = nullptr;

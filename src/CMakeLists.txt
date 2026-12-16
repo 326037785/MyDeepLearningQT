@@ -6,7 +6,7 @@ list(REMOVE_ITEM STUDIO_INTERNAL_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/main.c
 add_library(DeepLearningStudioLib STATIC ${STUDIO_INTERNAL_SOURCES} common/ui/studio_theme.qrc)
 target_include_directories(DeepLearningStudioLib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(DeepLearningStudioLib PUBLIC
-    $<IF:$<CONFIG:Integration>,DeepLearning::Integration,DeepLearning::Core>
+    DeepLearning::Core
     Qt5::Widgets
     Qt5::Concurrent
     Qt5::Svg)

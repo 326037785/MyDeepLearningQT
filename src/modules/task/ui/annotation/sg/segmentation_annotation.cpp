@@ -10,6 +10,7 @@
 #include "modules/task/ui/annotation/tools/annotation_tool_group_button.h"
 #include "modules/task/presentation/sample_presentation.h"
 #include "modules/task/ui/samples/sample_browser.h"
+#include "modules/task/ui/results/result_metrics_view.h"
 #include "common/ui/ui_metrics.h"
 #include "common/ui/editing/confirm_transition.h"
 #include "modules/settings/application/annotation_preferences.h"
@@ -48,6 +49,7 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStyle>
+#include <QTableWidget>
 #include <QTabWidget>
 #include <QToolButton>
 #include <QUndoCommand>
@@ -1558,7 +1560,14 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     QTabWidget* tabs = inspector ? inspector : new QTabWidget(content);
     tabs->setObjectName("segmentationAnnotationInspector");
     tabs->setMinimumWidth(0);
-    result_details_ = annotation_results_tab(tabs, "segmentationAnnotationResultDetails");
+    const AnnotationResultPage result_page = annotation_results_page(
+        tabs,
+        "segmentationAnnotationResultsPage",
+        "segmentationAnnotationResultDetails",
+        nullptr,
+        "segmentationAnnotationConfusionMatrix");
+    result_details_ = result_page.details;
+    confusion_matrix_ = result_page.matrix;
 
     content->addWidget(samples_panel); content->addWidget(viewport_panel); content->addWidget(tabs);
     content->setCollapsible(0, true); content->setCollapsible(1, false); content->setCollapsible(2, true);
@@ -1833,6 +1842,9 @@ void SegmentationAnnotationWidget::refresh_inference_layers() {
     if (result_details_) {
         result_details_->setText(tr("No inference result for this image."));
     }
+    if (confusion_matrix_) {
+        confusion_matrix_->hide();
+    }
     if (!canvas_ || current_index_ < 0 || current_index_ >= static_cast<int>(sample_bindings_.size()) ||
         sample_bindings_[static_cast<size_t>(current_index_)].image_paths.empty()) {
         if (canvas_) {
@@ -1865,6 +1877,27 @@ void SegmentationAnnotationWidget::refresh_inference_layers() {
                     .arg(value->metrics.available ? QString::number(value->metrics.precision, 'f', 4) : unavailable)
                     .arg(value->metrics.available ? QString::number(value->metrics.recall, 'f', 4) : unavailable)
                     .arg(value->metrics.available ? QString::number(value->metrics.f1, 'f', 4) : unavailable));
+        }
+        if (confusion_matrix_) {
+            const auto& matrix = value->metrics.confusion_matrix;
+            if (value->metrics.available && !matrix.empty()) {
+                const size_t class_count = matrix.size();
+                QStringList class_names;
+                if (prediction_model_schema_.size() == class_count) {
+                    for (const auto& value_class : prediction_model_schema_) {
+                        class_names.push_back(QString::fromStdString(value_class.name));
+                    }
+                } else {
+                    for (size_t index = 0; index < class_count; ++index) {
+                        class_names.push_back(prediction_class_names_.value(
+                            static_cast<int>(index), tr("Class %1").arg(static_cast<int>(index))));
+                    }
+                }
+                populate_confusion_matrix_table(confusion_matrix_, matrix, class_names, class_names);
+                confusion_matrix_->show();
+            } else {
+                confusion_matrix_->hide();
+            }
         }
         canvas_->set_prediction_overlay(prediction_overlay_from_result(
                                             *value, prediction_model_schema_, prediction_task_classes_),

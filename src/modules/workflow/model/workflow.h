@@ -145,9 +145,7 @@ struct InferenceResultSet {
     std::string weight_id;
     std::string weight_format = "libtorch";
     std::string result_directory;
-    jocelin::result::cls::ClsScopeMetrics aggregate_metrics;
     std::vector<ResultReference> samples;
-    std::map<std::string, double> detection_metrics;
 };
 
 struct TaskRuntimeState {

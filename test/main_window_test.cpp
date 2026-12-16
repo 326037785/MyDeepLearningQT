@@ -23,7 +23,6 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
-#include <QCursor>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
@@ -396,8 +395,6 @@ int main(int argc, char** argv) try {
         }
         const QPoint point = list->style()->subElementRect(
             QStyle::SE_ItemViewItemDecoration, &option, list).center();
-        QWidget* window = list->window();
-        window->move(window->pos() + QCursor::pos() - list->viewport()->mapToGlobal(point));
         QApplication::processEvents();
         bool opened = false;
         QTimer timer;
@@ -439,8 +436,6 @@ int main(int argc, char** argv) try {
             option.checkState = item->checkState();
         }
         const QPoint point = list->style()->subElementRect(part, &option, list).center();
-        QWidget* window = list->window();
-        window->move(window->pos() + QCursor::pos() - list->viewport()->mapToGlobal(point));
         QApplication::processEvents();
         bool unexpected_dialog = false;
         QTimer timer;
@@ -905,6 +900,7 @@ int main(int argc, char** argv) try {
         ? qobject_cast<QComboBox*>(annotation_model_rows->itemWidget(annotation_model_rows->topLevelItem(0), 1)) : nullptr;
     QComboBox* annotation_weight = owned_workspace.findChild<QComboBox*>("annotationWeightBranch");
     QLabel* annotation_result = owned_workspace.findChild<QLabel*>("segmentationAnnotationResultDetails");
+    auto* result_model = owned_workspace.findChild<QComboBox*>("resultsModelSelector");
     auto* result_branch = owned_workspace.findChild<QComboBox*>("resultsWeightBranch");
     QTreeWidget* inference_rows = model_rows(owned_workspace, "inferenceProjectModelBrowser");
     QWidget* libtorch_cell = inference_rows && inference_rows->topLevelItemCount() > 0
@@ -912,18 +908,16 @@ int main(int argc, char** argv) try {
     QComboBox* inference_branch = libtorch_cell ? libtorch_cell->findChild<QComboBox*>("projectModelWeightBranch") : nullptr;
     QCheckBox* inference_check = branch_check(inference_rows, 1);
     QPushButton* owned_start = owned_workspace.findChild<QPushButton*>("inferenceStartButton");
-    QTreeWidget* result_rows = model_rows(owned_workspace, "resultsProjectModelBrowser");
-    QComboBox* result_cell_branch = result_rows && result_rows->topLevelItemCount() > 0
-        ? qobject_cast<QComboBox*>(result_rows->itemWidget(result_rows->topLevelItem(0), 1)) : nullptr;
     auto* result_table = owned_workspace.findChild<QTableWidget*>("taskResultsTable");
     const auto result_confidence = [&result_table]() {
-        const QTableWidgetItem* item = result_table ? result_table->item(0, 2) : nullptr;
+        const QTableWidgetItem* item = result_table && result_table->columnCount() > 6
+            ? result_table->item(0, 6) : nullptr;
         return item ? item->text().toDouble() : -1.0;
     };
     studio::ImageResultCanvas* infer_canvas = dynamic_cast<studio::ImageResultCanvas*>(
         owned_workspace.findChild<QWidget*>("inferenceSegmentationCanvas"));
     auto* annotation_canvas = dynamic_cast<studio::MaskCanvas*>(owned_workspace.findChild<QWidget*>("segmentationMaskCanvas"));
-    if (!annotation_branch || !annotation_weight || !annotation_result || !result_branch || !result_cell_branch || !inference_branch || !inference_check || !owned_start ||
+    if (!annotation_branch || !annotation_weight || !annotation_result || !result_model || !result_branch || !inference_branch || !inference_check || !owned_start ||
         !result_table || !infer_canvas || !annotation_canvas) {
         throw std::runtime_error("branch result selectors or previews missing");
     }
@@ -936,7 +930,8 @@ int main(int argc, char** argv) try {
         QMetaObject::invokeMethod(annotation_branch, "activated", Qt::DirectConnection, Q_ARG(int, index));
         const bool available = branch != "no_result";
         if (annotation_weight->currentData().toString() != branch ||
-            result_branch->currentData().toString() != branch || result_cell_branch->currentData().toString() != branch ||
+            result_branch->currentData().toString() != branch ||
+            result_model->currentData().toString() != "route_model" ||
             inference_check->isChecked() || owned_start->isEnabled() || result_table->rowCount() != (available ? 1 : 0) ||
             infer_canvas->has_prediction_overlay() != available || annotation_canvas->has_prediction_overlay() != available ||
             (available && result_confidence() != (branch == "libtorch_fp32" ? 0.25 : 0.75))) {
@@ -948,7 +943,7 @@ int main(int argc, char** argv) try {
         !annotation_result->text().contains("0.5000") || result_confidence() != 0.5) {
         throw std::runtime_error("Results branch selection did not refresh the Annotation prediction");
     }
-    auto* confusion_matrix = owned_workspace.findChild<QTableWidget*>("resultsConfusionMatrix");
+    auto* confusion_matrix = owned_workspace.findChild<QTableWidget*>("segmentationAnnotationConfusionMatrix");
     if (!confusion_matrix || !confusion_matrix->isHidden()) {
         throw std::runtime_error("result without a pixel-count matrix still showed the table");
     }
@@ -962,11 +957,11 @@ int main(int argc, char** argv) try {
         result_confidence() != 0.75 || inference_check->isChecked() || owned_start->isEnabled()) {
         throw std::runtime_error("Annotation branch selector did not restore the exact result independently of Infer");
     }
-    const int saved_branch_index = result_cell_branch->findData("libtorch_fp32");
-    result_cell_branch->setCurrentIndex(saved_branch_index);
-    QMetaObject::invokeMethod(result_cell_branch, "activated", Qt::DirectConnection, Q_ARG(int, saved_branch_index));
-    if (saved_branch_index < 0 || result_branch->currentData().toString() != "libtorch_fp32" || result_confidence() != 0.25) {
-        throw std::runtime_error("Results model cell did not select its exact branch");
+    const int saved_branch_index = result_branch->findData("libtorch_fp32");
+    result_branch->setCurrentIndex(saved_branch_index);
+    if (saved_branch_index < 0 || result_branch->currentData().toString() != "libtorch_fp32" ||
+        annotation_weight->currentData().toString() != "libtorch_fp32" || result_confidence() != 0.25) {
+        throw std::runtime_error("Results weight selector did not select its exact branch");
     }
     if (confusion_matrix->isHidden() || confusion_matrix->rowCount() != 2 ||
         confusion_matrix->columnCount() != 2 ||

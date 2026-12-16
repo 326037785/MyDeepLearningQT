@@ -350,8 +350,14 @@ int main(int argc, char** argv) try {
         QString::fromStdString(model_id), QString::fromStdString(weight_id));
     require(saved && saved->samples.size() == 1 && saved->samples.front().source_sample_id == "validation" &&
         std::holds_alternative<jocelin::result::od::OdResult>(saved->samples.front().result) &&
-        saved->detection_metrics.count("recall") == 1,
-        "OD inference result and measured metrics did not reopen on the trained Weight branch");
+        std::get<jocelin::result::od::OdResult>(saved->samples.front().result).evaluation.has_value() &&
+        !std::get<jocelin::result::od::OdResult>(saved->samples.front().result).evaluation->matching.has_value() &&
+        std::get<jocelin::result::od::OdResult>(saved->samples.front().result).evaluation->per_class.size() == 2,
+        "OD inference result and single-image evaluation did not reopen on the trained Weight branch");
+    const auto reopened_metrics = recovered.detection_metrics(*saved);
+    require(reopened_metrics.available() && reopened_metrics.sample_count == 1 &&
+        reopened_metrics.per_class.size() == 2,
+        "OD reopened evaluation did not aggregate through Core");
     const auto& result = std::get<jocelin::result::od::OdResult>(saved->samples.front().result);
     const jocelin::config::AiConfig& filter = recovered.task().inference_config;
     require(filter.od_confidence_threshold == 0.33f && filter.od_max_detections == 19 &&

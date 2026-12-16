@@ -79,7 +79,11 @@ public:
     const QString& selected_weight_id() const { return selected_weight_id_; }
     const InferenceResultSet* selected_inference_result() const;
     jocelin::result::cls::ClsScopeMetrics classification_metrics(
-        const InferenceResultSet& results, const QSet<QString>* paths = nullptr) const;
+        const InferenceResultSet& results, const QSet<QString>* sample_ids = nullptr) const;
+    jocelin::metric::sg::SgMetrics segmentation_metrics(
+        const InferenceResultSet& results, const QSet<QString>* sample_ids = nullptr) const;
+    jocelin::metric::od::OdScopeMetrics detection_metrics(
+        const InferenceResultSet& results, const QSet<QString>* sample_ids = nullptr) const;
     TaskDatasetBinding& binding();
     const TaskDatasetBinding& binding() const;
     const DatasetConfig& source_dataset() const;

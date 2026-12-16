@@ -1576,33 +1576,77 @@ void TaskWorkspaceService::record_inference_started() {
 }
 
 jocelin::result::cls::ClsScopeMetrics TaskWorkspaceService::classification_metrics(
-    const InferenceResultSet& results, const QSet<QString>* paths) const {
+    const InferenceResultSet& results, const QSet<QString>* sample_ids) const {
     const auto* model = find_model(QString::fromStdString(results.model_id));
-    if (!model || !inference_class_space_matches(*model)) {
+    if (!model || model->classes.empty()) {
         return {};
-    }
-    const auto labels = class_permutation(training_classes(), model->classes);
-    QHash<QString, int> targets;
-    for (const TaskSampleBinding& sample : binding().samples) {
-        if (sample.selected && sample.annotation_state == "annotated" && sample.class_label >= 0 &&
-            sample.class_label < static_cast<int>(labels->size())) {
-            targets.insert(QString::fromStdString(sample.sample_id), labels->at(sample.class_label));
-        }
     }
     const int count = static_cast<int>(model->classes.size());
     std::vector<int> predictions;
-    std::vector<int> truth;
+    std::vector<int> targets;
     for (const ResultReference& entry : results.samples) {
+        if (sample_ids && !sample_ids->contains(QString::fromStdString(entry.source_sample_id))) {
+            continue;
+        }
         const auto* value = std::get_if<jocelin::result::cls::ClsResult>(&entry.result);
-        const int target = targets.value(QString::fromStdString(entry.source_sample_id), -1);
-        if (target < 0 || !value || value->predicted_class < -1 || value->predicted_class >= count ||
-            (paths && !paths->contains(QString::fromStdString(value->image_path)))) {
+        if (!value || !value->target_class.has_value() ||
+            value->predicted_class < -1 || value->predicted_class >= count ||
+            *value->target_class < 0 || *value->target_class >= count) {
             continue;
         }
         predictions.push_back(value->predicted_class);
-        truth.push_back(target);
+        targets.push_back(*value->target_class);
     }
-    return jocelin::result::cls::evaluate_scope(predictions, truth, count);
+    if (predictions.empty()) {
+        return {};
+    }
+    return jocelin::result::cls::evaluate_scope(predictions, targets, count);
+}
+
+jocelin::metric::sg::SgMetrics TaskWorkspaceService::segmentation_metrics(
+    const InferenceResultSet& results, const QSet<QString>* sample_ids) const {
+    std::vector<jocelin::metric::sg::SgMetrics> metrics;
+    for (const ResultReference& entry : results.samples) {
+        if (sample_ids && !sample_ids->contains(QString::fromStdString(entry.source_sample_id))) {
+            continue;
+        }
+        const auto* value = std::get_if<jocelin::result::sg::SgResult>(&entry.result);
+        if (!value) {
+            continue;
+        }
+        metrics.push_back(value->metrics);
+    }
+    if (metrics.empty()) {
+        return {};
+    }
+    return jocelin::metric::sg::aggregate(metrics);
+}
+
+jocelin::metric::od::OdScopeMetrics TaskWorkspaceService::detection_metrics(
+    const InferenceResultSet& results, const QSet<QString>* sample_ids) const {
+    const auto* model = find_model(QString::fromStdString(results.model_id));
+    std::vector<jocelin::metric::od::OdImageEvaluation> evaluations;
+    for (const ResultReference& entry : results.samples) {
+        if (sample_ids && !sample_ids->contains(QString::fromStdString(entry.source_sample_id))) {
+            continue;
+        }
+        const auto* value = std::get_if<jocelin::result::od::OdResult>(&entry.result);
+        if (!value || !value->evaluation.has_value()) {
+            continue;
+        }
+        evaluations.push_back(*value->evaluation);
+    }
+    if (evaluations.empty()) {
+        return {};
+    }
+    int count = model ? static_cast<int>(model->classes.size()) : 0;
+    if (count <= 0) {
+        count = static_cast<int>(evaluations.front().per_class.size());
+    }
+    if (count <= 0) {
+        return {};
+    }
+    return jocelin::metric::od::aggregate(evaluations, count);
 }
 
 void TaskWorkspaceService::record_inference_result(
@@ -1656,14 +1700,6 @@ void TaskWorkspaceService::record_inference_result(
     }
 
     std::visit([&set, &sample_id_for, &image_times](auto& batch) {
-        using Report = std::decay_t<decltype(batch)>;
-        if constexpr (std::is_same_v<Report, jocelin::result::cls::ClsInferenceResult>) {
-            set.aggregate_metrics = batch.metrics;
-        } else if constexpr (std::is_same_v<Report, jocelin::result::od::OdInferenceResult>) {
-            if (batch.metrics) {
-                set.detection_metrics = std::move(batch.metrics->values);
-            }
-        }
         set.samples.reserve(batch.samples.size());
         for (auto& record : batch.samples) {
             const std::string& sample_id = sample_id_for(record.image_path);
@@ -1700,9 +1736,6 @@ void TaskWorkspaceService::record_inference_result(
                 set.samples.push_back(entry);
             }
         }
-    }
-    if (task().task == "cls") {
-        set.aggregate_metrics = classification_metrics(set);
     }
     runtime.results.erase(
         std::remove_if(

@@ -21,6 +21,7 @@ struct TaskSampleFilters {
     SampleFilterState annotation;
     SampleFilterState split;
     SampleFilterState inference;
+    SampleFilterState results;
 };
 
 class SampleFilter final : public QWidget {

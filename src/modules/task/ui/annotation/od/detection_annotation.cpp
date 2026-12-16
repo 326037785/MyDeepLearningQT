@@ -12,6 +12,9 @@
 #include "modules/task/application/task_dataset_binding.h"
 #include "modules/task/application/task_workspace_service.h"
 #include "modules/task/presentation/results/detection_result_presentation.h"
+#include "modules/task/ui/results/result_metrics_view.h"
+
+#include <metric/od/od_metric.h>
 #include "modules/task/ui/annotation/shared/annotation_panel_toggle.h"
 #include "modules/task/ui/annotation/tools/annotation_tool_interaction.h"
 #include "modules/task/ui/image/image_viewport_transform.h"
@@ -199,7 +202,13 @@ DetectionAnnotationWidget::DetectionAnnotationWidget(QTabWidget* inspector, QWid
     connect(move_up, &QToolButton::clicked, this, [move_class] { move_class(-1); });
     connect(move_down, &QToolButton::clicked, this, [move_class] { move_class(1); });
     inspector->insertTab(0, class_panel_, tr("Classes"));
-    result_details_ = annotation_results_tab(inspector, "odAnnotationResultDetails");
+    const AnnotationResultPage result_page = annotation_results_page(
+        inspector,
+        "odAnnotationResultsPage",
+        "odAnnotationResultDetails",
+        "odAnnotationEvaluation");
+    result_details_ = result_page.details;
+    evaluation_details_ = result_page.metrics;
 
     const auto update_layers = [this, annotations, predictions] {
         canvas_->set_layers(annotations->isChecked(), predictions->isChecked());
@@ -436,12 +445,35 @@ void DetectionAnnotationWidget::refresh_prediction() {
             if (const auto* detection = std::get_if<jocelin::result::od::OdResult>(&record->result)) {
                 canvas_->set_prediction(detection, model->classes);
                 result_details_->setText(detection_result_summary(*detection));
+                if (evaluation_details_) {
+                    if (!detection->evaluation.has_value() || detection->evaluation->per_class.empty()) {
+                        evaluation_details_->setText(tr("Evaluation unavailable for this image."));
+                    } else {
+                        const auto scope = jocelin::metric::od::aggregate(
+                            {*detection->evaluation},
+                            static_cast<int>(detection->evaluation->per_class.size()));
+                        const auto overall = scope.overall();
+                        evaluation_details_->setText(
+                            tr("TP: %1   FP: %2   FN: %3\nPrecision: %4\nRecall: %5\nF1: %6\nMean matched IoU: %7\nFP / negative image: %8")
+                                .arg(static_cast<qulonglong>(overall.tp))
+                                .arg(static_cast<qulonglong>(overall.fp))
+                                .arg(static_cast<qulonglong>(overall.fn))
+                                .arg(metric_text(overall.precision()))
+                                .arg(metric_text(overall.recall()))
+                                .arg(metric_text(overall.f1()))
+                                .arg(metric_text(overall.mean_matched_iou()))
+                                .arg(metric_text(scope.false_positives_per_negative_image())));
+                    }
+                }
                 return;
             }
         }
     }
     canvas_->set_prediction(nullptr, {});
     result_details_->setText(tr("No inference result for this image."));
+    if (evaluation_details_) {
+        evaluation_details_->clear();
+    }
 }
 
 bool DetectionAnnotationWidget::save_current() {

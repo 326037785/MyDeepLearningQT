@@ -28,6 +28,7 @@ class QLabel;
 class QResizeEvent;
 class QSlider;
 class QSplitter;
+class QTableWidget;
 class QTabWidget;
 class QToolButton;
 class QUndoStack;
@@ -227,6 +228,7 @@ private:
     QLabel* samples_title_ = nullptr;
     QLabel* quality_ = nullptr;
     QLabel* result_details_ = nullptr;
+    QTableWidget* confusion_matrix_ = nullptr;
     QLabel* brush_size_caption_ = nullptr;
     QLabel* layer_caption_ = nullptr;
     QLabel* opacity_caption_ = nullptr;

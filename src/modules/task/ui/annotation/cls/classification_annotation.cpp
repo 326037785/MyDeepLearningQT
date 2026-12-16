@@ -7,6 +7,7 @@
 #include "common/ui/ui_metrics.h"
 #include "modules/task/presentation/sample_presentation.h"
 #include "modules/task/ui/image/image_viewport_transform.h"
+#include "modules/task/ui/results/result_metrics_view.h"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -26,6 +27,7 @@
 #include <QResizeEvent>
 #include <QSplitter>
 #include <QStyle>
+#include <QTableWidget>
 #include <QTabWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -301,7 +303,18 @@ ClassificationAnnotationWidget::ClassificationAnnotationWidget(QWidget* parent, 
     tabs->setObjectName("classificationAnnotationInspector");
     tabs->setMinimumWidth(0);
     tabs->addTab(classes_panel, tr("Classes"));
-    result_details_ = annotation_results_tab(tabs, "classificationAnnotationResultDetails");
+    const AnnotationResultPage result_page = annotation_results_page(
+        tabs,
+        "classificationAnnotationResultsPage",
+        "classificationAnnotationResultDetails",
+        "classificationAnnotationModelMetrics",
+        "classificationAnnotationConfusionMatrix");
+    result_details_ = result_page.details;
+    model_metrics_ = result_page.metrics;
+    confusion_matrix_ = result_page.matrix;
+    if (model_metrics_) {
+        model_metrics_->setText(tr("No model evaluation data."));
+    }
 
     splitter->addWidget(images_panel);
     splitter->addWidget(preview_panel);
@@ -358,10 +371,59 @@ ClassificationAnnotationWidget::ClassificationAnnotationWidget(QWidget* parent, 
 }
 
 void ClassificationAnnotationWidget::set_inference_result(
-    const InferenceResultSet* result, const QStringList& model_classes)
+    const InferenceResultSet* result,
+    const QStringList& model_classes,
+    const jocelin::metric::cls::ClsScopeMetrics* aggregate)
 {
     inference_results_ = result ? result->samples : std::vector<ResultReference>{};
     prediction_class_names_ = model_classes;
+    if (model_metrics_) {
+        if (!result) {
+            model_metrics_->setText(tr("No inference result."));
+        } else if (!aggregate || !aggregate->available) {
+            model_metrics_->setText(tr("No labeled evaluation data for this model and weight."));
+        } else {
+            model_metrics_->setText(
+                tr("Accuracy: %1\nPrecision: %2\nRecall: %3\nF1: %4")
+                    .arg(metric_text(true, aggregate->accuracy))
+                    .arg(metric_text(true, aggregate->precision))
+                    .arg(metric_text(true, aggregate->recall))
+                    .arg(metric_text(true, aggregate->f1)));
+        }
+    }
+    if (confusion_matrix_) {
+        bool show_matrix = false;
+        if (result && aggregate && aggregate->available && !aggregate->confusion_matrix.empty()) {
+            const auto& matrix = aggregate->confusion_matrix;
+            const int columns = matrix.front().empty() ? 0 : static_cast<int>(matrix.front().size());
+            QStringList class_names = model_classes;
+            QStringList actual_labels;
+            QStringList predicted_labels;
+            if (!class_names.isEmpty() && columns == class_names.size() + 1) {
+                actual_labels = class_names;
+                predicted_labels = class_names;
+                predicted_labels.append(tr("Rejected"));
+            } else if (!class_names.isEmpty() && columns == class_names.size()) {
+                actual_labels = class_names;
+                predicted_labels = class_names;
+            } else {
+                const int class_count = columns > 0 ? columns - 1 : 0;
+                for (int index = 0; index < class_count; ++index) {
+                    actual_labels.append(tr("Class %1").arg(index));
+                }
+                predicted_labels = actual_labels;
+                if (columns == class_count + 1 && columns > 0) {
+                    predicted_labels.append(tr("Rejected"));
+                }
+            }
+            if (!actual_labels.isEmpty() && !predicted_labels.isEmpty()) {
+                populate_confusion_matrix_table(
+                    confusion_matrix_, matrix, actual_labels, predicted_labels);
+                show_matrix = true;
+            }
+        }
+        confusion_matrix_->setVisible(show_matrix);
+    }
     refresh_inference_result();
 }
 

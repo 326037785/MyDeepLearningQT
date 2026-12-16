@@ -14,12 +14,16 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <metric/cls/cls_metric.h>
+#include <metric/od/od_metric.h>
+#include <metric/sg/sg_metric.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <set>
 
 int check_task_scope(int argc, char** argv);
@@ -565,9 +569,9 @@ int main(int argc, char** argv) try {
             label_of(targets[2]) != first_label || (task_name == "od" && targets[2].bbox_comps.front().box.cx() != 12)) return 82;
     }
 
-    // SG patch training submits every selected, annotated and healthy source
-    // sample once, keeps explicit Test images out and never copies a sample
-    // into a derived validation split.
+    // SG patch training admits only selected, annotated and healthy Train and
+    // Validation source samples, keeps Test images out, and never copies a
+    // sample into a derived validation split.
     studio::WorkflowDocument patch_document;
     const int patch_source_node_id =
         patch_document.graph.add_node(studio::NodeKind::DatasetInput);
@@ -604,7 +608,7 @@ int main(int argc, char** argv) try {
         const std::string sample_id = QString("patch-%1").arg(index).toStdString();
         patch_service.set_segmentation_sample_empty(sample_id);
         patch_service.set_sample_split(sample_id,
-            index == 0 ? "unassigned" : index == 1 ? "train" : "test");
+            index == 0 ? "validation" : index == 1 ? "train" : "test");
     }
     const auto patch_request =
         patch_service.build_training_request(jocelin::config::cpu_device());
@@ -621,18 +625,18 @@ int main(int argc, char** argv) try {
         }
         throw std::runtime_error("patch request is missing " + sample_id);
     };
-    if (patch_split("patch-0") != jocelin::meta::AiMetaData::Split::Unassigned ||
+    if (patch_split("patch-0") != jocelin::meta::AiMetaData::Split::Validation ||
         patch_split("patch-1") != jocelin::meta::AiMetaData::Split::Train ||
         std::any_of(patch_request.samples.samples.begin(), patch_request.samples.samples.end(),
             [](const jocelin::meta::AiMetaData& sample) { return sample.sample_id == "patch-2"; })) {
         return 85;
     }
-    // A single Unassigned source sample is enough for a patch run.
+    // A single Validation source sample is enough for a patch run.
     patch_service.set_sample_split("patch-1", "test");
-    const auto unassigned_only =
+    const auto validation_only =
         patch_service.build_training_request(jocelin::config::cpu_device());
-    if (unassigned_only.samples.samples.size() != 1 ||
-        unassigned_only.samples.samples.front().sample_id != "patch-0") {
+    if (validation_only.samples.samples.size() != 1 ||
+        validation_only.samples.samples.front().sample_id != "patch-0") {
         return 86;
     }
     patch_service.set_sample_split("patch-1", "train");
@@ -714,6 +718,132 @@ int main(int argc, char** argv) try {
     }
     const auto new_job = patch_service.build_training_request(jocelin::config::cpu_device());
     if (new_job.config.by_patch) return 95;
+
+    // Streamed Qt aggregation uses persisted per-image Core evaluation data.
+    const auto make_metric_model = [](const std::string& task_name) {
+        jocelin::model::ModelEntry model;
+        model.id = "metric_model";
+        model.name = "Metric model";
+        model.task = jocelin::config::tool_type_from_string(task_name);
+        model.model_index = 0;
+        model.model_scale = jocelin::config::ModelScale::S;
+        model.classes = {{"metric-zero", "zero"}, {"metric-one", "one"}};
+        return model;
+    };
+    const auto make_cl_reference = [](const std::string& sample_id, int predicted,
+                                      std::optional<int> target) {
+        studio::ResultReference reference;
+        reference.source_sample_id = sample_id;
+        jocelin::result::cls::ClsResult value;
+        value.image_path = "dataset/input.png";
+        value.predicted_class = predicted;
+        value.target_class = target;
+        reference.result = std::move(value);
+        return reference;
+    };
+    studio::WorkflowGraph cls_metric_graph;
+    const int cls_metric_node = cls_metric_graph.add_task_node({"cls"});
+    auto& cls_metric_task = std::get<studio::TaskNodeConfig>(
+        cls_metric_graph.node(cls_metric_node).config);
+    cls_metric_task.model_list.restore({make_metric_model("cls")}, 2);
+    studio::TaskWorkspaceService cls_metric_service(cls_metric_graph, cls_metric_node);
+    studio::InferenceResultSet cls_metric_set;
+    cls_metric_set.model_id = "metric_model";
+    cls_metric_set.weight_id = "metric_weight";
+    cls_metric_set.samples.push_back(make_cl_reference("s1", 0, 0));
+    cls_metric_set.samples.push_back(make_cl_reference("s2", 1, 1));
+    cls_metric_set.samples.push_back(make_cl_reference("s3", 0, 1));
+    cls_metric_set.samples.push_back(make_cl_reference("s4", 0, std::nullopt));
+    const auto cls_metric_all = cls_metric_service.classification_metrics(cls_metric_set);
+    if (!cls_metric_all.available || std::abs(cls_metric_all.accuracy - 2.0 / 3.0) > 1e-12 ||
+        cls_metric_all.confusion_matrix.size() != 3 ||
+        cls_metric_all.per_class_precision.size() != 2 ||
+        std::abs(cls_metric_all.precision - 0.75) > 1e-12) {
+        return 96;
+    }
+    const QSet<QString> cls_scope{"s1", "s2"};
+    const auto cls_metric_scoped = cls_metric_service.classification_metrics(cls_metric_set, &cls_scope);
+    const QSet<QString> cls_old_scope{"s4"};
+    if (!cls_metric_scoped.available || cls_metric_scoped.accuracy != 1.0 ||
+        cls_metric_service.classification_metrics(cls_metric_set, &cls_old_scope).available) {
+        return 97;
+    }
+
+    studio::WorkflowGraph sg_metric_graph;
+    const int sg_metric_node = sg_metric_graph.add_task_node({"sg"});
+    auto& sg_metric_task = std::get<studio::TaskNodeConfig>(
+        sg_metric_graph.node(sg_metric_node).config);
+    sg_metric_task.model_list.restore({make_metric_model("sg")}, 2);
+    studio::TaskWorkspaceService sg_metric_service(sg_metric_graph, sg_metric_node);
+    const auto sg_first = jocelin::metric::sg::evaluate_confusion_matrix({{4, 1}, {1, 4}});
+    const auto sg_second = jocelin::metric::sg::evaluate_confusion_matrix({{1, 0}, {0, 0}});
+    studio::InferenceResultSet sg_metric_set;
+    sg_metric_set.model_id = "metric_model";
+    sg_metric_set.weight_id = "metric_weight";
+    for (const auto& [sample_id, metrics] : std::vector<std::pair<std::string, jocelin::metric::sg::SgMetrics>>{
+             {"sg1", sg_first}, {"sg2", sg_second},
+             {"sg-old", jocelin::metric::sg::SgMetrics{}}}) {
+        studio::ResultReference reference;
+        reference.source_sample_id = sample_id;
+        jocelin::result::sg::SgResult value;
+        value.image_path = "dataset/input.png";
+        value.metrics = metrics;
+        reference.result = std::move(value);
+        sg_metric_set.samples.push_back(std::move(reference));
+    }
+    const auto sg_metric_all = sg_metric_service.segmentation_metrics(sg_metric_set);
+    const auto sg_expected = jocelin::metric::sg::evaluate_confusion_matrix({{5, 1}, {1, 4}});
+    const QSet<QString> sg_scope{"sg2"};
+    const QSet<QString> sg_old_scope{"sg-old"};
+    if (!sg_metric_all.available || sg_metric_all.confusion_matrix != sg_expected.confusion_matrix ||
+        sg_metric_all.mean_iou != sg_expected.mean_iou ||
+        !sg_metric_service.segmentation_metrics(sg_metric_set, &sg_scope).available ||
+        sg_metric_service.segmentation_metrics(sg_metric_set, &sg_old_scope).available) {
+        return 98;
+    }
+
+    studio::WorkflowGraph od_metric_graph;
+    const int od_metric_node = od_metric_graph.add_task_node({"od"});
+    auto& od_metric_task = std::get<studio::TaskNodeConfig>(
+        od_metric_graph.node(od_metric_node).config);
+    od_metric_task.model_list.restore({make_metric_model("od")}, 2);
+    studio::TaskWorkspaceService od_metric_service(od_metric_graph, od_metric_node);
+    studio::InferenceResultSet od_metric_set;
+    od_metric_set.model_id = "metric_model";
+    od_metric_set.weight_id = "metric_weight";
+    const auto add_od_metric = [&od_metric_set](const std::string& sample_id,
+                                                std::optional<jocelin::metric::od::OdImageEvaluation> evaluation) {
+        studio::ResultReference reference;
+        reference.source_sample_id = sample_id;
+        jocelin::result::od::OdResult value;
+        value.image_path = "dataset/input.png";
+        value.evaluation = std::move(evaluation);
+        reference.result = std::move(value);
+        od_metric_set.samples.push_back(std::move(reference));
+    };
+    jocelin::metric::od::OdImageEvaluation positive;
+    positive.per_class = {{1, 0, 0, 0.8}, {0, 1, 1, 0.0}};
+    jocelin::metric::od::OdImageEvaluation negative;
+    negative.per_class = {{0, 2, 0, 0.0}, {0, 0, 0, 0.0}};
+    add_od_metric("od1", positive);
+    add_od_metric("od2", negative);
+    add_od_metric("od-old", std::nullopt);
+    const auto od_metric_all = od_metric_service.detection_metrics(od_metric_set);
+    const auto od_overall = od_metric_all.overall();
+    const QSet<QString> od_scope{"od1"};
+    const QSet<QString> od_old_scope{"od-old"};
+    if (!od_metric_all.available() || od_metric_all.sample_count != 2 ||
+        od_overall.tp != 1 || od_overall.fp != 3 || od_overall.fn != 1 ||
+        od_metric_all.negative_image_count != 1 || od_metric_all.negative_false_positives != 2 ||
+        !od_overall.precision().has_value() || *od_overall.precision() != 0.25 ||
+        !od_overall.recall().has_value() || *od_overall.recall() != 0.5 ||
+        !od_overall.mean_matched_iou().has_value() || *od_overall.mean_matched_iou() != 0.8 ||
+        !od_metric_all.false_positives_per_negative_image().has_value() ||
+        *od_metric_all.false_positives_per_negative_image() != 2.0 ||
+        od_metric_service.detection_metrics(od_metric_set, &od_scope).sample_count != 1 ||
+        od_metric_service.detection_metrics(od_metric_set, &od_old_scope).available()) {
+        return 99;
+    }
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

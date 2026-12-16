@@ -1,22 +1,19 @@
-#include "modules/task/presentation/results/detection_result_presentation.h"
 #include "modules/task/ui/pages/results_workspace.h"
-#include "modules/task/ui/pages/inference_workspace.h"
 
 #include "common/ui/ui_metrics.h"
-#include "modules/task/application/annotation/classification_annotation_state.h"
+#include "modules/task/application/task_dataset_binding.h"
 #include "modules/task/application/task_workspace_service.h"
-#include "modules/task/presentation/result_presentation.h"
 #include "modules/task/presentation/sample_presentation.h"
-#include "modules/task/ui/annotation/cls/classification_annotation.h"
-#include "modules/task/ui/results/image_result_canvas.h"
-#include "modules/task/ui/models/project_model_browser.h"
 #include "modules/task/ui/pages/task_page_ui.h"
+#include "modules/task/ui/results/result_metrics_view.h"
+
+#include <metric/od/od_metric.h>
 
 #include <QAbstractItemView>
-#include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -24,33 +21,33 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QImage>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
-#include <QStackedWidget>
-#include <QStringList>
 #include <QTableWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
+#include <map>
 #include <set>
-#include <type_traits>
 
 namespace studio {
 
-using task_page::helper_label;
+using task_page::metric_card;
 using task_page::weight_type_label;
 
 namespace {
 
-QString classification_prediction_name(int label, const jocelin::model::ModelEntry* model) {
+QString classification_class_name(
+    int label, const jocelin::model::ModelEntry* model)
+{
     if (label < 0) {
         return QObject::tr("Unknown");
     }
     if (model && static_cast<size_t>(label) < model->classes.size()) {
-        return QString::fromStdString(model->classes[label].name);
+        return QString::fromStdString(model->classes[static_cast<size_t>(label)].name);
     }
     return QObject::tr("Class %1").arg(label);
 }
@@ -58,11 +55,18 @@ QString classification_prediction_name(int label, const jocelin::model::ModelEnt
 QString unique_destination(const QDir& directory, const QString& file_name) {
     const QFileInfo info(file_name);
     QString destination = directory.filePath(info.fileName());
-    for (int suffix = 2; QFileInfo::exists(destination); ++suffix)
+    for (int suffix = 2; QFileInfo::exists(destination); ++suffix) {
         destination = directory.filePath(
             info.completeBaseName() + "-" + QString::number(suffix) +
             (info.suffix().isEmpty() ? QString{} : "." + info.suffix()));
+    }
     return destination;
+}
+
+QString result_image_path(const ResultReference& reference) {
+    return std::visit([](const auto& value) {
+        return QString::fromStdString(value.image_path);
+    }, reference.result);
 }
 
 } // namespace
@@ -73,85 +77,113 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
                              ThemeTokens::Space2, ThemeTokens::Space2);
     root->setSpacing(ThemeTokens::Space1);
 
-    auto* actions = new QHBoxLayout;
-    actions->addStretch();
+    auto* top = new QHBoxLayout;
+    top->setSpacing(ThemeTokens::Space1);
+    top->addWidget(new QLabel(tr("Model"), this));
+    model_combo_ = new QComboBox(this);
+    model_combo_->setObjectName("resultsModelSelector");
+    model_combo_->setMinimumContentsLength(14);
+    model_combo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    top->addWidget(model_combo_, 1);
+    top->addWidget(new QLabel(tr("Weight"), this));
+    weight_combo_ = new QComboBox(this);
+    weight_combo_->setObjectName("resultsWeightBranch");
+    weight_combo_->setMinimumContentsLength(14);
+    weight_combo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    top->addWidget(weight_combo_, 1);
+    top->addStretch();
     open_folder_ = new QPushButton(tr("Open folder"), this);
+    open_folder_->setObjectName("openTaskResultsFolderButton");
     open_folder_->setProperty("compact", true);
     open_folder_->setToolTip(tr("Open the persisted result directory"));
+    top->addWidget(open_folder_);
     export_button_ = new QPushButton(tr("Export"), this);
     export_button_->setObjectName("exportTaskResultsButton");
     export_button_->setProperty("accentSecondary", true);
     export_button_->setToolTip(tr("Export the selected persisted result"));
-    actions->addWidget(open_folder_);
-    actions->addWidget(export_button_);
-    root->addLayout(actions);
+    top->addWidget(export_button_);
+    root->addLayout(top);
 
-    model_browser_ = new ProjectModelBrowser(this);
-    model_browser_->setObjectName("resultsProjectModelBrowser");
-    model_browser_->set_model_check_selection(true);
-    model_browser_->set_management_actions_enabled(false);
-    model_browser_->set_detail_visible(false);
-    model_browser_->setMaximumHeight(165);
-    const auto select_model = [this](const QString& id) {
-        if (service_ && service_->selected_model_id() != id) {
-            service_->select_inference_model(id);
-            refresh();
-        }
-    };
-    model_browser_->selection_changed = select_model;
-    model_browser_->checked_model_changed = select_model;
-    model_browser_->weight_branch_selection_changed = [this, select_model](const QString& id, const QString& weight) {
-        if (weight.isEmpty()) {
-            select_model(id);
-        } else if (service_) {
-            service_->select_inference_result(id, weight);
-            refresh();
-        }
-    };
-    model_browser_->set_weight_selection_mode(true);
-    root->addWidget(model_browser_);
-    weight_branch_ = new QComboBox(this);
-    weight_branch_->setObjectName("resultsWeightBranch");
-    root->addWidget(weight_branch_);
-    connect(weight_branch_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
-        if (!service_) {
-            return;
-        }
-        service_->select_inference_result(service_->selected_model_id(), weight_branch_->currentData().toString());
-        refresh();
-    });
+    content_ = new QWidget(this);
+    content_->setObjectName("taskResultsContent");
+    auto* content_layout = new QVBoxLayout(content_);
+    content_layout->setContentsMargins(0, 0, 0, 0);
+    content_layout->setSpacing(ThemeTokens::Space1);
 
+    performance_panel_ = new QFrame(content_);
+    performance_panel_->setObjectName("taskResultsPerformance");
+    performance_panel_->setProperty("sectionPanel", true);
+    auto* performance_layout = new QVBoxLayout(performance_panel_);
+    performance_layout->setContentsMargins(ThemeTokens::Space2, ThemeTokens::Space1,
+                                           ThemeTokens::Space2, ThemeTokens::Space2);
+    performance_layout->setSpacing(ThemeTokens::Space1);
+    auto* performance_header = new QHBoxLayout;
+    auto* performance_title = new QLabel(tr("PERFORMANCE"), performance_panel_);
+    performance_title->setProperty("eyebrow", true);
+    performance_header->addWidget(performance_title);
+    performance_header->addStretch();
+    performance_header->addWidget(new QLabel(tr("Scope"), performance_panel_));
+    performance_scope_ = new QComboBox(performance_panel_);
+    performance_scope_->setObjectName("resultsPerformanceScope");
+    performance_scope_->addItem(tr("All"), QStringLiteral("all"));
+    performance_scope_->addItem(tr("Train"), QStringLiteral("train"));
+    performance_scope_->addItem(tr("Validation"), QStringLiteral("validation"));
+    performance_scope_->addItem(tr("Test"), QStringLiteral("test"));
+    performance_header->addWidget(performance_scope_);
+    performance_layout->addLayout(performance_header);
+    performance_layout_ = new QGridLayout;
+    performance_layout_->setHorizontalSpacing(ThemeTokens::Space2);
+    performance_layout_->setVerticalSpacing(ThemeTokens::Space1);
+    performance_layout->addLayout(performance_layout_);
+    content_layout->addWidget(performance_panel_);
 
-    auto* summary = new QFrame(this);
-    summary_ = summary;
-    summary->setObjectName("taskResultsSummary");
-    summary->setProperty("sectionPanel", true);
-    summary->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
-    auto* summary_layout = new QGridLayout(summary);
-    summary_layout->setContentsMargins(ThemeTokens::Space3, ThemeTokens::Space2,
-                                       ThemeTokens::Space3, ThemeTokens::Space2);
-    context_ = new QLabel(tr("No result selected"), summary);
-    context_->setProperty("workspaceTitle", true);
-    summary_layout->addWidget(context_, 0, 0, 1, 6);
-    summary_layout->addWidget(new QLabel(tr("Precision"), summary), 1, 0);
-    precision_ = new QLabel(QStringLiteral("—"), summary);
-    summary_layout->addWidget(precision_, 1, 1);
-    summary_layout->addWidget(new QLabel(tr("Recall"), summary), 1, 2);
-    recall_ = new QLabel(QStringLiteral("—"), summary);
-    summary_layout->addWidget(recall_, 1, 3);
-    summary_layout->addWidget(new QLabel(tr("F1"), summary), 1, 4);
-    f1_ = new QLabel(QStringLiteral("—"), summary);
-    summary_layout->addWidget(f1_, 1, 5);
-    benchmark_label_ = new QLabel(summary);
-    summary_layout->addWidget(benchmark_label_, 2, 0);
-    benchmark_ = new QLabel(QStringLiteral("—"), summary);
-    summary_layout->addWidget(benchmark_, 2, 1);
-    summary_layout->setColumnStretch(6, 1);
-    root->addWidget(summary);
-
-    state_ = helper_label({}, this);
+    auto* samples_header = new QHBoxLayout;
+    auto* samples_title = new QLabel(tr("SAMPLE RESULTS"), content_);
+    samples_title->setProperty("eyebrow", true);
+    samples_header->addWidget(samples_title);
+    samples_header->addStretch();
+    state_ = new QLabel(content_);
     state_->setObjectName("taskResultsState");
-    root->addWidget(state_);
+    state_->setProperty("meta", true);
+    samples_header->addWidget(state_);
+    content_layout->addLayout(samples_header);
+
+    auto* filters = new QHBoxLayout;
+    filters->setSpacing(ThemeTokens::Space1);
+    sample_filter_ = new SampleFilter(content_);
+    sample_filter_->setObjectName("resultsSampleFilter");
+    filters->addWidget(sample_filter_);
+    metric_filter_ = new QComboBox(content_);
+    metric_filter_->setObjectName("resultsMetricFilter");
+    metric_filter_->setEnabled(false);
+    filters->addWidget(metric_filter_);
+    metric_condition_ = new QComboBox(content_);
+    metric_condition_->setObjectName("resultsMetricCondition");
+    metric_condition_->addItem(tr("≥"), 0);
+    metric_condition_->addItem(tr("≤"), 1);
+    metric_condition_->setEnabled(false);
+    filters->addWidget(metric_condition_);
+    metric_value_ = new QDoubleSpinBox(content_);
+    metric_value_->setObjectName("resultsMetricValue");
+    metric_value_->setDecimals(4);
+    metric_value_->setRange(-1000000.0, 1000000.0);
+    metric_value_->setSingleStep(0.1);
+    metric_value_->setEnabled(false);
+    filters->addWidget(metric_value_);
+    filters->addStretch();
+    content_layout->addLayout(filters);
+
+    table_ = new QTableWidget(content_);
+    table_->setObjectName("taskResultsTable");
+    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table_->setSelectionMode(QAbstractItemView::SingleSelection);
+    table_->verticalHeader()->hide();
+    table_->setSortingEnabled(false);
+    table_->horizontalHeader()->setSortIndicatorShown(true);
+    table_->horizontalHeader()->setSectionsClickable(true);
+    content_layout->addWidget(table_, 1);
+    root->addWidget(content_, 1);
 
     empty_state_ = new QFrame(this);
     empty_state_->setObjectName("taskResultsEmptyState");
@@ -165,155 +197,91 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
     empty_copy->setProperty("meta", true);
     empty_layout->addWidget(empty_copy);
     empty_layout->addStretch();
+    empty_state_->hide();
     root->addWidget(empty_state_);
 
     empty_filler_ = new QWidget(this);
     empty_filler_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    empty_filler_->hide();
     root->addWidget(empty_filler_, 1);
 
-    auto* content_split = new CollapsibleSplitter(Qt::Horizontal, this);
-    content_ = content_split;
-    content_split->setObjectName("taskResultsContent");
-
-    auto* samples_panel = new QFrame(content_split);
-    samples_panel->setObjectName("resultsSamplesPanel");
-    samples_panel->setMinimumWidth(240);
-    auto* samples_layout = new QVBoxLayout(samples_panel);
-    samples_layout->setContentsMargins(ThemeTokens::Space2, ThemeTokens::Space2,
-                                       ThemeTokens::Space2, ThemeTokens::Space2);
-    samples_layout->setSpacing(ThemeTokens::Space1);
-    auto* samples_title = new QLabel(tr("SAMPLES"), samples_panel);
-    samples_title->setProperty("eyebrow", true);
-    samples_layout->addWidget(samples_title);
-    table_ = new QTableWidget(samples_panel);
-    table_->setObjectName("taskResultsTable");
-    table_->setColumnCount(4);
-    table_->setHorizontalHeaderLabels(
-        {tr("Sample"), tr("Prediction"), tr("Confidence"), tr("Area (px)" )});
-    table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    table_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    table_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-    table_->verticalHeader()->hide();
-    table_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table_->setSelectionMode(QAbstractItemView::SingleSelection);
-    samples_layout->addWidget(table_, 1);
-
-    auto* viewport = new QFrame(content_split);
-    viewport->setObjectName("resultsViewportPanel");
-    auto* viewport_layout = new QVBoxLayout(viewport);
-    viewport_layout->setContentsMargins(0, 0, 0, 0);
-    viewport_layout->setSpacing(0);
-    auto* layers_panel = new QFrame(viewport);
-    layers_panel->setObjectName("resultsLayerBar");
-    auto* layers = new QHBoxLayout(layers_panel);
-    layers->setContentsMargins(ThemeTokens::Space2, ThemeTokens::Space1,
-                               ThemeTokens::Space2, ThemeTokens::Space1);
-    overlay_layer_ = new QCheckBox(tr("Inference"), layers_panel);
-    overlay_layer_->setObjectName("resultsOverlayLayerCheck");
-    overlay_layer_->setChecked(true);
-    layers->addWidget(overlay_layer_);
-    layers->addStretch();
-    viewport_layout->addWidget(layers_panel);
-    canvas_stack_ = new QStackedWidget(viewport);
-    canvas_stack_->setObjectName("resultsCanvasStack");
-    segmentation_canvas_ = new ImageResultCanvas(canvas_stack_);
-    segmentation_canvas_->setObjectName("resultsSegmentationCanvas");
-    segmentation_canvas_->set_prediction_visible(true);
-    segmentation_canvas_->set_overlay_opacity(0.42);
-    classification_canvas_ = new ClassificationCanvas(canvas_stack_);
-    classification_canvas_->setObjectName("resultsClassificationCanvas");
-    canvas_stack_->addWidget(segmentation_canvas_);
-    canvas_stack_->addWidget(classification_canvas_);
-    viewport_layout->addWidget(canvas_stack_, 1);
-
-    auto* detail = new QFrame(content_split);
-    detail->setObjectName("resultsDetailPanel");
-    detail->setMinimumWidth(220);
-    auto* detail_layout = new QVBoxLayout(detail);
-    detail_layout->setContentsMargins(ThemeTokens::Space3, ThemeTokens::Space3,
-                                      ThemeTokens::Space3, ThemeTokens::Space3);
-    auto* detail_title = new QLabel(tr("DETAIL"), detail);
-    detail_title->setProperty("eyebrow", true);
-    detail_layout->addWidget(detail_title);
-    sample_detail_ = new QLabel(tr("Select a result sample."), detail);
-    sample_detail_->setWordWrap(true);
-    sample_detail_->setProperty("meta", true);
-    detail_layout->addWidget(sample_detail_);
-    matrix_caption_ = new QLabel(detail);
-    matrix_caption_->setObjectName("resultsConfusionMatrixCaption");
-    matrix_caption_->setProperty("meta", true);
-    matrix_caption_->setText(tr("Confusion matrix · rows: actual · columns: predicted"));
-    matrix_caption_->hide();
-    detail_layout->addWidget(matrix_caption_);
-    matrix_ = new QTableWidget(detail);
-    matrix_->setObjectName("resultsConfusionMatrix");
-    matrix_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    matrix_->setSelectionMode(QAbstractItemView::NoSelection);
-    matrix_->setCornerButtonEnabled(false);
-    matrix_->setWordWrap(false);
-    matrix_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    matrix_->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    matrix_->setMaximumHeight(220);
-    matrix_->hide();
-    detail_layout->addWidget(matrix_);
-    detail_layout->addStretch();
-
-    content_split->addWidget(samples_panel);
-    content_split->addWidget(viewport);
-    content_split->addWidget(detail);
-    content_split->setStretchFactor(0, 0);
-    content_split->setStretchFactor(1, 1);
-    content_split->setStretchFactor(2, 0);
-    content_split->setCollapsible(0, true);
-    content_split->setCollapsible(2, true);
-    content_split->setHandleWidth(11);
-    content_split->setSizes({360, 900, 260});
-    content_split->handle(1)->setObjectName("resultsSamplesHandle");
-    content_split->handle(1)->setProperty("collapsePanelIndex", 0);
-    content_split->handle(1)->setProperty("restoreWidth", 360);
-    content_split->handle(1)->setToolTip(tr("Drag to resize result samples; click to collapse or expand."));
-    content_split->handle(2)->setObjectName("resultsDetailHandle");
-    content_split->handle(2)->setProperty("collapsePanelIndex", 2);
-    content_split->handle(2)->setProperty("restoreWidth", 260);
-    content_split->handle(2)->setToolTip(tr("Drag to resize result details; click to collapse or expand."));
-    root->addWidget(content_, 1);
-
-    connect(table_, &QTableWidget::itemSelectionChanged, this,
-            [this] { refresh_sample_detail(); });
-    connect(overlay_layer_, &QCheckBox::toggled, this, [this](bool visible) {
-        if (segmentation_canvas_) segmentation_canvas_->set_prediction_visible(visible);
-        if (classification_canvas_) classification_canvas_->set_heatmap_visible(visible);
+    connect(model_combo_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        if (rebuilding_ || !service_) {
+            return;
+        }
+        const QString model_id = model_combo_->currentData().toString();
+        if (service_->selected_model_id() != model_id) {
+            service_->select_inference_model(model_id);
+            refresh();
+        }
     });
-    connect(export_button_, &QPushButton::clicked, this,
-            [this] { export_results(); });
+    connect(weight_combo_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        if (rebuilding_ || !service_ || model_combo_->currentIndex() < 0 ||
+            weight_combo_->currentIndex() < 0) {
+            return;
+        }
+        const QString model_id = model_combo_->currentData().toString();
+        const QString weight_id = weight_combo_->currentData().toString();
+        if (service_->selected_model_id() != model_id ||
+            service_->selected_weight_id() != weight_id) {
+            service_->select_inference_result(model_id, weight_id);
+            refresh();
+        }
+    });
+    connect(performance_scope_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        if (!rebuilding_) {
+            refresh_performance();
+        }
+    });
+    sample_filter_->changed = [this] {
+        if (!rebuilding_) {
+            refresh_table();
+        }
+    };
+    connect(metric_filter_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        const bool active = metric_filter_->currentIndex() > 0;
+        metric_condition_->setEnabled(active);
+        metric_value_->setEnabled(active);
+        if (!rebuilding_) {
+            refresh_table();
+        }
+    });
+    connect(metric_condition_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int) {
+        if (!rebuilding_) {
+            refresh_table();
+        }
+    });
+    connect(metric_value_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double) {
+        if (!rebuilding_) {
+            refresh_table();
+        }
+    });
+    connect(table_->horizontalHeader(), &QHeaderView::sectionClicked, this, [this](int column) {
+        if (column < 0 || column >= columns_.size()) {
+            return;
+        }
+        if (sort_column_ == column) {
+            sort_descending_ = !sort_descending_;
+        } else {
+            sort_column_ = column;
+            sort_descending_ = false;
+        }
+        table_->horizontalHeader()->setSortIndicator(
+            sort_column_, sort_descending_ ? Qt::DescendingOrder : Qt::AscendingOrder);
+        refresh_table();
+    });
     connect(open_folder_, &QPushButton::clicked, this, [this] {
         const auto* result = selected_result_set();
-        if (!result) return;
+        if (!result) {
+            return;
+        }
         QDesktopServices::openUrl(
             QUrl::fromLocalFile(QString::fromStdString(result->result_directory)));
     });
+    connect(export_button_, &QPushButton::clicked, this, [this] {
+        export_results();
+    });
     UiMetrics::apply_semantic_metrics(this);
-}
-
-void ResultsWorkspace::set_service(TaskWorkspaceService* service) {
-    if (service_ != service) {
-        service_ = service;
-        if (service_) {
-            model_browser_->set_models(service_->models());
-        } else {
-            model_browser_->set_models({});
-        }
-    }
-    refresh();
-}
-
-void ResultsWorkspace::set_models(const std::vector<jocelin::model::ModelEntry>& models) {
-    if (service_) {
-        model_browser_->set_models(models);
-    } else {
-        model_browser_->set_models({});
-    }
     refresh();
 }
 
@@ -321,280 +289,556 @@ const InferenceResultSet* ResultsWorkspace::selected_result_set() const {
     return service_ ? service_->selected_inference_result() : nullptr;
 }
 
-void ResultsWorkspace::refresh() {
-    table_->setRowCount(0);
-    const QSignalBlocker blocker(weight_branch_);
-    weight_branch_->clear();
+void ResultsWorkspace::bind_sample_filter() {
+    if (!sample_filter_) {
+        return;
+    }
+    SampleFilterState* state = filter_state ? filter_state : &local_filter_state_;
+    if (bound_filter_service_ == service_ && bound_filter_state_ == state) {
+        return;
+    }
+    bound_filter_service_ = service_;
+    bound_filter_state_ = state;
+    sample_filter_->bind(service_, state);
+}
+
+void ResultsWorkspace::set_service(TaskWorkspaceService* service) {
+    const bool changed = service_ != service;
+    service_ = service;
+    if (changed) {
+        configured_task_.clear();
+        configured_table_task_.clear();
+        columns_.clear();
+        rows_.clear();
+        sort_column_ = -1;
+        sort_descending_ = false;
+    }
+    bind_sample_filter();
+    refresh();
+}
+
+void ResultsWorkspace::set_models(const std::vector<jocelin::model::ModelEntry>& models) {
+    (void)models;
     if (service_) {
-        const QString model_id = service_->selected_model_id();
-        const auto* model = service_->find_model(model_id);
-        if (model) {
-            for (const auto& weight : model->weights)
-                weight_branch_->addItem(QString::fromStdString(weight.id) + " · " + weight_type_label(weight.format),
-                    QString::fromStdString(weight.id));
-            const QSignalBlocker browser_blocker(model_browser_);
-            const jocelin::model::ModelWeight* weight = jocelin::model::find_weight(*model, service_->selected_weight_id().toStdString());
-            if (weight) {
-                model_browser_->set_current_weight(model_id, weight->format, QString::fromStdString(weight->id));
-            } else {
-                model_browser_->set_current_model_id(model_id);
-                model_browser_->set_checked_model_id(model_id);
-            }
-            weight_branch_->setCurrentIndex(weight_branch_->findData(service_->selected_weight_id()));
-        }
+        rebuild_selectors();
     }
-    refresh_selected_result();
 }
 
-void ResultsWorkspace::refresh_selected_result() {
-    table_->setRowCount(0);
-    if (segmentation_canvas_) segmentation_canvas_->clear();
-    if (classification_canvas_) classification_canvas_->clear_canvas();
-    sample_detail_->setText(tr("Select a result sample."));
-    if (matrix_) {
-        matrix_->hide();
-    }
-    if (matrix_caption_) {
-        matrix_caption_->hide();
-    }
-    const auto* result_set = selected_result_set();
-    const auto metric_text = [](bool available, double value) {
-        return available ? QString::number(value, 'f', 4) : QStringLiteral("—");
-    };
-
-    const QString model_id = service_ ? service_->selected_model_id() : QString{};
-    const jocelin::model::ModelEntry* model = service_ ? service_->find_model(model_id) : nullptr;
-    const QString model_name = model ? QString::fromStdString(model->name) : model_id;
-    const QString weight_id = service_ ? service_->selected_weight_id() : QString{};
-    context_->setText(model_id.isEmpty()
-        ? tr("No result selected")
-        : tr("%1 · %2").arg(model_name, weight_id));
-
-    const bool has_result = result_set != nullptr;
-    summary_->setVisible(has_result);
-    empty_state_->setVisible(!has_result);
-    empty_filler_->setVisible(!has_result);
-    content_->setVisible(has_result);
-    open_folder_->setEnabled(has_result);
-    export_button_->setEnabled(has_result);
-    const bool detection = service_ && service_->task().task == "od";
-    benchmark_label_->clear();
-    table_->setColumnHidden(3, detection);
-    table_->horizontalHeaderItem(2)->setText(detection ? tr("Top confidence") : tr("Confidence"));
-    benchmark_->setText(QStringLiteral("—"));
-    if (!has_result) {
-        precision_->setText(QStringLiteral("—"));
-        recall_->setText(QStringLiteral("—"));
-        f1_->setText(QStringLiteral("—"));
-        state_->clear();
-        state_->hide();
+void ResultsWorkspace::rebuild_selectors() {
+    if (!model_combo_ || !weight_combo_) {
         return;
     }
-
-    const bool classification = service_->task().task == "cls";
-    if (classification) {
-        const QSet<QString> paths = inference ? inference->visible_paths() : QSet<QString>{};
-        const auto metrics = service_->classification_metrics(*result_set, inference ? &paths : nullptr);
-        const jocelin::metric::MetricResult benchmark = metrics.benchmark();
-        benchmark_label_->setText(QString::fromStdString(benchmark.metric_name));
-        benchmark_->setText(metric_text(metrics.available, benchmark.primary_value));
-        precision_->setText(metric_text(metrics.available, metrics.precision));
-        recall_->setText(metric_text(metrics.available, metrics.recall));
-        f1_->setText(metric_text(metrics.available, metrics.f1));
-    } else if (detection) {
-        benchmark_label_->setText(tr("TP / FP / FN"));
-        const auto metric = [result_set](const char* key, int precision = 4) {
-            const auto found = result_set->detection_metrics.find(key);
-            return found == result_set->detection_metrics.end()
-                ? QStringLiteral("—") : QString::number(found->second, 'f', precision);
-        };
-        benchmark_->setText(tr("%1 / %2 / %3")
-            .arg(metric("true_positives", 0), metric("false_positives", 0), metric("false_negatives", 0)));
-        precision_->setText(metric("precision"));
-        recall_->setText(metric("recall"));
-        f1_->setText(metric("f1"));
-    } else {
-        precision_->setText(QStringLiteral("—"));
-        recall_->setText(QStringLiteral("—"));
-        f1_->setText(QStringLiteral("—"));
+    const QSignalBlocker model_blocker(model_combo_);
+    const QSignalBlocker weight_blocker(weight_combo_);
+    model_combo_->clear();
+    weight_combo_->clear();
+    if (!service_) {
+        model_combo_->setEnabled(false);
+        weight_combo_->setEnabled(false);
+        return;
     }
-
-    state_->show();
-    QString result_summary = tr("%1 sample result(s) · weight %2")
-            .arg(result_set->samples.size())
-            .arg(QString::fromStdString(result_set->weight_id));
-    const auto negative_rate = result_set->detection_metrics.find("false_positives_per_negative_image");
-    if (negative_rate != result_set->detection_metrics.end()) {
-        result_summary += tr(" · False positives per negative image: %1").arg(negative_rate->second, 0, 'f', 2);
+    const auto& models = service_->models();
+    for (const auto& model : models) {
+        model_combo_->addItem(QString::fromStdString(model.name),
+                              QString::fromStdString(model.id));
     }
-    state_->setText(result_summary);
-    table_->setRowCount(static_cast<int>(result_set->samples.size()));
-    const auto& binding = service_->binding();
-    for (int row = 0; row < static_cast<int>(result_set->samples.size()); ++row) {
-        const auto& result = result_set->samples[static_cast<size_t>(row)];
-        const int source_index = task_sample_index(binding, result.source_sample_id);
-        QString source_name = QString::fromStdString(result.source_sample_id);
-        const auto* cls = std::get_if<jocelin::result::cls::ClsResult>(&result.result);
-        const auto* sg = std::get_if<jocelin::result::sg::SgResult>(&result.result);
-        const auto* od = std::get_if<jocelin::result::od::OdResult>(&result.result);
-        QString source_tooltip = std::visit([](const auto& value) {
-            return QString::fromStdString(value.image_path);
-        }, result.result);
-        if (source_index >= 0) {
-            const auto& source_sample = binding.samples[static_cast<size_t>(source_index)];
-            source_name = image_display_name(source_index, source_sample);
-            source_tooltip = sample_image_tooltip(
-                source_name, source_sample, annotation_label(source_sample));
+    model_combo_->setEnabled(!models.empty());
+    const int model_index = model_combo_->findData(service_->selected_model_id());
+    if (model_index >= 0) {
+        model_combo_->setCurrentIndex(model_index);
+    }
+    const auto* model = service_->find_model(service_->selected_model_id());
+    if (model) {
+        for (const auto& weight : model->weights) {
+            weight_combo_->addItem(
+                QString::fromStdString(weight.id) + " · " + weight_type_label(weight.format),
+                QString::fromStdString(weight.id));
         }
-        auto* sample = new QTableWidgetItem(source_name);
-        sample->setToolTip(source_tooltip);
-        sample->setData(Qt::UserRole, row);
-        auto* prediction = new QTableWidgetItem(
-            cls
-                ? classification_prediction_name(cls->predicted_class, model)
-                : od ? tr("%1 detection(s)").arg(od->detections.size()) : tr("Segmentation"));
-        QString confidence_text = QStringLiteral("—");
-        if (cls || sg) {
-            confidence_text = QString::number(cls ? cls->confidence : sg->mean_confidence, 'f', 4);
-        } else if (!od->detections.empty()) {
-            const auto best = std::max_element(od->detections.begin(), od->detections.end(),
-                [](const auto& left, const auto& right) { return left.score < right.score; });
-            confidence_text = metric_text(best->score.has_value(), best->score.value_or(0));
-        }
-        auto* confidence = new QTableWidgetItem(confidence_text);
-        auto* area = new QTableWidgetItem(sg ? QString::number(sg->predicted_area) : QStringLiteral("—"));
-        for (auto* item : {sample, prediction, confidence, area})
-            item->setFlags(item->flags() & ~Qt::ItemIsEditable);
-        table_->setItem(row, 0, sample);
-        table_->setItem(row, 1, prediction);
-        table_->setItem(row, 2, confidence);
-        table_->setItem(row, 3, area);
     }
-    if (table_->rowCount() > 0) table_->selectRow(0);
+    weight_combo_->setEnabled(weight_combo_->count() > 0);
+    const int weight_index = weight_combo_->findData(service_->selected_weight_id());
+    if (weight_index >= 0) {
+        weight_combo_->setCurrentIndex(weight_index);
+    }
 }
 
-void ResultsWorkspace::refresh_sample_detail() {
-    const auto* result_set = selected_result_set();
-    if (!result_set || table_->currentRow() < 0 ||
-        table_->currentRow() >= static_cast<int>(result_set->samples.size())) {
-        sample_detail_->setText(tr("Select a result sample."));
-        if (matrix_) {
-            matrix_->hide();
-        }
-        if (matrix_caption_) {
-            matrix_caption_->hide();
-        }
-        if (segmentation_canvas_) segmentation_canvas_->clear();
-        if (classification_canvas_) classification_canvas_->clear_canvas();
+void ResultsWorkspace::rebuild_performance_cards(const QString& task) {
+    if (!performance_layout_) {
         return;
     }
-
-    const auto& result =
-        result_set->samples[static_cast<size_t>(table_->currentRow())];
-    const auto* cls = std::get_if<jocelin::result::cls::ClsResult>(&result.result);
-    const auto* sg = std::get_if<jocelin::result::sg::SgResult>(&result.result);
-    const auto* od = std::get_if<jocelin::result::od::OdResult>(&result.result);
-    const bool classification = cls != nullptr;
-    const auto* model = service_->find_model(QString::fromStdString(result_set->model_id));
-    if (sg) {
-        const jocelin::metric::MetricResult benchmark = sg->metrics.benchmark();
-        benchmark_label_->setText(QString::fromStdString(benchmark.metric_name));
-        benchmark_->setText(sg->metrics.available
-            ? QString::number(benchmark.primary_value, 'f', 4) : QStringLiteral("—"));
-        precision_->setText(sg->metrics.available
-            ? QString::number(sg->metrics.precision, 'f', 4) : QStringLiteral("—"));
-        recall_->setText(sg->metrics.available
-            ? QString::number(sg->metrics.recall, 'f', 4) : QStringLiteral("—"));
-        f1_->setText(sg->metrics.available
-            ? QString::number(sg->metrics.f1, 'f', 4) : QStringLiteral("—"));
+    rebuilding_ = true;
+    while (QLayoutItem* item = performance_layout_->takeAt(0)) {
+        delete item->widget();
+        delete item;
     }
-    sample_detail_->setText(classification
-        ? tr("Prediction: %1\nConfidence: %2\nInterest: %3")
-              .arg(classification_prediction_name(cls->predicted_class, model))
-              .arg(cls->confidence, 0, 'f', 4)
-              .arg(cls->interest ? tr("Yes") : tr("No"))
-        : od ? detection_result_summary(*od)
-        : tr("Confidence: %1\nPredicted area: %2 px")
-              .arg(sg->mean_confidence, 0, 'f', 4).arg(sg->predicted_area));
+    performance_cards_.clear();
+    QVector<QPair<QString, QString>> fields;
+    if (task == "cls") {
+        fields = {{"accuracy", tr("Accuracy")}, {"precision", tr("Precision")},
+                  {"recall", tr("Recall")}, {"f1", tr("F1")}};
+    } else if (task == "sg") {
+        fields = {{"mean_iou", tr("Mean IoU")}, {"precision", tr("Precision")},
+                  {"recall", tr("Recall")}, {"f1", tr("F1")}};
+    } else if (task == "od") {
+        fields = {{"precision", tr("Precision")}, {"recall", tr("Recall")},
+                  {"f1", tr("F1")}, {"mean_matched_iou", tr("Mean matched IoU")},
+                  {"true_positives", tr("True positives")}, {"false_positives", tr("False positives")},
+                  {"false_negatives", tr("False negatives")},
+                  {"false_positives_per_negative_image", tr("FP / negative image")}};
+    }
+    for (int index = 0; index < fields.size(); ++index) {
+        QLabel* value = nullptr;
+        QWidget* card = metric_card(fields[index].second, value, performance_panel_);
+        const int row = index / 4;
+        const int column = index % 4;
+        performance_layout_->addWidget(card, row, column);
+        performance_cards_.push_back({fields[index].first, value});
+    }
+    for (int column = 0; column < 4; ++column) {
+        performance_layout_->setColumnStretch(column, 1);
+    }
+    rebuilding_ = false;
+}
 
-    const bool has_matrix = sg && !sg->metrics.confusion_matrix.empty();
-    matrix_->setVisible(has_matrix);
-    matrix_caption_->setVisible(has_matrix);
-    if (has_matrix) {
-        const auto& matrix = sg->metrics.confusion_matrix;
-        const int size = static_cast<int>(matrix.size());
-        QStringList names;
-        for (int index = 0; index < size; ++index) {
-            names.push_back(model && static_cast<size_t>(index) < model->classes.size()
-                ? QString::fromStdString(model->classes[static_cast<size_t>(index)].name)
-                : tr("Class %1").arg(index));
-        }
-        matrix_->clear();
-        matrix_->setRowCount(size);
-        matrix_->setColumnCount(size);
-        matrix_->setHorizontalHeaderLabels(names);
-        matrix_->setVerticalHeaderLabels(names);
-        for (int row = 0; row < size; ++row) {
-            for (int column = 0; column < static_cast<int>(matrix[static_cast<size_t>(row)].size()); ++column) {
-                auto* cell = new QTableWidgetItem(QString::number(
-                    static_cast<qulonglong>(matrix[static_cast<size_t>(row)][static_cast<size_t>(column)])));
-                cell->setFlags(cell->flags() & ~Qt::ItemIsEditable);
-                cell->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-                matrix_->setItem(row, column, cell);
+void ResultsWorkspace::configure_table(const QString& task) {
+    if (!table_) {
+        return;
+    }
+    rebuilding_ = true;
+    columns_.clear();
+    if (task == "cls") {
+        columns_ = {
+            {QStringLiteral("sample"), tr("Sample"), false},
+            {QStringLiteral("prediction"), tr("Prediction"), false},
+            {QStringLiteral("target"), tr("Target"), false},
+            {QStringLiteral("confidence"), tr("Confidence"), true},
+            {QStringLiteral("accuracy"), tr("Accuracy"), true},
+            {QStringLiteral("inference_time_ms"), tr("Time (ms)"), true}};
+    } else if (task == "sg") {
+        columns_ = {
+            {QStringLiteral("sample"), tr("Sample"), false},
+            {QStringLiteral("mean_iou"), tr("Mean IoU"), true},
+            {QStringLiteral("precision"), tr("Precision"), true},
+            {QStringLiteral("recall"), tr("Recall"), true},
+            {QStringLiteral("f1"), tr("F1"), true},
+            {QStringLiteral("area"), tr("Area (px)"), true},
+            {QStringLiteral("confidence"), tr("Confidence"), true},
+            {QStringLiteral("inference_time_ms"), tr("Time (ms)"), true}};
+    } else if (task == "od") {
+        columns_ = {
+            {QStringLiteral("sample"), tr("Sample"), false},
+            {QStringLiteral("detections"), tr("Detections"), true},
+            {QStringLiteral("true_positives"), tr("TP"), true},
+            {QStringLiteral("false_positives"), tr("FP"), true},
+            {QStringLiteral("false_negatives"), tr("FN"), true},
+            {QStringLiteral("precision"), tr("Precision"), true},
+            {QStringLiteral("recall"), tr("Recall"), true},
+            {QStringLiteral("f1"), tr("F1"), true},
+            {QStringLiteral("mean_matched_iou"), tr("Mean matched IoU"), true},
+            {QStringLiteral("inference_time_ms"), tr("Time (ms)"), true}};
+    }
+    QStringList headers;
+    {
+        const QSignalBlocker blocker(metric_filter_);
+        metric_filter_->clear();
+        metric_filter_->addItem(tr("No metric filter"), -1);
+        for (int column = 0; column < columns_.size(); ++column) {
+            headers.push_back(columns_[column].title);
+            if (columns_[column].numeric) {
+                metric_filter_->addItem(columns_[column].title, column);
             }
         }
+        metric_filter_->setCurrentIndex(0);
+        metric_filter_->setEnabled(!columns_.isEmpty());
+        metric_condition_->setCurrentIndex(0);
+        metric_condition_->setEnabled(false);
+        metric_value_->setValue(0.0);
+        metric_value_->setEnabled(false);
     }
+    table_->setColumnCount(columns_.size());
+    table_->setHorizontalHeaderLabels(headers);
+    table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    if (columns_.size() > 0) {
+        table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    }
+    if (sort_column_ >= columns_.size()) {
+        sort_column_ = -1;
+        sort_descending_ = false;
+    }
+    rebuilding_ = false;
+}
 
-    if (!canvas_stack_ || !segmentation_canvas_ || !classification_canvas_) return;
-    const QString source = std::visit([](const auto& value) {
-        return QString::fromStdString(value.image_path);
-    }, result.result);
-    canvas_stack_->setCurrentWidget(
-        classification ? static_cast<QWidget*>(classification_canvas_)
-                       : static_cast<QWidget*>(segmentation_canvas_));
-    overlay_layer_->setText(classification ? tr("Heatmap") : tr("Inference"));
+std::optional<QSet<QString>> ResultsWorkspace::performance_scope_samples() const {
+    if (!service_ || !performance_scope_) {
+        return std::nullopt;
+    }
+    const QString scope = performance_scope_->currentData().toString();
+    if (scope == "all" || scope.isEmpty()) {
+        return std::nullopt;
+    }
+    QSet<QString> ids;
+    for (const TaskSampleBinding& sample : service_->binding().samples) {
+        const std::string split = normalized_split(sample.split);
+        const QString effective = QString::fromStdString(split == "unassigned" ? "test" : split);
+        if (effective == scope) {
+            ids.insert(QString::fromStdString(sample.sample_id));
+        }
+    }
+    return ids;
+}
 
-    if (classification) {
-        const QImage image(source);
-        if (image.isNull()) {
-            classification_canvas_->clear_canvas();
+void ResultsWorkspace::set_performance_value(const QString& key, const QString& text) {
+    for (const PerformanceCard& card : performance_cards_) {
+        if (card.key == key && card.value) {
+            card.value->setText(text);
             return;
         }
-        classification_canvas_->set_image(image);
-        classification_canvas_->set_heatmap(
-            QImage(QString::fromStdString(cls->heatmap_path)));
-        classification_canvas_->set_heatmap_visible(overlay_layer_->isChecked());
-        return;
     }
+}
 
-    QString error;
-    if (!segmentation_canvas_->load(source, &error)) {
-        segmentation_canvas_->clear();
+void ResultsWorkspace::refresh_performance() {
+    for (const PerformanceCard& card : performance_cards_) {
+        if (card.value) {
+            card.value->setText(QStringLiteral("—"));
+        }
+    }
+    const auto* result_set = selected_result_set();
+    if (!service_ || !result_set) {
         return;
     }
-    const std::vector<jocelin::model::ModelClass> model_classes = model
-        ? model->classes : std::vector<jocelin::model::ModelClass>{};
-    if (od) {
-        segmentation_canvas_->set_result_items(
-            present_detections(*od, model_classes, service_->binding().classes),
-            {od->source_size.width, od->source_size.height});
-    } else {
-        segmentation_canvas_->set_prediction_overlay(
-            prediction_overlay_from_result(*sg, model_classes, service_->binding().classes));
+    const QString task = QString::fromStdString(service_->task().task);
+    const std::optional<QSet<QString>> scope = performance_scope_samples();
+    const QSet<QString>* filter = scope.has_value() ? &*scope : nullptr;
+    if (task == "cls") {
+        const auto metrics = service_->classification_metrics(*result_set, filter);
+        if (!metrics.available) {
+            return;
+        }
+        set_performance_value("accuracy", metric_text(true, metrics.accuracy));
+        set_performance_value("precision", metric_text(true, metrics.precision));
+        set_performance_value("recall", metric_text(true, metrics.recall));
+        set_performance_value("f1", metric_text(true, metrics.f1));
+    } else if (task == "sg") {
+        const auto metrics = service_->segmentation_metrics(*result_set, filter);
+        if (!metrics.available) {
+            return;
+        }
+        set_performance_value("mean_iou", metric_text(true, metrics.mean_iou));
+        set_performance_value("precision", metric_text(true, metrics.precision));
+        set_performance_value("recall", metric_text(true, metrics.recall));
+        set_performance_value("f1", metric_text(true, metrics.f1));
+    } else if (task == "od") {
+        const auto metrics = service_->detection_metrics(*result_set, filter);
+        if (!metrics.available()) {
+            return;
+        }
+        const auto overall = metrics.overall();
+        set_performance_value("true_positives", QString::number(static_cast<qulonglong>(overall.tp)));
+        set_performance_value("false_positives", QString::number(static_cast<qulonglong>(overall.fp)));
+        set_performance_value("false_negatives", QString::number(static_cast<qulonglong>(overall.fn)));
+        set_performance_value("precision", metric_text(overall.precision()));
+        set_performance_value("recall", metric_text(overall.recall()));
+        set_performance_value("f1", metric_text(overall.f1()));
+        set_performance_value("mean_matched_iou", metric_text(overall.mean_matched_iou()));
+        set_performance_value(
+            "false_positives_per_negative_image",
+            metric_text(metrics.false_positives_per_negative_image()));
     }
+}
+
+void ResultsWorkspace::sort_rows() {
+    if (sort_column_ < 0 || sort_column_ >= columns_.size()) {
+        return;
+    }
+    const int column = sort_column_;
+    const bool numeric = columns_[column].numeric;
+    const bool descending = sort_descending_;
+    std::stable_sort(rows_.begin(), rows_.end(), [&](const RowData& left, const RowData& right) {
+        const QVariant a = left.sort_values.value(column);
+        const QVariant b = right.sort_values.value(column);
+        const bool a_missing = !a.isValid() || a.isNull();
+        const bool b_missing = !b.isValid() || b.isNull();
+        if (a_missing != b_missing) {
+            return !a_missing;
+        }
+        if (!a_missing) {
+            int comparison = 0;
+            if (numeric) {
+                const double av = a.toDouble();
+                const double bv = b.toDouble();
+                comparison = av < bv ? -1 : av > bv ? 1 : 0;
+            } else {
+                comparison = QString::compare(a.toString(), b.toString(), Qt::CaseInsensitive);
+            }
+            if (comparison != 0) {
+                return descending ? comparison > 0 : comparison < 0;
+            }
+        }
+        return left.order < right.order;
+    });
+}
+
+void ResultsWorkspace::refresh_table() {
+    if (!table_ || !service_) {
+        if (table_) {
+            table_->setRowCount(0);
+        }
+        return;
+    }
+    const auto* result_set = selected_result_set();
+    const QString task = QString::fromStdString(service_->task().task);
+    if (configured_table_task_ != task) {
+        configure_table(task);
+        configured_table_task_ = task;
+    }
+    rows_.clear();
+    if (!result_set) {
+        table_->setRowCount(0);
+        state_->clear();
+        return;
+    }
+    sample_filter_->refresh_classes();
+    const auto& binding = service_->binding();
+    QHash<QString, const TaskSampleBinding*> samples_by_id;
+    QHash<QString, int> sample_indices;
+    for (int index = 0; index < static_cast<int>(binding.samples.size()); ++index) {
+        const TaskSampleBinding& sample = binding.samples[static_cast<size_t>(index)];
+        const QString id = QString::fromStdString(sample.sample_id);
+        samples_by_id.insert(id, &sample);
+        sample_indices.insert(id, index);
+    }
+    const auto* model = service_->find_model(QString::fromStdString(result_set->model_id));
+    const int filter_column = metric_filter_->currentData().toInt();
+    const bool filter_active = filter_column >= 0 && filter_column < columns_.size();
+    const bool filter_less_equal = metric_condition_->currentIndex() == 1;
+    const double filter_threshold = metric_value_->value();
+    int order = 0;
+    for (const ResultReference& reference : result_set->samples) {
+        const QString sample_id = QString::fromStdString(reference.source_sample_id);
+        const TaskSampleBinding* sample = samples_by_id.value(sample_id, nullptr);
+        const int source_index = sample_indices.value(sample_id, -1);
+        if (sample_filter_ && sample_filter_->active()) {
+            if (!sample || !sample_filter_->matches(*sample)) {
+                continue;
+            }
+        }
+        QString sample_name = sample_id;
+        QString tooltip = result_image_path(reference);
+        if (sample && source_index >= 0) {
+            sample_name = image_display_name(source_index, *sample);
+            tooltip = sample_image_tooltip(sample_name, *sample, annotation_label(*sample));
+        }
+        RowData row;
+        row.tooltip = tooltip;
+        row.order = order++;
+        auto add_text = [&row](const QString& text) {
+            row.cells.push_back(text);
+            row.sort_values.push_back(text);
+        };
+        auto add_number = [&row](const std::optional<double>& value, const QString& text) {
+            row.cells.push_back(value.has_value() ? text : QStringLiteral("—"));
+            row.sort_values.push_back(value.has_value() ? QVariant(*value) : QVariant());
+        };
+        auto add_count = [&row](const std::optional<std::size_t>& value) {
+            if (value.has_value()) {
+                row.cells.push_back(QString::number(static_cast<qulonglong>(*value)));
+                row.sort_values.push_back(static_cast<double>(*value));
+            } else {
+                row.cells.push_back(QStringLiteral("—"));
+                row.sort_values.push_back(QVariant());
+            }
+        };
+        auto add_time = [&row](const std::optional<double>& value) {
+            if (value.has_value()) {
+                row.cells.push_back(QString::number(*value, 'f', 2));
+                row.sort_values.push_back(*value);
+            } else {
+                row.cells.push_back(QStringLiteral("—"));
+                row.sort_values.push_back(QVariant());
+            }
+        };
+        if (task == "cls") {
+            const auto* value = std::get_if<jocelin::result::cls::ClsResult>(&reference.result);
+            if (!value) {
+                continue;
+            }
+            add_text(sample_name);
+            add_text(classification_class_name(value->predicted_class, model));
+            QString target_name = QStringLiteral("—");
+            std::optional<double> accuracy;
+            if (value->target_class.has_value()) {
+                const int target = *value->target_class;
+                target_name = classification_class_name(target, model);
+                if (model && !model->classes.empty() && target >= 0 &&
+                    target < static_cast<int>(model->classes.size()) &&
+                    value->predicted_class >= -1 &&
+                    value->predicted_class < static_cast<int>(model->classes.size())) {
+                    accuracy = value->predicted_class == target ? 1.0 : 0.0;
+                }
+            }
+            add_text(target_name);
+            add_number(value->confidence,
+                       QString::number(value->confidence, 'f', 4));
+            add_number(accuracy, accuracy.has_value() ? QString::number(*accuracy, 'f', 4) : QString{});
+            add_time(reference.inference_time_ms);
+        } else if (task == "sg") {
+            const auto* value = std::get_if<jocelin::result::sg::SgResult>(&reference.result);
+            if (!value) {
+                continue;
+            }
+            add_text(sample_name);
+            const bool available = value->metrics.available;
+            add_number(available ? std::optional<double>(value->metrics.mean_iou) : std::nullopt,
+                       available ? QString::number(value->metrics.mean_iou, 'f', 4) : QString{});
+            add_number(available ? std::optional<double>(value->metrics.precision) : std::nullopt,
+                       available ? QString::number(value->metrics.precision, 'f', 4) : QString{});
+            add_number(available ? std::optional<double>(value->metrics.recall) : std::nullopt,
+                       available ? QString::number(value->metrics.recall, 'f', 4) : QString{});
+            add_number(available ? std::optional<double>(value->metrics.f1) : std::nullopt,
+                       available ? QString::number(value->metrics.f1, 'f', 4) : QString{});
+            add_count(static_cast<std::size_t>(value->predicted_area));
+            add_number(value->mean_confidence, QString::number(value->mean_confidence, 'f', 4));
+            add_time(reference.inference_time_ms);
+        } else if (task == "od") {
+            const auto* value = std::get_if<jocelin::result::od::OdResult>(&reference.result);
+            if (!value) {
+                continue;
+            }
+            add_text(sample_name);
+            add_count(value->detections.size());
+            std::optional<std::size_t> tp;
+            std::optional<std::size_t> fp;
+            std::optional<std::size_t> fn;
+            std::optional<double> precision;
+            std::optional<double> recall;
+            std::optional<double> f1;
+            std::optional<double> matched_iou;
+            if (value->evaluation.has_value() && !value->evaluation->per_class.empty()) {
+                const auto scope = jocelin::metric::od::aggregate(
+                    {*value->evaluation},
+                    static_cast<int>(value->evaluation->per_class.size()));
+                const auto overall = scope.overall();
+                tp = overall.tp;
+                fp = overall.fp;
+                fn = overall.fn;
+                precision = overall.precision();
+                recall = overall.recall();
+                f1 = overall.f1();
+                matched_iou = overall.mean_matched_iou();
+            }
+            add_count(tp);
+            add_count(fp);
+            add_count(fn);
+            add_number(precision, metric_text(precision));
+            add_number(recall, metric_text(recall));
+            add_number(f1, metric_text(f1));
+            add_number(matched_iou, metric_text(matched_iou));
+            add_time(reference.inference_time_ms);
+        } else {
+            continue;
+        }
+        if (filter_active) {
+            const QVariant raw = row.sort_values.value(filter_column);
+            if (!raw.isValid() || raw.isNull()) {
+                continue;
+            }
+            const double value = raw.toDouble();
+            if (filter_less_equal ? value > filter_threshold : value < filter_threshold) {
+                continue;
+            }
+        }
+        rows_.push_back(std::move(row));
+    }
+    sort_rows();
+    table_->setUpdatesEnabled(false);
+    table_->clearContents();
+    table_->setRowCount(static_cast<int>(rows_.size()));
+    for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
+        const RowData& data = rows_[static_cast<size_t>(row)];
+        for (int column = 0; column < columns_.size(); ++column) {
+            auto* item = new QTableWidgetItem(data.cells.value(column));
+            item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+            if (columns_[column].numeric) {
+                item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            }
+            if (column == 0 && !data.tooltip.isEmpty()) {
+                item->setToolTip(data.tooltip);
+            }
+            table_->setItem(row, column, item);
+        }
+    }
+    table_->setUpdatesEnabled(true);
+    if (rows_.empty()) {
+        state_->setText(tr("No matching sample results."));
+    } else {
+        state_->setText(tr("%1 result(s)").arg(rows_.size()));
+    }
+}
+
+void ResultsWorkspace::update_empty_state() {
+    const auto* result = selected_result_set();
+    if (content_) {
+        content_->setVisible(result != nullptr);
+    }
+    if (empty_state_) {
+        empty_state_->setVisible(result == nullptr);
+    }
+    if (empty_filler_) {
+        empty_filler_->setVisible(result == nullptr);
+    }
+    if (open_folder_) {
+        open_folder_->setEnabled(result != nullptr);
+    }
+    if (export_button_) {
+        export_button_->setEnabled(result != nullptr);
+    }
+}
+
+void ResultsWorkspace::refresh() {
+    rebuilding_ = true;
+    rebuild_selectors();
+    rebuilding_ = false;
+    const QString task = service_ ? QString::fromStdString(service_->task().task) : QString{};
+    if (configured_task_ != task || (task.isEmpty() && !performance_cards_.isEmpty())) {
+        configured_task_ = task;
+        rebuild_performance_cards(task);
+    }
+    update_empty_state();
+    if (!selected_result_set()) {
+        if (table_) {
+            table_->setRowCount(0);
+        }
+        if (state_) {
+            state_->clear();
+        }
+        for (const PerformanceCard& card : performance_cards_) {
+            if (card.value) {
+                card.value->setText(QStringLiteral("—"));
+            }
+        }
+        return;
+    }
+    refresh_performance();
+    refresh_table();
 }
 
 void ResultsWorkspace::export_results() {
     const auto* result_set = selected_result_set();
-    if (!result_set) return;
+    if (!result_set) {
+        return;
+    }
     const QString selected = QFileDialog::getExistingDirectory(
         this, tr("Export selected result"));
-    if (selected.isEmpty()) return;
+    if (selected.isEmpty()) {
+        return;
+    }
     const QDir destination(selected);
     std::set<QString> sources;
     const QString manifest =
         QDir(QString::fromStdString(result_set->result_directory)).filePath("result.json");
-    if (QFileInfo(manifest).isFile()) sources.insert(manifest);
+    if (QFileInfo(manifest).isFile()) {
+        sources.insert(manifest);
+    }
     for (const auto& result : result_set->samples) {
         std::visit([&](const auto& task_result) {
             std::vector<std::string> paths;
@@ -610,15 +854,19 @@ void ResultsWorkspace::export_results() {
             }
             for (const auto& source : paths) {
                 const QString path = QString::fromStdString(source);
-                if (QFileInfo(path).isFile()) sources.insert(path);
+                if (QFileInfo(path).isFile()) {
+                    sources.insert(path);
+                }
             }
         }, result.result);
     }
     int copied = 0;
-    for (const auto& path : sources)
+    for (const auto& path : sources) {
         copied += QFile::copy(path, unique_destination(destination, path)) ? 1 : 0;
-    state_->setText(
-        tr("Exported %1 file(s) to %2.").arg(copied).arg(selected));
+    }
+    if (state_) {
+        state_->setText(tr("Exported %1 file(s) to %2.").arg(copied).arg(selected));
+    }
 }
 
 } // namespace studio

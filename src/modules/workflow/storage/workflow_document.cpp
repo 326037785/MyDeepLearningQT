@@ -583,30 +583,7 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
     return binding;
 }
 
-QJsonObject result_metrics_to_json(const jocelin::result::cls::ClsScopeMetrics& metrics) {
-    QJsonObject object{
-        {"available", metrics.available},
-        {"precision", metrics.precision},
-        {"recall", metrics.recall},
-        {"f1", metrics.f1}};
-    object.insert("accuracy", metrics.accuracy);
-    return object;
-}
-
-jocelin::result::cls::ClsScopeMetrics result_metrics_from_json(
-    const QJsonObject& object, const QString& context)
-{
-    require_exact_fields(object, {"available", "precision", "recall", "f1", "accuracy"}, context);
-    jocelin::result::cls::ClsScopeMetrics metrics;
-    metrics.available = required_bool(object, "available", context);
-    metrics.precision = required_number(object, "precision", context);
-    metrics.recall = required_number(object, "recall", context);
-    metrics.f1 = required_number(object, "f1", context);
-    metrics.accuracy = required_number(object, "accuracy", context);
-    return metrics;
-}
-
-QJsonObject runtime_to_json(const TaskRuntimeState& runtime, const std::string& task) {
+QJsonObject runtime_to_json(const TaskRuntimeState& runtime) {
     QJsonArray results;
     for (const auto& set : runtime.results) {
         QJsonArray samples;
@@ -623,6 +600,9 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime, const std::string& 
                     QJsonArray probabilities;
                     for (double probability : result.probabilities) probabilities.append(probability);
                     data.insert("predicted_class", result.predicted_class);
+                    if (result.target_class.has_value()) {
+                        data.insert("target_class", *result.target_class);
+                    }
                     data.insert("confidence", result.confidence);
                     data.insert("probabilities", probabilities);
                     data.insert("confidence_threshold", result.confidence_threshold);
@@ -670,8 +650,7 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime, const std::string& 
                     data.insert("mean_confidence", result.mean_confidence);
                     data.insert("predicted_area", static_cast<double>(result.predicted_area));
                     data.insert("metrics", QJsonObject{
-                        {"available", result.metrics.available}, {"precision", result.metrics.precision},
-                        {"recall", result.metrics.recall}, {"f1", result.metrics.f1}, {"mean_iou", result.metrics.mean_iou},
+                        {"available", result.metrics.available},
                         {"confusion_matrix", matrix}});
                     data.insert("mask_path", QString::fromStdString(result.mask_path));
                     data.insert("visualization_path", QString::fromStdString(result.visualization_path));
@@ -692,6 +671,17 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime, const std::string& 
                         ? QJsonValue(static_cast<double>(*result.nms_iou_threshold))
                         : QJsonValue(QJsonValue::Null));
                     data.insert("max_detections", result.max_detections);
+                    if (result.evaluation.has_value()) {
+                        QJsonArray per_class;
+                        for (const auto& counts : result.evaluation->per_class) {
+                            per_class.append(QJsonObject{
+                                {"tp", static_cast<double>(counts.tp)},
+                                {"fp", static_cast<double>(counts.fp)},
+                                {"fn", static_cast<double>(counts.fn)},
+                                {"matched_iou_sum", counts.matched_iou_sum}});
+                        }
+                        data.insert("evaluation", QJsonObject{{"per_class", per_class}});
+                    }
                 }
                 return data;
             }, value.result);
@@ -705,20 +695,11 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime, const std::string& 
             }
             samples.append(sample_object);
         }
-        QJsonObject aggregate_metrics;
-        if (task == "od") {
-            for (const auto& [name, value] : set.detection_metrics) {
-                aggregate_metrics.insert(QString::fromStdString(name), value);
-            }
-        } else {
-            aggregate_metrics = result_metrics_to_json(set.aggregate_metrics);
-        }
         results.append(QJsonObject{
             {"model_id", QString::fromStdString(set.model_id)},
             {"weight_id", QString::fromStdString(set.weight_id)},
             {"weight_format", QString::fromStdString(set.weight_format)},
             {"result_directory", QString::fromStdString(set.result_directory)},
-            {"aggregate_metrics", aggregate_metrics},
             {"samples", samples}});
     }
     return {
@@ -753,10 +734,11 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
         if (!entry.isObject())
             invalid_document(result_context, "must be an object");
         const auto value = entry.toObject();
+        QJsonObject result_fields = value;
+        result_fields.remove("aggregate_metrics");
         require_exact_fields(
-            value,
-            {"model_id", "weight_id", "weight_format", "result_directory",
-             "aggregate_metrics", "samples"},
+            result_fields,
+            {"model_id", "weight_id", "weight_format", "result_directory", "samples"},
             result_context);
 
         InferenceResultSet set;
@@ -769,16 +751,6 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
             invalid_document(result_context, "unknown weight_format");
         set.result_directory = required_string(
             value, "result_directory", result_context).toStdString();
-        const QJsonObject aggregate = required_object(value, "aggregate_metrics", result_context);
-        if (task_name == "od") {
-            for (auto metric = aggregate.begin(); metric != aggregate.end(); ++metric) {
-                const QByteArray key = metric.key().toUtf8();
-                set.detection_metrics.emplace(key.toStdString(),
-                    required_number(aggregate, key.constData(), result_context + " aggregate_metrics"));
-            }
-        } else {
-            set.aggregate_metrics = result_metrics_from_json(aggregate, result_context + " aggregate_metrics");
-        }
         const std::string key = set.model_id + ":" + set.weight_id;
         if (set.model_id.empty() || set.weight_id.empty() ||
             set.result_directory.empty() || !result_keys.insert(key).second)
@@ -828,10 +800,19 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                     value.metadata_path = required_string(data, "metadata_path", sample_context).toStdString();
                 }
                 if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
-                    require_exact_fields(data, {"image_path", "result_name", "save_dir", "metadata_path",
+                    QJsonObject cls_fields = data;
+                    cls_fields.remove("target_class");
+                    require_exact_fields(cls_fields, {"image_path", "result_name", "save_dir", "metadata_path",
                         "predicted_class", "confidence", "probabilities", "confidence_threshold",
                         "confidence_pass", "interest", "heatmap_class", "heatmap_path"}, sample_context);
                     value.predicted_class = required_integer(data, "predicted_class", sample_context);
+                    if (data.contains("target_class") && !data.value("target_class").isNull()) {
+                        const int target_class = required_integer(data, "target_class", sample_context);
+                        if (target_class < 0) {
+                            invalid_document(sample_context, "target_class must be nonnegative");
+                        }
+                        value.target_class = target_class;
+                    }
                     value.confidence = required_number(data, "confidence", sample_context);
                     for (const auto& probability : required_array(data, "probabilities", sample_context)) {
                         if (!probability.isDouble() || !std::isfinite(probability.toDouble()))
@@ -881,12 +862,16 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                     value.visualization_path = required_string(data, "visualization_path", sample_context).toStdString();
                     const auto metrics = required_object(data, "metrics", sample_context);
                     QJsonObject metric_fields = metrics;
-                    // Older results were saved before the pixel-count matrix existed.
+                    for (const char* field : {"precision", "recall", "f1", "mean_iou"}) {
+                        if (metrics.contains(QString::fromLatin1(field))) {
+                            (void)required_number(metrics, field, sample_context);
+                            metric_fields.remove(QString::fromLatin1(field));
+                        }
+                    }
                     metric_fields.remove("confusion_matrix");
-                    require_exact_fields(metric_fields, {"available", "precision", "recall", "f1", "mean_iou"}, sample_context);
-                    value.metrics = {required_bool(metrics, "available", sample_context),
-                        required_number(metrics, "precision", sample_context), required_number(metrics, "recall", sample_context),
-                        required_number(metrics, "f1", sample_context), required_number(metrics, "mean_iou", sample_context)};
+                    require_exact_fields(metric_fields, {"available"}, sample_context);
+                    const bool available = required_bool(metrics, "available", sample_context);
+                    std::vector<std::vector<std::uint64_t>> confusion_matrix;
                     if (metrics.contains("confusion_matrix")) {
                         for (const auto& row : required_array(metrics, "confusion_matrix", sample_context)) {
                             if (!row.isArray()) invalid_document(sample_context, "confusion_matrix rows must be arrays");
@@ -898,8 +883,11 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                                     invalid_document(sample_context, "confusion_matrix must contain nonnegative integer pixel counts");
                                 counts.push_back(static_cast<std::uint64_t>(pixels));
                             }
-                            value.metrics.confusion_matrix.push_back(std::move(counts));
+                            confusion_matrix.push_back(std::move(counts));
                         }
+                    }
+                    if (available && !confusion_matrix.empty()) {
+                        value.metrics = jocelin::metric::sg::evaluate_confusion_matrix(confusion_matrix);
                     }
                     for (const auto& label : required_array(data, "present_labels", sample_context)) {
                         if (!label.isDouble() || label.toDouble() < 1 || label.toDouble() > 255 ||
@@ -943,7 +931,9 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                         value.components.push_back(std::move(component));
                     }
                 } else {
-                    require_exact_fields(data, {"image_path", "source_width", "source_height", "detections",
+                    QJsonObject od_fields = data;
+                    od_fields.remove("evaluation");
+                    require_exact_fields(od_fields, {"image_path", "source_width", "source_height", "detections",
                         "confidence_threshold", "nms_iou_threshold", "max_detections"}, sample_context);
                     value.source_size.width = required_integer(data, "source_width", sample_context);
                     value.source_size.height = required_integer(data, "source_height", sample_context);
@@ -974,6 +964,38 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                         value.detections.push_back({class_label, {0.0,
                             required_number(box, "x_center", sample_context),
                             required_number(box, "y_center", sample_context), width, height}, static_cast<float>(score)});
+                    }
+                    if (data.contains("evaluation")) {
+                        const auto evaluation = required_object(data, "evaluation", sample_context);
+                        require_exact_fields(evaluation, {"per_class"}, sample_context);
+                        const auto per_class = required_array(evaluation, "per_class", sample_context);
+                        if (per_class.isEmpty()) {
+                            invalid_document(sample_context, "OD evaluation requires per-class counts");
+                        }
+                        jocelin::metric::od::OdImageEvaluation parsed;
+                        for (const auto& entry : per_class) {
+                            if (!entry.isObject()) {
+                                invalid_document(sample_context, "OD evaluation class entry must be an object");
+                            }
+                            const auto counts = entry.toObject();
+                            require_exact_fields(counts, {"tp", "fp", "fn", "matched_iou_sum"}, sample_context);
+                            const auto parse_count = [&](const char* field) -> std::size_t {
+                                const double number = required_number(counts, field, sample_context);
+                                if (number < 0 || std::trunc(number) != number || number >= 18446744073709551616.0) {
+                                    invalid_document(sample_context, "OD evaluation counts must be nonnegative integers");
+                                }
+                                return static_cast<std::size_t>(number);
+                            };
+                            const std::size_t tp = parse_count("tp");
+                            const std::size_t fp = parse_count("fp");
+                            const std::size_t fn = parse_count("fn");
+                            const double matched_iou_sum = required_number(counts, "matched_iou_sum", sample_context);
+                            if (matched_iou_sum < 0) {
+                                invalid_document(sample_context, "matched_iou_sum must be nonnegative");
+                            }
+                            parsed.per_class.push_back({tp, fp, fn, matched_iou_sum});
+                        }
+                        value.evaluation = std::move(parsed);
                     }
                 }
             }, result.result);
@@ -1054,7 +1076,7 @@ QJsonObject config_to_json(const Node& node, std::vector<std::pair<QString, QByt
     if (node.kind == NodeKind::TaskConfig) {
         const auto& config = std::get<TaskNodeConfig>(node.config);
         const auto& training = config.training;
-        auto runtime = runtime_to_json(config.runtime, config.task);
+        auto runtime = runtime_to_json(config.runtime);
         QJsonArray references;
         for (const auto& entry : runtime.value("results").toArray()) {
             const auto result = entry.toObject();
