@@ -768,7 +768,7 @@ void MaskCanvas::paintEvent(QPaintEvent*) {
         painter.drawImage(target, heatmap_overlay_);
     }
     if (prediction_visible_ && !prediction_overlay_.isNull()) {
-        painter.setOpacity(overlay_opacity_);
+        painter.setOpacity(std::max(0.10, overlay_opacity_ - 0.03));
         painter.drawImage(target, prediction_overlay_);
     }
     if (overlay_visible_) {

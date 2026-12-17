@@ -28,4 +28,4 @@ QFrame#annotationToolBar QToolButton[iconTool=true] {
 QFrame#annotationToolBar QToolButton[iconTool=true]:hover { background: #F5FBF9; border-color: #83BCAF; }
 QFrame#annotationToolBar QToolButton[iconTool=true]:checked { background: #C8F0E5; border-color: #159477; }
 QFrame#annotationToolBar QToolButton[iconTool=true]:disabled { background: #EDF3F1; color: #849895; }
-QLabel#classificationImageLabels { background: rgba(24, 41, 45, 220); color: #F2F7F6; border-radius: 5px; padding: 6px 8px; }
+QLabel#classificationImageLabels { background: rgba(24, 41, 45, 240); color: #F2F7F6; border-radius: 5px; font-size: 18px; font-weight: 500; padding: 10px 14px; }

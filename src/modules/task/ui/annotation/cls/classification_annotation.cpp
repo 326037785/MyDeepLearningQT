@@ -552,10 +552,28 @@ void ClassificationAnnotationWidget::update_review_state() {
     if (!review_state_) {
         return;
     }
+    const auto class_color = [this](const QString& name) {
+        for (const AnnotationClass& metadata : class_metadata_) {
+            if (QString::fromStdString(metadata.name) != name) {
+                continue;
+            }
+            const QColor color(QString::fromStdString(metadata.color));
+            if (color.isValid()) {
+                return color.name();
+            }
+            break;
+        }
+        return QString{};
+    };
     const int label = class_labels_.value(current_row_, -1);
-    const QString ground_truth_name = label >= 0 && label < class_names_.size()
-        ? class_names_[label] : tr("Unassigned");
-    const QString ground_truth = tr("Ground truth: %1").arg(ground_truth_name.toHtmlEscaped());
+    const bool has_ground_truth = label >= 0 && label < class_names_.size();
+    const QString ground_truth_name = has_ground_truth ? class_names_[label] : tr("Unassigned");
+    const QString ground_truth_color = has_ground_truth ? class_color(ground_truth_name) : QString{};
+    const QString ground_truth_name_html = ground_truth_color.isEmpty()
+        ? ground_truth_name.toHtmlEscaped()
+        : QStringLiteral("<span style=\"color:%1\">%2</span>")
+              .arg(ground_truth_color, ground_truth_name.toHtmlEscaped());
+    const QString ground_truth = tr("Gt: %1").arg(ground_truth_name_html);
     if (result_items_.isEmpty()) {
         image_labels_->setText(ground_truth);
         review_state_->setText(tr("Confidence: —"));
@@ -565,10 +583,14 @@ void ClassificationAnnotationWidget::update_review_state() {
 
     const QString prediction = result_items_.front().text;
     const QString confidence = QString::number(confidence_ * 100.0, 'f', 1);
-    const QString prediction_link = QStringLiteral("<a href=\"prediction\" style=\"color:#ACE2DD\">%1</a>")
-        .arg(prediction.toHtmlEscaped());
+    QString prediction_color = class_color(prediction);
+    if (prediction_color.isEmpty()) {
+        prediction_color = QStringLiteral("#F2F7F6");
+    }
+    const QString prediction_link = QStringLiteral("<a href=\"prediction\" style=\"color:%1\">%2</a>")
+        .arg(prediction_color, prediction.toHtmlEscaped());
     result_details_->setText(tr("Prediction: %1\nConfidence: %2%").arg(prediction, confidence));
-    image_labels_->setText(tr("Prediction: %1").arg(prediction_link) + QStringLiteral("<br/>") + ground_truth);
+    image_labels_->setText(tr("Pre: %1").arg(prediction_link) + QStringLiteral("<br/>") + ground_truth);
     review_state_->setText(tr("Confidence: %1%").arg(confidence));
 }
 

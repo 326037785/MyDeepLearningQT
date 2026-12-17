@@ -786,7 +786,7 @@ int main(int argc, char** argv) {
         return 33;
     }
     if (review_state->text() != "Confidence: 91.0%" || !image_labels->text().contains("cat") ||
-        !image_labels->text().contains("Ground truth: Unassigned")) {
+        !image_labels->text().contains("Gt: Unassigned")) {
         return 67;
     }
     const auto inside_image = [classification_preview, image_labels] {
