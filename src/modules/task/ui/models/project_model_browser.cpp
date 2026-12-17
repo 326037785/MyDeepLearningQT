@@ -47,7 +47,13 @@ ProjectModelBrowser::ProjectModelBrowser(QWidget* parent) : QWidget(parent) {
     management_menu_ = new QMenu(this);
     import_ = management_menu_->addAction(tr("Import model…"));
     import_->setObjectName("projectModelImportAction");
-    export_ = management_menu_->addAction(tr("Export current model…"));
+    import_button_ = new QToolButton(this);
+    import_button_->setObjectName("projectModelImportButton");
+    import_button_->setDefaultAction(import_);
+    import_button_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    import_button_->setText(tr("Import"));
+    header->insertWidget(header->count() - 1, import_button_);
+    export_ = management_menu_->addAction(tr("Export model…"));
     export_->setObjectName("projectModelExportAction");
     delete_ = new QAction(tr("Delete checked Weights…"), this);
     delete_->setObjectName("projectModelDeleteAction");
@@ -187,6 +193,9 @@ ProjectModelBrowser::ProjectModelBrowser(QWidget* parent) : QWidget(parent) {
         }
         const QModelIndex cell = table_->indexAt(position);
         if (!cell.isValid()) {
+            QMenu menu(this);
+            menu.addAction(import_);
+            menu.exec(table_->viewport()->mapToGlobal(position));
             return;
         }
         QTreeWidgetItem* item = table_->topLevelItem(cell.row());
@@ -207,15 +216,23 @@ ProjectModelBrowser::ProjectModelBrowser(QWidget* parent) : QWidget(parent) {
         delete_cell_->setEnabled(deletable && !weight_id.isEmpty());
         delete_row_->setData(model_id);
         delete_row_->setEnabled(deletable);
+        export_->setData(model_id);
+        export_->setEnabled(model != models_.end() && !model->weights.empty());
+        delete_cell_->setVisible(cell.column() > 0 && !weight_id.isEmpty());
         management_menu_->exec(table_->viewport()->mapToGlobal(position));
+        update_detail();
     });
     connect(details_, &QToolButton::toggled, detail_scroll, &QWidget::setVisible);
     connect(import_, &QAction::triggered, this, [this] {
-        if (import_requested) import_requested();
+        if (import_requested) {
+            import_requested();
+        }
     });
     connect(export_, &QAction::triggered, this, [this] {
-        if (export_requested && !current_model_id().isEmpty())
-            export_requested(current_model_id());
+        const QString model_id = export_->data().toString();
+        if (export_requested && !model_id.isEmpty()) {
+            export_requested(model_id);
+        }
     });
     connect(delete_, &QAction::triggered, this, [this] {
         update_detail();
@@ -484,6 +501,8 @@ void ProjectModelBrowser::set_model_check_eligible(const QString& id, bool eligi
 
 void ProjectModelBrowser::set_management_actions_enabled(bool enabled) {
     management_actions_enabled_ = enabled;
+    import_button_->setVisible(enabled);
+    import_->setEnabled(enabled);
     delete_button_->setVisible(enabled);
     select_all_->setVisible(enabled && table_->selectionMode() == QAbstractItemView::ExtendedSelection);
     update_detail();
@@ -675,6 +694,10 @@ void ProjectModelBrowser::set_weight_cell(
             update_detail();
         });
         cell->setContextMenuPolicy(Qt::CustomContextMenu);
+        target->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(target, &QWidget::customContextMenuRequested, this, [this, target](const QPoint& position) {
+            table_->customContextMenuRequested(target->mapTo(table_->viewport(), position));
+        });
         connect(cell, &QWidget::customContextMenuRequested, this, [this, cell](const QPoint& position) {
             table_->customContextMenuRequested(cell->mapTo(table_->viewport(), position));
         });
@@ -791,7 +814,9 @@ void ProjectModelBrowser::update_detail() {
     select_all_->setEnabled(can_clear_models);
     select_all_->setCheckState(all_models_selected_ ? Qt::Checked
         : selected_count == 0 ? Qt::Unchecked : Qt::PartiallyChecked);
-    export_->setEnabled(model != nullptr);
+    import_->setEnabled(management_actions_enabled_);
+    export_->setEnabled(management_actions_enabled_ && model && !model->weights.empty());
+    details_->setEnabled(model != nullptr);
     delete_->setEnabled(management_actions_enabled_ && (all_models_selected_ || selected_count > 0));
     delete_->setText(all_models_selected_ ? tr("Clear all models…") : tr("Delete checked Weights…"));
     delete_->setToolTip(all_models_selected_ ? tr("Clear all models…")

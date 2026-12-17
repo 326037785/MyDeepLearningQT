@@ -111,6 +111,7 @@ private:
     QLabel* created_ = nullptr;
     QLabel* weights_ = nullptr;
     QToolButton* details_ = nullptr;
+    QToolButton* import_button_ = nullptr;
     QToolButton* delete_button_ = nullptr;
     QCheckBox* select_all_ = nullptr;
     QMenu* management_menu_ = nullptr;
