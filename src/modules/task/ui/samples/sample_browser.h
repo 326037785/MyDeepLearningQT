@@ -27,6 +27,7 @@ public:
     explicit SampleBrowser(QWidget* parent = nullptr);
 
     SampleFilter* filter() const { return filter_; }
+    void enable_annotation_export();
     void bind_filter(TaskWorkspaceService* service, SampleFilterState* state);
     void apply_filter(bool notify = true);
     void set_transient_sample_ids(const QSet<QString>& sample_ids,
@@ -62,6 +63,13 @@ public:
         extend_context_menu;
 
 private:
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    bool selection_press_ = false;
+    void keyPressEvent(QKeyEvent* event) override;
+    void export_samples(const std::vector<std::string>& ids);
+    QToolButton* export_button_ = nullptr;
+    int selection_anchor_ = -1;
     void set_current_row_silently(int row);
 
     SampleFilter* filter_;

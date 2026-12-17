@@ -172,3 +172,9 @@ A detached Task compares a candidate Dataset with this binding snapshot before c
 DataNode deletion or destructive replacement affects only currently connected Tasks. It clears their samples and Inference while retaining classes, split_settings, preprocessing, other Task configuration and models. Persisted references must disappear successfully before their exact Node annotations/ and inference/ directories are deleted. Cleanup failures report paths. Detached Tasks and external source images/masks remain intact.
 
 The complete lifecycle and result-selection rules are in [model-lifecycle-regulations.md](model-lifecycle-regulations.md).
+
+## Segmentation subset exchange
+
+Annotation exports the requested sample IDs once. Native uses the Studio segmentation bundle. LabelMe pairs each original image with a same-stem JSON in one directory. Export writes binary PNG mask shapes in source coordinates and an empty shapes array for confirmed negatives. It excludes predictions, ROI, training masks and resize operations. Duplicate stems, unconfirmed samples and multi-image LabelMe buckets block export.
+
+Data Import accepts Native bundles and LabelMe image directories. Images without a same-stem JSON remain unannotated, even when the directory contains no JSON files. An explicit empty shapes array confirms a negative sample. Before replacing the dataset, Data Import prompts for each invalid, ambiguous or unmatched JSON file. The user can cancel the entire import, skip the current file or apply Skip to all remaining problems. Readable images with skipped annotations remain unannotated. Skipped files contribute no classes. LabelMe maps foreground names in first appearance order after background at index zero. Binary masks, polygons and rectangles become semantic pixels. Overlapping classes and unsupported shapes trigger the same prompt. Classification and detection targets cannot use this segmentation exchange.

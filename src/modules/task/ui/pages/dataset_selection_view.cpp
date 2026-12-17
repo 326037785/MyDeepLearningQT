@@ -19,6 +19,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QInputDialog>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -66,7 +67,7 @@ DatasetSelectionView::DatasetSelectionView(QWidget* parent) : QWidget(parent) {
     import_annotations->setObjectName("taskAnnotationImportButton");
     import_annotations->setProperty("compact", true);
     import_annotations->setToolTip(
-        tr("Import a Studio bundle or an images/masks directory."));
+        tr("Import Native (Studio or images/masks) or LabelMe segmentation."));
     QComboBox* export_format = new QComboBox(annotation_exchange_);
     export_format->setObjectName("taskAnnotationExportFormat");
     export_format->setToolTip(tr("Annotation export format"));
@@ -224,12 +225,44 @@ DatasetSelectionView::DatasetSelectionView(QWidget* parent) : QWidget(parent) {
         import_annotations, &QPushButton::clicked,
         this, [this] {
             if (!service_) return;
+            if (service_->task().task != "sg") {
+                QMessageBox::warning(this, tr("Import"), tr("Annotation import requires a segmentation task."));
+                return;
+            }
+            const QString format = QInputDialog::getItem(this, tr("Import annotations"),
+                tr("Source format"), {"Native", "LabelMe"}, 0, false);
+            if (format.isEmpty()) {
+                return;
+            }
             const QString source = QFileDialog::getExistingDirectory(
                 this, tr("Select annotation package"));
             if (source.isEmpty()) return;
             try {
                 auto imported =
-                    AnnotationExchange::import_auto(source);
+                    format == "LabelMe" ? AnnotationExchange::import_labelme(source)
+                                        : AnnotationExchange::import_auto(source);
+                if (format == "LabelMe") {
+                    for (int i = 0; i < imported.warnings.size(); ++i) {
+                        QMessageBox prompt(QMessageBox::Warning, tr("LabelMe import"),
+                            tr("Cannot import annotation (%1 of %2)").arg(i + 1).arg(imported.warnings.size()),
+                            QMessageBox::Cancel, this);
+                        prompt.setTextFormat(Qt::PlainText);
+                        prompt.setInformativeText(imported.warnings.at(i) + tr("\n\nSkip this JSON and keep any "
+                            "matching images unannotated, or cancel the entire import?"));
+                        QPushButton* skip = prompt.addButton(tr("Skip"), QMessageBox::AcceptRole);
+                        if (i + 1 < imported.warnings.size()) {
+                            prompt.setCheckBox(new QCheckBox(tr("Apply to all remaining problems"), &prompt));
+                        }
+                        prompt.setDefaultButton(QMessageBox::Cancel);
+                        prompt.exec();
+                        if (prompt.clickedButton() != skip) {
+                            return;
+                        }
+                        if (prompt.checkBox() && prompt.checkBox()->isChecked()) {
+                            break;
+                        }
+                    }
+                }
                 const auto stats =
                     AnnotationExchange::import_stats(imported);
                 if (!dataset_replace_requested)
@@ -262,6 +295,10 @@ DatasetSelectionView::DatasetSelectionView(QWidget* parent) : QWidget(parent) {
         export_annotations, &QPushButton::clicked,
         this, [this, export_format] {
             if (!service_) return;
+            if (service_->task().task != "sg") {
+                QMessageBox::warning(this, tr("Export"), tr("Native requires a segmentation task."));
+                return;
+            }
             const QString destination =
                 QFileDialog::getExistingDirectory(
                     this,

@@ -9,7 +9,8 @@ namespace studio {
 
 enum class AnnotationExchangeFormat {
     StudioNative,
-    ILabelledSegmentation
+    ILabelledSegmentation,
+    LabelMe
 };
 
 struct AnnotationImportResult {
@@ -33,6 +34,7 @@ struct AnnotationImportStats {
 
 class AnnotationExchange final {
 public:
+    static AnnotationImportResult import_labelme(const QString& source);
     static AnnotationImportResult import_auto(const QString& source);
     static AnnotationImportStats import_stats(
         const AnnotationImportResult& imported);

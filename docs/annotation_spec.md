@@ -112,3 +112,9 @@ Disconnect 保留 snapshot 和 Annotation。重连必须先通过 sample/bucket 
 确认删除或替换 DataNode 后，只清除当前连接 Task 的 samples 及其 Annotation、selection、split assignment 和 training-mask 关联。Classes、split_settings、preprocessing 和其他 Task 配置保留。持久引用成功移除后才删除对应 annotations/。
 
 规则入口见 [node_identity.md](node_identity.md)。存储和导入见 [annotation-import-and-storage.md](annotation-import-and-storage.md)。完整 Dataset 生命周期见 [model-lifecycle-regulations.md](model-lifecycle-regulations.md)。
+
+## Annotation 样本导出
+
+工具栏 Export 导出当前筛选结果，未筛选时导出全部列表样本，结果为空时禁用。右键 Export 只导出选中行。右键未选中行时仅选中该行，右键选中行时保留多选。Ctrl 单击切换选择，Shift 单击选择区间，列表获得焦点时 Ctrl+A 全选可见行。这些操作保持画布编辑对象，普通单击切换样本。筛选隐藏的行退出选择。
+
+两个入口共用导出窗口，显示样本数并选择 Native 或 LabelMe 和目标目录。格式限制见 [Annotation import and project storage](annotation-import-and-storage.md)。

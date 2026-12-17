@@ -568,6 +568,7 @@ void TaskWorkspace::bind(
         const std::string& kind = service_->task().task;
         annotation_browser_ = kind == "od" ? detection_annotation_->browser()
             : kind == "sg" ? segmentation_->browser() : classification_->browser();
+        annotation_browser_->enable_annotation_export();
         annotation_browser_->bind_filter(service_.get(), &filters.annotation);
         annotation_browser_->filter()->before_change = [this] { return confirm_annotation_transition(); };
         service_->inference_selection_changed = [this] {

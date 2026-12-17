@@ -8,6 +8,19 @@
 #include "modules/task/presentation/sample_presentation.h"
 #include "modules/task/application/task_workspace_service.h"
 #include <algorithm>
+#include "modules/task/integration/exchange/annotation_exchange.h"
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <stdexcept>
+#include <QMessageBox>
+#include <QMouseEvent>
+#include <QPushButton>
+#include <set>
 
 namespace studio {
 
@@ -55,19 +68,173 @@ SampleBrowser::SampleBrowser(QWidget* parent) : QListWidget(parent) {
         if (!clicked) {
             return;
         }
-        setCurrentItem(clicked, clicked->isSelected()
-            ? QItemSelectionModel::NoUpdate : QItemSelectionModel::ClearAndSelect);
+        if (export_button_) {
+            if (!clicked->isSelected()) {
+                clearSelection();
+                clicked->setSelected(true);
+                selection_anchor_ = row(clicked);
+            }
+        } else {
+            setCurrentItem(clicked, clicked->isSelected()
+                ? QItemSelectionModel::NoUpdate : QItemSelectionModel::ClearAndSelect);
+        }
 
         const auto ids = selected_sample_ids();
-        if (currentItem() != clicked || ids.empty()) {
+        if ((!export_button_ && currentItem() != clicked) || ids.empty()) {
             return;
         }
         QMenu menu(this);
+        if (export_button_) {
+            menu.addAction(tr("Export…"), this, [this, ids] { export_samples(ids); });
+        }
         append_context_actions(menu, ids);
         if (!menu.actions().isEmpty()) {
             menu.exec(viewport()->mapToGlobal(position));
         }
     });
+}
+
+void SampleBrowser::enable_annotation_export() {
+    if (export_button_) {
+        return;
+    }
+    export_button_ = new QToolButton(filter_);
+    export_button_->setText(tr("Export…"));
+    export_button_->setProperty("panelCommand", true);
+    export_button_->setEnabled(false);
+    filter_->layout()->addWidget(export_button_);
+    connect(export_button_, &QToolButton::clicked, this, [this] {
+        std::vector<std::string> ids;
+        for (int i = 0; i < count(); ++i) {
+            if (!isRowHidden(i)) {
+                ids.push_back(item(i)->data(Qt::UserRole).toString().toStdString());
+            }
+        }
+        export_samples(ids);
+    });
+}
+
+void SampleBrowser::mousePressEvent(QMouseEvent* event) {
+    selection_press_ = false;
+    if (export_button_ && event->button() == Qt::RightButton) {
+        selection_press_ = true;
+        return;
+    }
+    if (export_button_ && event->button() == Qt::LeftButton) {
+        QListWidgetItem* hit = itemAt(event->pos());
+        const int target = hit ? row(hit) : -1;
+        const bool ctrl = event->modifiers().testFlag(Qt::ControlModifier);
+        selection_press_ = ctrl || event->modifiers().testFlag(Qt::ShiftModifier);
+        if (event->modifiers().testFlag(Qt::ShiftModifier)) {
+            if (hit) {
+                if (selection_anchor_ < 0) {
+                    selection_anchor_ = currentRow() < 0 ? target : currentRow();
+                }
+                if (!ctrl) {
+                    clearSelection();
+                }
+                for (int i = std::min(target, selection_anchor_); i <= std::max(target, selection_anchor_); ++i) {
+                    if (!isRowHidden(i)) {
+                        item(i)->setSelected(true);
+                    }
+                }
+            }
+            return;
+        }
+        selection_anchor_ = target;
+        if (ctrl) {
+            if (hit) {
+                hit->setSelected(!hit->isSelected());
+            }
+            return;
+        }
+    }
+    QListWidget::mousePressEvent(event);
+}
+
+void SampleBrowser::mouseReleaseEvent(QMouseEvent* event) {
+    if (selection_press_) {
+        selection_press_ = false;
+        return;
+    }
+    QListWidget::mouseReleaseEvent(event);
+}
+
+void SampleBrowser::keyPressEvent(QKeyEvent* event) {
+    if (export_button_ && hasFocus() && event->matches(QKeySequence::SelectAll)) {
+        for (int i = 0; i < count(); ++i) {
+            item(i)->setSelected(!isRowHidden(i));
+        }
+        return;
+    }
+    QListWidget::keyPressEvent(event);
+}
+
+void SampleBrowser::export_samples(const std::vector<std::string>& ids) {
+    if (!service_ || ids.empty()) {
+        return;
+    }
+    if (service_->task().task != "sg") {
+        QMessageBox::warning(this, tr("Export"), tr("Native and LabelMe support segmentation only."));
+        return;
+    }
+    if (filter_->before_change && !filter_->before_change()) {
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Export %1 samples").arg(ids.size()));
+    QFormLayout form(&dialog);
+    QComboBox format;
+    format.addItems({"Native", "LabelMe"});
+    form.addRow(tr("Format"), &format);
+    QLabel note(tr("LabelMe stores used class names and pixels only. Class IDs, order, colors, "
+                   "unused classes and splits are omitted. Requires a mask-capable reader."));
+    note.setWordWrap(true);
+    note.hide();
+    form.addRow(&note);
+    connect(&format, QOverload<int>::of(&QComboBox::currentIndexChanged), &note,
+            [&note](int index) { note.setVisible(index == 1); });
+    QLineEdit path;
+    QPushButton browse(tr("Directory…"));
+    form.addRow(&browse, &path);
+    connect(&browse, &QPushButton::clicked, &dialog, [&] {
+        const QString dir = QFileDialog::getExistingDirectory(&dialog, tr("Export directory"));
+        if (!dir.isEmpty()) {
+            path.setText(dir);
+        }
+    });
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    form.addRow(&buttons);
+    buttons.button(QDialogButtonBox::Ok)->setEnabled(false);
+    connect(&path, &QLineEdit::textChanged, &buttons, [&buttons](const QString& text) {
+        buttons.button(QDialogButtonBox::Ok)->setEnabled(!text.trimmed().isEmpty());
+    });
+    connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (!dialog.exec() || path.text().trimmed().isEmpty()) {
+        return;
+    }
+    try {
+        const TaskDatasetBinding& binding = service_->binding();
+        TaskDatasetBinding subset;
+        subset.classes = binding.classes;
+        subset.preprocessing = binding.preprocessing;
+        subset.split_settings = binding.split_settings;
+        const std::set<std::string> wanted(ids.begin(), ids.end());
+        for (const TaskSampleBinding& sample : binding.samples) {
+            if (wanted.count(sample.sample_id)) {
+                subset.samples.push_back(sample);
+            }
+        }
+        if (subset.samples.size() != ids.size()) {
+            throw std::runtime_error("Sample list changed. Please retry.");
+        }
+        AnnotationExchange::export_task(subset, path.text().trimmed(), format.currentIndex() == 0
+            ? AnnotationExchangeFormat::StudioNative : AnnotationExchangeFormat::LabelMe);
+        QMessageBox::information(this, tr("Export"), tr("Exported %1 samples.").arg(ids.size()));
+    } catch (const std::exception& error) {
+        QMessageBox::warning(this, tr("Export"), QString::fromUtf8(error.what()));
+    }
 }
 
 void SampleBrowser::bind_filter(TaskWorkspaceService* service, SampleFilterState* state) {
@@ -127,6 +294,7 @@ void SampleBrowser::apply_filter(bool notify) {
     for (const TaskSampleBinding& sample : service_->binding().samples) {
         samples.insert(QString::fromStdString(sample.sample_id), &sample);
     }
+    bool any_visible = false;
     int focus_row = -1;
     for (int i = 0; i < count(); ++i) {
         QListWidgetItem* entry = item(i);
@@ -134,6 +302,7 @@ void SampleBrowser::apply_filter(bool notify) {
         const TaskSampleBinding* sample = samples.value(sample_id, nullptr);
         const bool visible = sample && filter_->matches(*sample) &&
             (!transient_scope_active_ || transient_sample_ids_.contains(sample_id));
+        any_visible |= visible;
         const bool hidden = !visible;
         if (visible && transient_scope_active_ && sample_id == transient_focus_sample_id_) {
             focus_row = i;
@@ -152,6 +321,10 @@ void SampleBrowser::apply_filter(bool notify) {
         if (entry->isHidden() != hidden) {
             entry->setHidden(hidden);
         }
+    }
+    if (export_button_) {
+        export_button_->setEnabled(any_visible);
+        selection_anchor_ = -1;
     }
     if (focus_row >= 0 || previous < 0 || isRowHidden(previous)) {
         int next = focus_row;

@@ -5,6 +5,9 @@
 #include "modules/task/application/task_dataset_binding.h"
 
 #include <QDir>
+#include <QBuffer>
+#include <QImageReader>
+#include <QPainter>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
@@ -521,6 +524,159 @@ AnnotationImportResult import_ilabelled(const QString& label_map_path) {
     return result;
 }
 
+void paint_labelme_shape(const QJsonObject& shape, int label, QImage& target, const QString& context) {
+    const QString type = required_string(shape, "shape_type", context);
+    if (!shape.value("flags").toObject().isEmpty() ||
+        !shape.value("description").toString().isEmpty() ||
+        (type != "mask" && !shape.value("mask").toString().isEmpty())) {
+        invalid_annotation(context, "Shape metadata or embedded mask cannot be preserved");
+    }
+    if (!shape.value("group_id").isNull() && shape.contains("group_id")) {
+        invalid_annotation(context, "Instance groups cannot be preserved in segmentation");
+    }
+    QPolygonF points;
+    for (const QJsonValue& point : required_array(shape, "points", context)) {
+        const QJsonArray xy = point.toArray();
+        if (xy.size() != 2) {
+            invalid_annotation(context, "Expected an x/y pair");
+        }
+        const double x = xy.at(0).toDouble(-1);
+        const double y = xy.at(1).toDouble(-1);
+        if (x < 0 || y < 0 || x >= target.width() || y >= target.height()) {
+            invalid_annotation(context, "Invalid or out-of-bounds point");
+        }
+        points.append(QPointF(x, y));
+    }
+    QImage mask;
+    QPoint origin;
+    if (type == "mask" && points.size() == 2) {
+        origin = points.first().toPoint();
+        const QRect rect(origin, points.last().toPoint());
+        const QByteArray png = QByteArray::fromBase64(required_string(shape, "mask", context).toLatin1());
+        mask = QImage::fromData(png, "PNG");
+        if (mask.isNull() || mask.size() != rect.size() || !target.rect().contains(rect) ||
+            points.first() != QPointF(origin) || points.last() != QPointF(rect.bottomRight())) {
+            invalid_annotation(context, "Invalid LabelMe mask bounds or PNG");
+        }
+    } else if ((type == "polygon" && points.size() >= 3) ||
+               (type == "rectangle" && points.size() == 2)) {
+        mask = QImage(target.size(), QImage::Format_RGB32);
+        mask.fill(Qt::black);
+        QPainter painter(&mask);
+        painter.setPen(Qt::white);
+        painter.setBrush(Qt::white);
+        if (type == "rectangle") {
+            painter.drawRect(QRectF(points.first(), points.last()).normalized());
+        } else {
+            painter.drawPolygon(points);
+        }
+    } else {
+        invalid_annotation(context, "Unsupported LabelMe shape or point count: " + type);
+    }
+    bool painted = false;
+    for (int y = 0; y < mask.height(); ++y) {
+        uchar* row = target.scanLine(y + origin.y()) + origin.x();
+        for (int x = 0; x < mask.width(); ++x) {
+            const QRgb pixel = mask.pixel(x, y);
+            if (pixel == qRgb(0, 0, 0)) {
+                continue;
+            }
+            if (pixel != qRgb(255, 255, 255) && pixel != qRgb(1, 1, 1)) {
+                invalid_annotation(context, "Expected a binary mask");
+            }
+            if (row[x] && row[x] != label) {
+                invalid_annotation(context, "Overlapping segmentation classes");
+            }
+            row[x] = static_cast<uchar>(label);
+            painted = true;
+        }
+    }
+    if (!painted) {
+        invalid_annotation(context, "Empty LabelMe shape");
+    }
+}
+
+QString export_labelme(const TaskDatasetBinding& binding, const QString& destination) {
+    QDir root(destination);
+    std::set<QString> stems;
+    std::set<QString> names;
+    for (size_t i = 1; i < binding.classes.size(); ++i) {
+        const QString name = QString::fromStdString(binding.classes[i].name);
+        if (name.trimmed().isEmpty() || name != name.trimmed() ||
+            !names.insert(name.toCaseFolded()).second || name.compare("background", Qt::CaseInsensitive) == 0) {
+            throw std::runtime_error("LabelMe requires distinct foreground names.");
+        }
+    }
+    for (const TaskSampleBinding& sample : binding.samples) {
+        if (sample.image_paths.size() != 1 || sample.annotation_state != "annotated") {
+            throw std::runtime_error("LabelMe requires one image and a confirmed annotation per sample.");
+        }
+        const QFileInfo image(QString::fromStdString(sample.image_paths.front()));
+        const QString stem = image.completeBaseName();
+        if (!stems.insert(stem.toCaseFolded()).second || root.exists(image.fileName()) ||
+            root.exists(stem + ".json") || !root.entryList({stem + ".*"}, QDir::Files).isEmpty()) {
+            invalid_annotation(stem, "Duplicate LabelMe filename. Choose a different directory.");
+        }
+    }
+    if (stems.empty() || !QDir().mkpath(root.absolutePath())) {
+        throw std::runtime_error("No samples or invalid LabelMe directory.");
+    }
+    for (const TaskSampleBinding& sample : binding.samples) {
+        const QFileInfo image(QString::fromStdString(sample.image_paths.front()));
+        const QSize size = QImageReader(image.absoluteFilePath()).size();
+        if (size.isEmpty()) {
+            invalid_annotation(image.fileName(), "Unreadable image dimensions");
+        }
+        std::map<int, QRect> bounds;
+        for (const auto& region : sample.regions) {
+            for (const auto& run : region.vRun) {
+                if (run.label <= 0 || run.label > 255 || size_t(run.label) >= binding.classes.size() ||
+                    run.row < 0 || run.row >= size.height() || run.start < 0 ||
+                    run.end <= run.start || run.end > size.width()) {
+                    invalid_annotation(image.fileName(), "Invalid segmentation run or class");
+                }
+                bounds[run.label] |= QRect(run.start, run.row, run.end - run.start, 1);
+            }
+        }
+        QJsonArray shapes;
+        for (const auto& [label, rect] : bounds) {
+            QImage mask(rect.size(), QImage::Format_Grayscale8);
+            if (mask.isNull()) {
+                throw std::runtime_error("Cannot allocate LabelMe mask.");
+            }
+            mask.fill(0);
+            for (const auto& region : sample.regions) {
+                for (const auto& run : region.vRun) {
+                    if (run.label == label) {
+                        std::fill_n(mask.scanLine(run.row - rect.top()) + (run.start - rect.left()),
+                                    run.end - run.start, 255);
+                    }
+                }
+            }
+            QBuffer png;
+            if (!png.open(QIODevice::WriteOnly) || !mask.save(&png, "PNG")) {
+                throw std::runtime_error("Cannot encode LabelMe mask.");
+            }
+            shapes.append(QJsonObject{
+                {"label", QString::fromStdString(binding.classes[label].name)},
+                {"shape_type", "mask"}, {"flags", QJsonObject{}}, {"group_id", QJsonValue::Null},
+                {"points", QJsonArray{QJsonArray{rect.left(), rect.top()}, QJsonArray{rect.right(), rect.bottom()}}},
+                {"mask", QString::fromLatin1(png.data().toBase64())}});
+        }
+        const QByteArray bytes = QJsonDocument(QJsonObject{
+            {"version", "5.5.0"}, {"flags", QJsonObject{}}, {"shapes", shapes},
+            {"imagePath", image.fileName()}, {"imageData", QJsonValue::Null},
+            {"imageWidth", size.width()}, {"imageHeight", size.height()}}).toJson();
+        QFile json(root.filePath(image.completeBaseName() + ".json"));
+        if (!QFile::copy(image.absoluteFilePath(), root.filePath(image.fileName())) ||
+            !json.open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
+            json.write(bytes) != bytes.size() || !json.flush()) {
+            invalid_annotation(image.fileName(), "Cannot write LabelMe pair. Check for incomplete files.");
+        }
+    }
+    return root.absolutePath();
+}
+
 QString export_bundle(
     const TaskDatasetBinding& binding,
     const QString& destination,
@@ -646,6 +802,110 @@ AnnotationImportStats AnnotationExchange::import_stats(
     return result;
 }
 
+AnnotationImportResult AnnotationExchange::import_labelme(const QString& source) {
+    const QDir root(source);
+    AnnotationImportResult result;
+    result.source = source;
+    result.format_id = "labelme";
+    result.dataset.directory = root.absolutePath().toStdString();
+    AnnotationDocument document;
+    QStringList names{"background"};
+    QFileInfoList images;
+    std::map<QString, QFileInfoList> records;
+    std::map<QString, int> image_counts;
+    for (const QFileInfo& file : root.entryInfoList(QDir::Files, QDir::Name)) {
+        const QString stem = file.completeBaseName().toCaseFolded();
+        if (file.suffix().compare("json", Qt::CaseInsensitive) == 0) {
+            records[stem].append(file);
+        } else if (QImageReader(file.absoluteFilePath()).canRead()) {
+            images.append(file);
+            ++image_counts[stem];
+        }
+    }
+    if (images.isEmpty()) {
+        invalid_annotation(source, "No readable images found");
+    }
+    std::vector<int> labels;
+    result.binding.classes = AnnotationClassResolver::resolve(document, labels);
+    for (const QFileInfo& image : images) {
+        TaskSampleBinding& sample = result.binding.samples.emplace_back();
+        sample.image_paths = {image.absoluteFilePath().toStdString()};
+        sample.sample_id = stable_sample_id(sample.image_paths);
+        result.dataset.items.push_back({sample.image_paths.front(), {}, true, sample.sample_id});
+
+        const QString stem = image.completeBaseName().toCaseFolded();
+        const auto it = records.find(stem);
+        if (it == records.end() || it->second.size() != 1 || image_counts.at(stem) != 1) {
+            continue;
+        }
+        const QFileInfo& file = it->second.first();
+        const QString context = file.fileName();
+        const size_t previous_categories = document.categories.size();
+        try {
+            const QJsonObject object = read_object(file.absoluteFilePath());
+            if (!object.value("flags").toObject().isEmpty()) {
+                invalid_annotation(context, "Image flags cannot be preserved in segmentation");
+            }
+            const QSize size = QImageReader(image.absoluteFilePath()).size();
+            if (size.isEmpty() || QFileInfo(required_string(object, "imagePath", context)).fileName() != image.fileName() ||
+                object.value("imageWidth").toInt() != size.width() || object.value("imageHeight").toInt() != size.height()) {
+                invalid_annotation(context, "Image name or dimensions do not match");
+            }
+            QImage target(size, QImage::Format_Grayscale8);
+            if (target.isNull()) {
+                invalid_annotation(context, "Cannot allocate segmentation mask");
+            }
+            target.fill(0);
+            const QJsonArray shapes = required_array(object, "shapes", context);
+            for (const QJsonValue& value : shapes) {
+                const QJsonObject shape = value.toObject();
+                const QString name = required_string(shape, "label", context);
+                int label = names.indexOf(name);
+                if (label < 0) {
+                    if (names.size() >= 256 || name.trimmed().isEmpty() || name != name.trimmed() ||
+                        names.contains(name, Qt::CaseInsensitive)) {
+                        invalid_annotation(context, "Invalid, ambiguous or excess class name: " + name);
+                    }
+                    label = static_cast<int>(names.size());
+                    names.append(name);
+                    document.categories.push_back({QString("class-%1").arg(label), label, name});
+                }
+                if (label == 0) {
+                    invalid_annotation(context, "Background is reserved");
+                }
+                paint_labelme_shape(shape, label, target, context);
+            }
+            std::vector<AnnotationClass> classes = AnnotationClassResolver::resolve(document, labels);
+            if (shapes.isEmpty()) {
+                confirm_empty_segmentation_annotation(sample);
+            } else if (!commit_segmentation_mask(classes, sample, target)) {
+                invalid_annotation(context, "Invalid segmentation mask");
+            }
+            result.binding.classes = std::move(classes);
+        } catch (const std::runtime_error& error) {
+            document.categories.resize(previous_categories);
+            while (names.size() > static_cast<int>(previous_categories) + 1) {
+                names.removeLast();
+            }
+            sample.regions.clear();
+            sample.quality_issues.clear();
+            sample.annotation_state = "unannotated";
+            const QString message = QString::fromUtf8(error.what());
+            result.warnings.append(message.startsWith(context + ": ") ? message : context + ": " + message);
+        }
+    }
+    for (const auto& [stem, files] : records) {
+        const int count = image_counts[stem];
+        if (count != 1 || files.size() != 1) {
+            for (const QFileInfo& file : files) {
+                result.warnings.append(file.fileName() + (count == 0
+                    ? ": No readable matching image" : ": Ambiguous image/JSON pair"));
+            }
+        }
+    }
+    return result;
+}
+
 AnnotationImportResult AnnotationExchange::import_auto(
     const QString& source)
 {
@@ -679,6 +939,14 @@ QString AnnotationExchange::export_task(
     const QString& destination,
     AnnotationExchangeFormat format)
 {
+    for (const TaskSampleBinding& sample : binding.samples) {
+        if (sample.image_paths.empty() || !sample.bbox_comps.empty() || sample.class_label >= 0) {
+            throw std::runtime_error("Segmentation export requires images and cannot preserve boxes or classification labels.");
+        }
+    }
+    if (format == AnnotationExchangeFormat::LabelMe) {
+        return export_labelme(binding, destination);
+    }
     return export_bundle(
         binding, destination,
         format ==
@@ -688,6 +956,9 @@ QString AnnotationExchange::export_task(
 QString AnnotationExchange::format_name(
     AnnotationExchangeFormat format)
 {
+    if (format == AnnotationExchangeFormat::LabelMe) {
+        return QStringLiteral("LabelMe");
+    }
     return format == AnnotationExchangeFormat::StudioNative
         ? QStringLiteral("DeepLearning Studio bundle")
         : QStringLiteral("iLabelled segmentation export");
