@@ -484,9 +484,21 @@ void WorkflowModule::fit() {
 }
 bool WorkflowModule::before_nodes_removed(const std::vector<int>& nodes) {
     std::vector<int> sources;
-    for (int id : nodes) if (graph().node(id).kind == NodeKind::DatasetInput) sources.push_back(id);
-    if (sources.empty()) return true;
-    if (!confirmDatasetChange(sources)) return false;
+    QStringList tasks;
+    for (int id : nodes) {
+        const NodeKind kind = graph().node(id).kind;
+        if (kind == NodeKind::DatasetInput) { sources.push_back(id); }
+        if (kind == NodeKind::TaskConfig) { tasks.append("#" + QString::number(id)); }
+    }
+    if (!tasks.isEmpty()) {
+        const QString message = tr("Delete Task %1 and its connections?").arg(tasks.join(", "));
+        if (QMessageBox::question(&shell_, tr("Delete Task"), message,
+                                  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
+            return false;
+        }
+    }
+    if (sources.empty()) { return true; }
+    if (!confirmDatasetChange(sources)) { return false; }
     try { project_.clear_dataset_dependents(sources); return true; }
     catch (const std::exception& error) {
         QMessageBox::warning(&shell_, tr("Cannot delete Dataset"), QString::fromUtf8(error.what()));

@@ -301,12 +301,15 @@ void NodeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event) {
     auto* open = menu.addAction(QObject::tr("Open node workspace"));
     QAction* train = nullptr;
     QAction* infer = nullptr;
+    QAction* remove = nullptr;
     const Node& node = graph_->node(node_id_);
     const TaskNodeConfig* task = std::get_if<TaskNodeConfig>(&node.config);
     if (task) {
         menu.addSeparator();
         train = menu.addAction(QObject::tr("Train..."));
         infer = menu.addAction(QObject::tr("Infer..."));
+        menu.addSeparator();
+        remove = menu.addAction(QObject::tr("Delete"));
     }
     QAction* selected = menu.exec(event->screenPos());
     auto* workflow_scene = static_cast<WorkflowScene*>(scene());
@@ -316,6 +319,11 @@ void NodeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event) {
         workflow_scene->request_node_action(node_id_, "train");
     } else if (selected && selected == infer) {
         workflow_scene->request_node_action(node_id_, "infer");
+    } else if (selected && selected == remove) {
+        // Rebuilding the scene destroys this item. Finish dispatching the context menu first.
+        QTimer::singleShot(0, workflow_scene, [workflow_scene, id = node_id_] {
+            workflow_scene->delete_node(id);
+        });
     }
     event->accept();
 }
@@ -425,6 +433,14 @@ int WorkflowScene::selected_node_id() const {
         if (auto* node = dynamic_cast<NodeItem*>(item)) return node->data(0).toInt();
     }
     return 0;
+}
+
+void WorkflowScene::delete_node(int node_id) {
+    const auto item = node_items_.find(node_id);
+    if (item == node_items_.end()) { return; }
+    clearSelection();
+    item->second->setSelected(true);
+    delete_selected_items();
 }
 
 bool WorkflowScene::delete_selected_items() {

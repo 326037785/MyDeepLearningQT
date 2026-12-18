@@ -112,6 +112,7 @@ public:
     void refresh_validation(const std::vector<ValidationIssue>& issues);
     void refresh_node(int node_id);
     int selected_node_id() const;
+    void delete_node(int node_id);
     bool delete_selected_items();
     void set_grid_visible(bool visible) { grid_visible_ = visible; update(); }
     bool grid_visible() const { return grid_visible_; }
