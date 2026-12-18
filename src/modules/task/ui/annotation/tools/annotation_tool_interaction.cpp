@@ -195,7 +195,7 @@ QPointF SelectionTransformInteraction::rotation_handle_position(
 }
 
 void SelectionTransformInteraction::paint_controls(
-    QPainter& painter, const QPolygonF& widget_frame) {
+    QPainter& painter, const QPolygonF& widget_frame, bool rotate) {
     if (widget_frame.size() != 4) {
         return;
     }
@@ -211,7 +211,7 @@ void SelectionTransformInteraction::paint_controls(
     painter.setBrush(Qt::NoBrush);
     painter.drawPolygon(widget_frame);
     painter.setPen(QPen(QColor("#6BD0E0"), 1.5));
-    painter.drawLine(widget_frame[1], rotation);
+    if (rotate) { painter.drawLine(widget_frame[1], rotation); }
     painter.setBrush(QColor("#F4C66A"));
     for (const QPointF& point : {widget_frame[0], widget_frame[1],
                                  widget_frame[2], widget_frame[3],
@@ -221,14 +221,15 @@ void SelectionTransformInteraction::paint_controls(
                                 kTransformHandleRadius * 2.0,
                                 kTransformHandleRadius * 2.0));
     }
-    painter.setBrush(QColor("#6BD0E0"));
-    painter.drawEllipse(rotation, kTransformHandleRadius + 1.0,
-                        kTransformHandleRadius + 1.0);
+    if (rotate) {
+        painter.setBrush(QColor("#6BD0E0"));
+        painter.drawEllipse(rotation, kTransformHandleRadius + 1.0, kTransformHandleRadius + 1.0);
+    }
     painter.restore();
 }
 
 SelectionTransformInteraction::Handle SelectionTransformInteraction::handle_at(
-    const QPointF& widget_point, const QPolygonF& widget_frame, bool body_contains) {
+    const QPointF& widget_point, const QPolygonF& widget_frame, bool body_contains, bool rotate) {
     if (widget_frame.size() != 4) {
         return Handle::None;
     }
@@ -240,7 +241,7 @@ SelectionTransformInteraction::Handle SelectionTransformInteraction::handle_at(
     const QPointF bottom = (widget_frame[2] + widget_frame[3]) / 2.0;
     const QPointF left = (widget_frame[3] + widget_frame[0]) / 2.0;
 
-    if (hit(rotation_handle_position(widget_frame), kTransformHandleRadius + 3.0)) {
+    if (rotate && hit(rotation_handle_position(widget_frame), kTransformHandleRadius + 3.0)) {
         return Handle::Rotate;
     }
     if (hit(widget_frame[0], kTransformHandleRadius + 2.0)) {
@@ -268,6 +269,36 @@ SelectionTransformInteraction::Handle SelectionTransformInteraction::handle_at(
         return Handle::Left;
     }
     return body_contains ? Handle::Body : Handle::None;
+}
+
+void SelectionTransformInteraction::update_box_drag(
+    const QRectF& bounds, const QPointF& point, const QSize& image_size) {
+    if (!dragging_ || bounds.isEmpty()) { return; }
+    const QPointF delta = point - drag_start_;
+    QRectF box = bounds;
+    const Handle h = active_handle_;
+    if (h == Handle::Body) {
+        box.moveTo(std::clamp(bounds.left() + delta.x(), 0.0, std::max(0.0, image_size.width() - bounds.width())),
+                   std::clamp(bounds.top() + delta.y(), 0.0, std::max(0.0, image_size.height() - bounds.height())));
+    } else {
+        // Keep the opposite edge fixed and preserve the pointer's offset from the handle.
+        const double min_w = std::min(2.0, bounds.width());
+        const double min_h = std::min(2.0, bounds.height());
+        if (h == Handle::TopLeft || h == Handle::Left || h == Handle::BottomLeft) {
+            box.setLeft(std::max(0.0, std::min(bounds.left() + delta.x(), bounds.right() - min_w)));
+        } else if (h == Handle::TopRight || h == Handle::Right || h == Handle::BottomRight) {
+            box.setRight(std::min(double(image_size.width()), std::max(bounds.right() + delta.x(), bounds.left() + min_w)));
+        }
+        if (h == Handle::TopLeft || h == Handle::Top || h == Handle::TopRight) {
+            box.setTop(std::max(0.0, std::min(bounds.top() + delta.y(), bounds.bottom() - min_h)));
+        } else if (h == Handle::BottomLeft || h == Handle::Bottom || h == Handle::BottomRight) {
+            box.setBottom(std::min(double(image_size.height()), std::max(bounds.bottom() + delta.y(), bounds.top() + min_h)));
+        }
+    }
+    matrix_.reset();
+    matrix_.translate(box.left(), box.top());
+    matrix_.scale(box.width() / bounds.width(), box.height() / bounds.height());
+    matrix_.translate(-bounds.left(), -bounds.top());
 }
 
 bool SelectionTransformInteraction::update_drag(const QRectF& bounds,

@@ -92,14 +92,16 @@ public:
     void reset();
     void begin_drag(Handle handle, const QPointF& point);
     bool update_drag(const QRectF& bounds, const QPointF& point);
+    void update_box_drag(const QRectF& bounds, const QPointF& point, const QSize& image_size);
+    Handle active_handle() const { return active_handle_; }
     void end_drag();
     bool dragging() const { return dragging_; }
     const QTransform& matrix() const { return matrix_; }
     QPolygonF frame(const QRectF& bounds) const;
     static QPointF rotation_handle_position(const QPolygonF& widget_frame);
-    static void paint_controls(QPainter& painter, const QPolygonF& widget_frame);
+    static void paint_controls(QPainter& painter, const QPolygonF& widget_frame, bool rotate = true);
     static Handle handle_at(const QPointF& widget_point,
-                            const QPolygonF& widget_frame, bool body_contains);
+                            const QPolygonF& widget_frame, bool body_contains, bool rotate = true);
 
 private:
     bool dragging_ = false;

@@ -8,6 +8,7 @@ DetectionCanvas::DetectionCanvas(QWidget* parent) : QWidget(parent)
     setMinimumSize(280, 220);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
     set_tool(AnnotationTool::Rectangle);
 }
 
@@ -26,7 +27,7 @@ void DetectionCanvas::cancel_edit()
     transform_.reset();
     pan_.end();
     selected_ = -1;
-    move_mode_ = false;
+    edit_mode_ = false;
     update_cursor();
     update();
     selection_changed();
@@ -142,8 +143,12 @@ void DetectionCanvas::paintEvent(QPaintEvent*)
             const Box& box = boxes_[static_cast<size_t>(index)];
             const bool selected = index == selected_;
             const QRectF outline = selected && transform_.dragging()
-                ? moved_rect() : detection_box_rect(box);
+                ? edited_rect() : detection_box_rect(box);
             paint_box(painter, box, outline, false, selected);
+        }
+        if (edit_mode_ && selected_box()) {
+            painter.setClipRect(rect());
+            SelectionTransformInteraction::paint_controls(painter, edit_frame(), false);
         }
         if (gesture_.painting() || !draft_.isEmpty()) {
             painter.setClipRect(rect());
@@ -171,14 +176,14 @@ void DetectionCanvas::mousePressEvent(QMouseEvent* event)
     if (event->button() != Qt::LeftButton) {
         return;
     }
-    const int hit = box_at(point);
-    if (move_mode_ && hit == selected_ && selected_box()) {
-        transform_.begin_drag(SelectionTransformInteraction::Handle::Body, to_source(point));
+    const Handle handle = handle_at(point);
+    if (handle != Handle::None) {
+        transform_.begin_drag(handle, to_source(point));
         update_cursor();
         return;
     }
-    move_mode_ = false;
-    selected_ = gesture_.tool() == AnnotationTool::Rectangle ? -1 : hit;
+    edit_mode_ = false;
+    selected_ = gesture_.tool() == AnnotationTool::Rectangle ? -1 : box_at(point);
     if (can_draw()) {
         gesture_.press(source_pixel(point));
     }
@@ -214,7 +219,7 @@ void DetectionCanvas::mouseDoubleClickEvent(QMouseEvent* event)
     gesture_.reset();
     transform_.reset();
     selected_ = hit;
-    move_mode_ = true;
+    edit_mode_ = true;
     selection_changed();
     update_cursor();
     update();
@@ -226,9 +231,12 @@ void DetectionCanvas::mouseMoveEvent(QMouseEvent* event)
     if (pan_.active()) {
         viewport_.pan_by(pan_.move(point));
     } else if (transform_.dragging() && selected_box()) {
-        transform_.update_drag(detection_box_rect(boxes_[static_cast<size_t>(selected_)]), to_source(point));
+        transform_.update_box_drag(detection_box_rect(boxes_[static_cast<size_t>(selected_)]), to_source(point), image_.size());
     } else if (gesture_.painting()) {
         gesture_.move(source_pixel(point));
+    } else {
+        if (edit_mode_) { update_cursor(); }
+        return;
     }
     update();
 }
@@ -246,13 +254,15 @@ void DetectionCanvas::mouseReleaseEvent(QMouseEvent* event)
     if (transform_.dragging() && selected_box()) {
         const int index = selected_;
         const Box before = boxes_[static_cast<size_t>(index)];
-        transform_.update_drag(detection_box_rect(before), to_source(event->localPos()));
-        const QPointF center = moved_rect().center();
+        transform_.update_box_drag(detection_box_rect(before), to_source(event->localPos()), image_.size());
+        const QRectF edited = edited_rect();
         transform_.reset();
-        if (center != detection_box_rect(before).center()) {
+        if (edited != detection_box_rect(before)) {
             Box after = before;
-            after.box.x_center = center.x();
-            after.box.y_center = center.y();
+            after.box.x_center = edited.center().x();
+            after.box.y_center = edited.center().y();
+            after.box.width = edited.width();
+            after.box.height = edited.height();
             history.push(new DetectionBoxEdit(boxes_, index, before, after));
         }
         update_cursor();
@@ -305,13 +315,23 @@ QPoint DetectionCanvas::source_pixel(const QPointF& point) const
             static_cast<int>(std::floor(source.y()))};
 }
 
-QRectF DetectionCanvas::moved_rect() const
+QRectF DetectionCanvas::edited_rect() const
 {
-    const QRectF before = detection_box_rect(boxes_[static_cast<size_t>(selected_)]);
-    const QRectF moved = transform_.matrix().mapRect(before);
-    return {std::clamp(moved.x(), 0.0, std::max(0.0, image_.width() - before.width())),
-            std::clamp(moved.y(), 0.0, std::max(0.0, image_.height() - before.height())),
-            before.width(), before.height()};
+    return transform_.matrix().mapRect(detection_box_rect(boxes_[static_cast<size_t>(selected_)]));
+}
+
+QPolygonF DetectionCanvas::edit_frame() const
+{
+    const QRectF box = to_widget(edited_rect());
+    QPolygonF frame;
+    frame << box.topLeft() << box.topRight() << box.bottomRight() << box.bottomLeft();
+    return frame;
+}
+
+DetectionCanvas::Handle DetectionCanvas::handle_at(const QPointF& point) const
+{
+    if (!edit_mode_ || !selected_box()) { return Handle::None; }
+    return SelectionTransformInteraction::handle_at(point, edit_frame(), box_at(point) == selected_, false);
 }
 
 bool DetectionCanvas::can_draw() const
@@ -321,8 +341,19 @@ bool DetectionCanvas::can_draw() const
 
 void DetectionCanvas::update_cursor()
 {
-    setCursor(transform_.dragging() ? Qt::ClosedHandCursor :
-              move_mode_ ? Qt::SizeAllCursor : can_draw() ? Qt::CrossCursor : Qt::ArrowCursor);
+    const Handle handle = transform_.dragging() ? transform_.active_handle() : handle_at(mapFromGlobal(QCursor::pos()));
+    switch (handle) {
+    case Handle::TopLeft:
+    case Handle::BottomRight: setCursor(Qt::SizeFDiagCursor); break;
+    case Handle::TopRight:
+    case Handle::BottomLeft: setCursor(Qt::SizeBDiagCursor); break;
+    case Handle::Left:
+    case Handle::Right: setCursor(Qt::SizeHorCursor); break;
+    case Handle::Top:
+    case Handle::Bottom: setCursor(Qt::SizeVerCursor); break;
+    case Handle::Body: setCursor(transform_.dragging() ? Qt::ClosedHandCursor : Qt::SizeAllCursor); break;
+    default: setCursor(can_draw() ? Qt::CrossCursor : Qt::ArrowCursor); break;
+    }
 }
 
 const AnnotationClass* DetectionCanvas::find_class(int label) const

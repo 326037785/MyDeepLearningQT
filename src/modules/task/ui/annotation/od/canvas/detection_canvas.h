@@ -79,7 +79,10 @@ private:
 
     QPoint source_pixel(const QPointF& point) const;
 
-    QRectF moved_rect() const;
+    using Handle = SelectionTransformInteraction::Handle;
+    QRectF edited_rect() const;
+    QPolygonF edit_frame() const;
+    Handle handle_at(const QPointF& point) const;
 
     bool can_draw() const;
 
@@ -108,7 +111,7 @@ private:
     std::vector<jocelin::model::ModelClass> prediction_classes_;
     QPointer<QMenu> result_popup_;
     int selected_ = -1;
-    bool move_mode_ = false;
+    bool edit_mode_ = false;
     bool show_annotations_ = true;
     bool show_predictions_ = true;
 
