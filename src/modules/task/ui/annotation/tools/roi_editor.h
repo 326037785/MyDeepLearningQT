@@ -7,6 +7,7 @@
 #include <string>
 
 class QCheckBox;
+class QDoubleSpinBox;
 class QButtonGroup;
 class QComboBox;
 class QHBoxLayout;
@@ -41,6 +42,7 @@ private:
     QCheckBox* auto_match_;
     QPushButton* forward_;
     QPushButton* specific_;
+    QDoubleSpinBox* max_error_;
     SampleBrowser* browser_ = nullptr;
     RoiCanvas* overlay_;
     QComboBox* inputs_;

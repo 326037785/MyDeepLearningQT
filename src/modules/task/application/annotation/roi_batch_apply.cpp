@@ -22,13 +22,13 @@ void store_roi(TaskSampleBinding& sample, size_t index, QRect roi) {
 
 int apply_roi_batch(TaskDatasetBinding& data, const RoiBatchRequest& request) {
     const bool specific = request.scope == RoiApplyScope::Specific;
-    if (specific && (!request.auto_match || request.ids.empty())) { return 0; }
+    if (specific && !request.auto_match) { return 0; }
     const auto current = std::find(request.ids.begin(), request.ids.end(), request.source_id);
     std::unordered_map<std::string, TaskSampleBinding*> samples;
     for (TaskSampleBinding& sample : data.samples) { samples.emplace(sample.sample_id, &sample); }
     TaskSampleBinding* source = samples[request.source_id];
     const size_t index = request.image_index;
-    if (!source || (!specific && current == request.ids.end()) || index >= source->image_paths.size() ||
+    if (!source || current == request.ids.end() || index >= source->image_paths.size() ||
         !request.effective.isValid()) { return -1; }
 
     QImage pattern;
@@ -36,10 +36,9 @@ int apply_roi_batch(TaskDatasetBinding& data, const RoiBatchRequest& request) {
         pattern = read_image(source->image_paths[index]).copy(request.effective);
         if (pattern.isNull()) { return -1; }
     }
-    // Ctrl-click can exclude the reference sample from the selection.
-    if (current != request.ids.end()) {
-        store_roi(*source, index, request.effective);
-    }
+    TemplateMatcher matcher(pattern);
+    store_roi(*source, index, request.effective);
+    const bool limit_error = request.scope != RoiApplyScope::All;
     int skipped = 0;
     const auto first = request.scope == RoiApplyScope::Forward ? current + 1 : request.ids.begin();
     for (auto it = first; it != request.ids.end(); ++it) {
@@ -50,8 +49,10 @@ int apply_roi_batch(TaskDatasetBinding& data, const RoiBatchRequest& request) {
             const std::string& path = sample->image_paths[i];
             QRect roi;
             if (request.auto_match) {
-                roi = match_template(read_image(path), pattern);
-                if (!roi.isValid()) { ++skipped; continue; }
+                const TemplateMatch match = matcher.match(read_image(path));
+                if (!match.rect.isValid()) { ++skipped; continue; }
+                if (limit_error && match.normalized_error > request.max_error) { continue; }
+                roi = match.rect;
             } else {
                 const QSize size = roi_image_size(path);
                 if (size.isEmpty()) { ++skipped; continue; }

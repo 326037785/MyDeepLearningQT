@@ -94,29 +94,24 @@ static bool check_roi_forward(const QTemporaryDir& directory) {
         data.samples[0].image_roi(0) != pattern.rect() || data.samples[3].image_roi(0) != previous) {
         return roi_failure(__LINE__);
     }
-    studio::SampleBrowser browser;
-    for (const studio::TaskSampleBinding& sample : data.samples) {
-        QListWidgetItem* item = new QListWidgetItem(&browser);
-        item->setData(Qt::UserRole, QString::fromStdString(sample.sample_id));
-        item->setSelected(sample.sample_id != "current");
-    }
-    browser.setRowHidden(1, true);
+    const QString unrelated = directory.filePath("unrelated.png");
+    image.fill(Qt::black);
+    if (!image.save(unrelated)) { return roi_failure(__LINE__); }
+    data.samples[3].image_paths = {unrelated.toStdString()};
     data.samples[2].image_rois = {previous};
     request.scope = studio::RoiApplyScope::Specific;
     request.auto_match = true;
-    request.ids = browser.selected_sample_ids();
     if (studio::apply_roi_batch(data, request) != 0 ||
-        data.samples[0].image_roi(0) != expected || data.samples[3].image_roi(0) != expected ||
-        data.samples[1].image_roi(0) != previous || data.samples[2].image_roi(0) != previous) {
+        data.samples[0].image_roi(0) != expected || data.samples[3].image_roi(0) != previous ||
+        data.samples[1].image_roi(0) != previous || data.samples[2].image_roi(0) != pattern.rect()) {
         return roi_failure(__LINE__);
     }
-    // A different reference and a smaller selection replace only the overlapping target.
+    // A new reference replaces the previous match when the target still matches.
     const QRect second(32, 10, 60, 28);
-    browser.item(3)->setSelected(false);
-    request = {"before", 0, second, second, studio::RoiApplyScope::Specific, true,
-               browser.selected_sample_ids()};
+    request = {"hidden", 0, second, second, studio::RoiApplyScope::Specific, true,
+               {"hidden", "after"}};
     if (studio::apply_roi_batch(data, request) != 0 ||
-        data.samples[0].image_roi(0) != second || data.samples[3].image_roi(0) != expected) {
+        data.samples[0].image_roi(0) != second || data.samples[3].image_roi(0) != previous) {
         return roi_failure(__LINE__);
     }
     return true;
@@ -225,7 +220,7 @@ static bool check_roi_editor(const QTemporaryDir& directory) {
     if (!match || !specific || specific->isVisible()) { return roi_failure(__LINE__); }
     match->click();
     view.browser()->clearSelection();
-    if (!specific->isVisible() || specific->isEnabled()) { return roi_failure(__LINE__); }
+    if (!specific->isVisible() || !specific->isEnabled()) { return roi_failure(__LINE__); }
     view.browser()->currentItem()->setSelected(true);
     if (!specific->isEnabled()) { return roi_failure(__LINE__); }
     match->click();

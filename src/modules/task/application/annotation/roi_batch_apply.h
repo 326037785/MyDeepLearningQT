@@ -15,8 +15,9 @@ struct RoiBatchRequest {
     QRect effective;
     RoiApplyScope scope;
     bool auto_match;
-    // Visible selection for Specific, otherwise the ordered working set.
+    // Ordered working set after filtering.
     std::vector<std::string> ids;
+    double max_error = 0.10;
 };
 
 // Returns the number of skipped images, or -1 if the source is unavailable.

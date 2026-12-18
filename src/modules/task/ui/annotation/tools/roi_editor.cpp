@@ -7,6 +7,7 @@
 #include "modules/task/application/annotation/roi_batch_apply.h"
 #include "modules/task/ui/samples/sample_browser.h"
 #include <QCheckBox>
+#include <QDoubleSpinBox>
 #include <QFrame>
 #include <QButtonGroup>
 #include <QComboBox>
@@ -48,14 +49,22 @@ RoiEditor::RoiEditor(QWidget* canvas, std::function<QRectF()> target,
     auto_match_ = new QCheckBox(tr("Auto Match"));
     all_ = new QPushButton(tr("All"));
     forward_ = new QPushButton(tr("Forward"));
+    max_error_ = new QDoubleSpinBox;
+    max_error_->setPrefix(tr("Max Error "));
+    max_error_->setRange(0.0, 1.0);
+    max_error_->setDecimals(2);
+    max_error_->setSingleStep(0.01);
+    max_error_->setValue(RoiBatchRequest{}.max_error);
+    max_error_->setToolTip(tr("Forward and Specific accept matches at or below this error. "
+                              "Lower values are stricter. All ignores this limit."));
     specific_ = new QPushButton(tr("Specific"));
-    specific_->setToolTip(tr("Match ROI in selected samples in the current list"));
+    specific_->setToolTip(tr("Apply ROI only to matching images in the current list"));
     apply_->setToolTip(tr("Apply ROI to the current image (Enter)"));
     cancel_->setToolTip(tr("Discard ROI changes"));
     auto_match_->setToolTip(tr("Automatically locate the current ROI in target images"));
     all_->setToolTip(tr("Apply ROI to all samples in the current list"));
     forward_->setToolTip(tr("Apply ROI to all following samples in the current list"));
-    for (QWidget* widget : std::initializer_list<QWidget*>{apply_, cancel_, separator_, auto_match_, all_, forward_, specific_}) {
+    for (QWidget* widget : std::initializer_list<QWidget*>{apply_, cancel_, separator_, auto_match_, all_, max_error_, forward_, specific_}) {
         layers->insertWidget(position++, widget);
     }
     overlay_->confirm = [this] {
@@ -170,7 +179,6 @@ void RoiEditor::remove() {
 
 void RoiEditor::set_browser(SampleBrowser* browser) {
     browser_ = browser;
-    connect(browser_, &QListWidget::itemSelectionChanged, this, &RoiEditor::refresh_actions);
 }
 
 void RoiEditor::refresh_actions() {
@@ -181,8 +189,9 @@ void RoiEditor::refresh_actions() {
         browser_->item(row)->data(Qt::UserRole).toString().toStdString() == id_;
     all_->setEnabled(active);
     const bool show_specific = !auto_match_->isHidden() && auto_match_->isChecked();
+    max_error_->setVisible(show_specific);
     specific_->setVisible(show_specific);
-    specific_->setEnabled(show_specific && active && !browser_->selected_sample_ids().empty());
+    specific_->setEnabled(show_specific && active);
     int next = row + 1;
     while (active && next < browser_->count() && browser_->isRowHidden(next)) { ++next; }
     forward_->setEnabled(active && next < browser_->count());
@@ -194,7 +203,7 @@ void RoiEditor::apply_batch(RoiApplyScope scope) {
     const bool specific = scope == RoiApplyScope::Specific;
     if (specific && (!auto_match_->isChecked() || !specific_->isEnabled())) { return; }
     const int skipped = apply_roi_batch(*data, {id_, index_, overlay_->draft(), overlay_->effective(),
-        scope, auto_match_->isChecked(), specific ? browser_->selected_sample_ids() : browser_->visible_sample_ids()});
+        scope, auto_match_->isChecked(), browser_->visible_sample_ids(), max_error_->value()});
     if (skipped < 0) {
         QMessageBox::warning(overlay_, tr("Cannot apply ROI"), tr("The source image is unavailable."));
         return;
