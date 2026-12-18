@@ -1399,7 +1399,7 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     backend.num_workers = config.training.workers;
     backend.val_batch_size = 0;
     backend.val_num_workers = -1;
-    backend.train_drop_last = true;
+    backend.train_drop_last = false;
     backend.optimizer_type = config.training.optimizer;
     backend.momentum = 0.9f;
     backend.adam_beta1 = 0.9f;

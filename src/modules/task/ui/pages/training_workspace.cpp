@@ -534,6 +534,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     compact_control(optimizer_);
     scheduler_ = new QComboBox(advanced_panel_);
     scheduler_->addItems({"cosine", "step", "adaptive"});
+    scheduler_->addItem(tr("Smooth Trapezoidal"), "smooth_trapezoidal");
     compact_control(scheduler_);
     advanced_form->addRow(tr("Workers"), workers_);
     advanced_form->addRow(tr("Weight decay"), weight_decay_);
@@ -752,7 +753,9 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
         value.workers = workers_->value();
         value.weight_decay = static_cast<float>(weight_decay_->value());
         value.optimizer = optimizer_->currentText().toStdString();
-        value.scheduler = scheduler_->currentText().toStdString();
+        value.scheduler = scheduler_->currentData().isValid()
+            ? scheduler_->currentData().toString().toStdString()
+            : scheduler_->currentText().toStdString();
         service_->task().device = use_gpu_->isChecked()
             ? jocelin::config::Device{jocelin::config::DeviceType::Gpu, 0, "cuda:0"}
             : jocelin::config::cpu_device();
@@ -1098,7 +1101,13 @@ void TrainingWorkspace::refresh() {
     workers_->setValue(task.training.workers);
     weight_decay_->setValue(task.training.weight_decay);
     optimizer_->setCurrentText(QString::fromStdString(task.training.optimizer));
-    scheduler_->setCurrentText(QString::fromStdString(task.training.scheduler));
+    const QString schedulerName = QString::fromStdString(task.training.scheduler);
+    const int schedulerIndex = scheduler_->findData(schedulerName);
+    if (schedulerIndex >= 0) {
+        scheduler_->setCurrentIndex(schedulerIndex);
+    } else {
+        scheduler_->setCurrentText(schedulerName);
+    }
     use_gpu_->setChecked(task.device.type == jocelin::config::DeviceType::Gpu);
     output_directory_->setText(QString::fromStdString(task.training.output_directory));
     populate_models();
