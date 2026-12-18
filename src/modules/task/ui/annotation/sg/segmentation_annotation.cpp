@@ -1620,6 +1620,8 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     viewport_layout->addWidget(layers_panel);
     canvas_ = new MaskCanvas(viewport_panel);
     roi_editor = new RoiEditor(canvas_, [this] { return canvas_->image_target(); }, tools, layers, tool_group);
+    roi_editor->set_browser(browser());
+    images_->visibility_changed = [this] { roi_editor->refresh_actions(); };
     connect(roi_editor->tool, &QToolButton::toggled, this, [this](bool selected) {
         if (!selected) { return; }
         canvas_->set_tool(AnnotationTool::Pan);

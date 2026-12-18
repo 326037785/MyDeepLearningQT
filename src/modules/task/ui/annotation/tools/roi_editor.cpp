@@ -4,6 +4,10 @@
 #include "annotation_tool_group_button.h"
 #include "modules/task/application/task_dataset_binding.h"
 
+#include "modules/task/application/annotation/roi_batch_apply.h"
+#include "modules/task/ui/samples/sample_browser.h"
+#include <QCheckBox>
+#include <QFrame>
 #include <QButtonGroup>
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -37,11 +41,26 @@ RoiEditor::RoiEditor(QWidget* canvas, std::function<QRectF()> target,
     inputs_ = new QComboBox(layers->parentWidget());
     layers->insertWidget(position++, inputs_);
     apply_ = new QPushButton(tr("Apply"));
-    all_ = new QPushButton(tr("Apply All"));
     cancel_ = new QPushButton(tr("Cancel"));
-    for (QPushButton* button : {apply_, all_, cancel_}) {
-        layers->insertWidget(position++, button);
+    QFrame* line = new QFrame;
+    line->setFrameShape(QFrame::VLine);
+    separator_ = line;
+    auto_match_ = new QCheckBox(tr("Auto Match"));
+    all_ = new QPushButton(tr("All"));
+    forward_ = new QPushButton(tr("Forward"));
+    specific_ = new QPushButton(tr("Specific"));
+    specific_->setToolTip(tr("Match ROI in selected samples in the current list"));
+    apply_->setToolTip(tr("Apply ROI to the current image (Enter)"));
+    cancel_->setToolTip(tr("Discard ROI changes"));
+    auto_match_->setToolTip(tr("Automatically locate the current ROI in target images"));
+    all_->setToolTip(tr("Apply ROI to all samples in the current list"));
+    forward_->setToolTip(tr("Apply ROI to all following samples in the current list"));
+    for (QWidget* widget : std::initializer_list<QWidget*>{apply_, cancel_, separator_, auto_match_, all_, forward_, specific_}) {
+        layers->insertWidget(position++, widget);
     }
+    overlay_->confirm = [this] {
+        if (tool->isChecked()) { apply_->click(); }
+    };
     overlay_->changed = [this] { refresh_actions(); };
     connect(tool, &QToolButton::toggled, this, [this](bool selected) {
         if (!selected) { inputs_->setCurrentIndex(0); }
@@ -79,7 +98,10 @@ RoiEditor::RoiEditor(QWidget* canvas, std::function<QRectF()> target,
         finish_edit();
         if (committed) { committed(); }
     });
-    connect(all_, &QPushButton::clicked, this, &RoiEditor::apply_all);
+    connect(all_, &QPushButton::clicked, this, [this] { apply_batch(RoiApplyScope::All); });
+    connect(auto_match_, &QCheckBox::toggled, this, &RoiEditor::refresh_actions);
+    connect(specific_, &QPushButton::clicked, this, [this] { apply_batch(RoiApplyScope::Specific); });
+    connect(forward_, &QPushButton::clicked, this, [this] { apply_batch(RoiApplyScope::Forward); });
     reload();
 }
 
@@ -121,7 +143,9 @@ void RoiEditor::reload() {
     overlay_->raise();
     if (editing) { overlay_->setFocus(Qt::OtherFocusReason); }
     inputs_->setVisible(editing && inputs_->count() > 1);
-    for (QPushButton* button : {apply_, all_, cancel_}) {
+    separator_->setVisible(editing);
+    auto_match_->setVisible(editing);
+    for (QPushButton* button : {apply_, cancel_, all_, forward_}) {
         button->setVisible(editing);
     }
     refresh_actions();
@@ -144,46 +168,42 @@ void RoiEditor::remove() {
     if (saved && committed) { committed(); }
 }
 
+void RoiEditor::set_browser(SampleBrowser* browser) {
+    browser_ = browser;
+    connect(browser_, &QListWidget::itemSelectionChanged, this, &RoiEditor::refresh_actions);
+}
+
 void RoiEditor::refresh_actions() {
     const bool valid = overlay_->effective().isValid();
     apply_->setEnabled(valid);
-    all_->setEnabled(valid);
+    const int row = browser_ ? browser_->currentRow() : -1;
+    const bool active = valid && row >= 0 && !browser_->isRowHidden(row) &&
+        browser_->item(row)->data(Qt::UserRole).toString().toStdString() == id_;
+    all_->setEnabled(active);
+    const bool show_specific = !auto_match_->isHidden() && auto_match_->isChecked();
+    specific_->setVisible(show_specific);
+    specific_->setEnabled(show_specific && active && !browser_->selected_sample_ids().empty());
+    int next = row + 1;
+    while (active && next < browser_->count() && browser_->isRowHidden(next)) { ++next; }
+    forward_->setEnabled(active && next < browser_->count());
 }
 
-void RoiEditor::apply_all() {
+void RoiEditor::apply_batch(RoiApplyScope scope) {
     TaskDatasetBinding* data = binding ? binding() : nullptr;
-    if (!data || !current()) { return; }
-    std::vector<std::vector<QRect>> pending;
-    int cleared = 0;
-    for (const TaskSampleBinding& sample : data->samples) {
-        pending.emplace_back();
-        for (const std::string& path : sample.image_paths) {
-            const QSize size = roi_image_size(path);
-            if (size.isEmpty()) {
-                QMessageBox::warning(overlay_, tr("Cannot apply ROI"),
-                    tr("Cannot read %1. No images were changed.").arg(QString::fromStdString(path)));
-                return;
-            }
-            const QRect clipped = overlay_->draft().intersected(QRect(QPoint(), size));
-            pending.back().push_back(clipped);
-            if (clipped.isEmpty()) {
-                ++cleared;
-            }
-        }
-    }
-    QString message = tr("Overwrite existing ROIs on all images in this task?");
-    if (cleared > 0) {
-        message += tr("\n%1 image(s) have no overlap. Their ROI will be cleared, restoring full-image processing.").arg(cleared);
-    }
-    if (QMessageBox::question(overlay_, tr("Apply All"), message,
-                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+    if (!data || !browser_) { return; }
+    const bool specific = scope == RoiApplyScope::Specific;
+    if (specific && (!auto_match_->isChecked() || !specific_->isEnabled())) { return; }
+    const int skipped = apply_roi_batch(*data, {id_, index_, overlay_->draft(), overlay_->effective(),
+        scope, auto_match_->isChecked(), specific ? browser_->selected_sample_ids() : browser_->visible_sample_ids()});
+    if (skipped < 0) {
+        QMessageBox::warning(overlay_, tr("Cannot apply ROI"), tr("The source image is unavailable."));
         return;
-    }
-    for (size_t i = 0; i < pending.size(); ++i) {
-        data->samples[i].image_rois = std::move(pending[i]);
     }
     finish_edit();
     if (committed) { committed(); }
+    if (skipped > 0) {
+        QMessageBox::warning(overlay_, tr("Apply ROI"), tr("Skipped %1 image(s).").arg(skipped));
+    }
 }
 
 } // namespace studio

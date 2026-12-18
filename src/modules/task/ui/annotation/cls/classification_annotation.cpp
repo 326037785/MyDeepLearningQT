@@ -240,6 +240,8 @@ ClassificationAnnotationWidget::ClassificationAnnotationWidget(QWidget* parent, 
     roi_editor = new RoiEditor(preview_, [this] {
         return QRectF(QStyle::alignedRect(preview_->layoutDirection(), preview_->alignment(),
             preview_->pixmap(Qt::ReturnByValue).size(), preview_->contentsRect()));
+    roi_editor->set_browser(browser());
+    images_->visibility_changed = [this] { roi_editor->refresh_actions(); };
     }, context_layout, context_layout);
 
     auto* classes_panel = new QFrame(splitter);

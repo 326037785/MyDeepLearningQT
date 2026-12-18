@@ -35,6 +35,7 @@ public:
     void clear_transient_sample_ids(bool apply = true);
     bool activate_sample_id(const QString& sample_id);
     int adjacent_row(int direction) const;
+    std::vector<std::string> visible_sample_ids() const;
     void move_visible(int direction);
     std::function<void()> visibility_changed;
 

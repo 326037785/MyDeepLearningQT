@@ -277,6 +277,16 @@ int SampleBrowser::adjacent_row(int direction) const {
     return -1;
 }
 
+std::vector<std::string> SampleBrowser::visible_sample_ids() const {
+    std::vector<std::string> ids;
+    for (int row = 0; row < count(); ++row) {
+        if (!isRowHidden(row)) {
+            ids.push_back(item(row)->data(Qt::UserRole).toString().toStdString());
+        }
+    }
+    return ids;
+}
+
 void SampleBrowser::move_visible(int direction) {
     const int row = adjacent_row(direction);
     if (row >= 0) {

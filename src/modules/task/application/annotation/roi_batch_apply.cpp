@@ -1,0 +1,65 @@
+#include "roi_batch_apply.h"
+#include "common/image/template_match.h"
+#include "modules/task/application/task_dataset_binding.h"
+
+#include <QImageReader>
+#include <algorithm>
+#include <unordered_map>
+
+namespace studio {
+namespace {
+QImage read_image(const std::string& path) {
+    QImageReader reader(QString::fromStdString(path));
+    reader.setAutoTransform(true);
+    return reader.read();
+}
+
+void store_roi(TaskSampleBinding& sample, size_t index, QRect roi) {
+    sample.image_rois.resize(sample.image_paths.size());
+    sample.image_rois[index] = roi;
+}
+}
+
+int apply_roi_batch(TaskDatasetBinding& data, const RoiBatchRequest& request) {
+    const bool specific = request.scope == RoiApplyScope::Specific;
+    if (specific && (!request.auto_match || request.ids.empty())) { return 0; }
+    const auto current = std::find(request.ids.begin(), request.ids.end(), request.source_id);
+    std::unordered_map<std::string, TaskSampleBinding*> samples;
+    for (TaskSampleBinding& sample : data.samples) { samples.emplace(sample.sample_id, &sample); }
+    TaskSampleBinding* source = samples[request.source_id];
+    const size_t index = request.image_index;
+    if (!source || (!specific && current == request.ids.end()) || index >= source->image_paths.size() ||
+        !request.effective.isValid()) { return -1; }
+
+    QImage pattern;
+    if (request.auto_match) {
+        pattern = read_image(source->image_paths[index]).copy(request.effective);
+        if (pattern.isNull()) { return -1; }
+    }
+    // Ctrl-click can exclude the reference sample from the selection.
+    if (current != request.ids.end()) {
+        store_roi(*source, index, request.effective);
+    }
+    int skipped = 0;
+    const auto first = request.scope == RoiApplyScope::Forward ? current + 1 : request.ids.begin();
+    for (auto it = first; it != request.ids.end(); ++it) {
+        TaskSampleBinding* sample = samples[*it];
+        if (!sample) { continue; }
+        for (size_t i = 0; i < sample->image_paths.size(); ++i) {
+            if (sample == source && i == index) { continue; }
+            const std::string& path = sample->image_paths[i];
+            QRect roi;
+            if (request.auto_match) {
+                roi = match_template(read_image(path), pattern);
+                if (!roi.isValid()) { ++skipped; continue; }
+            } else {
+                const QSize size = roi_image_size(path);
+                if (size.isEmpty()) { ++skipped; continue; }
+                roi = request.draft.intersected(QRect(QPoint(), size));
+            }
+            store_roi(*sample, i, roi);
+        }
+    }
+    return skipped;
+}
+} // namespace studio

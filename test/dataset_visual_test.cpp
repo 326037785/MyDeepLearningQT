@@ -44,6 +44,7 @@
 #include <QPainter>
 #include <QTemporaryDir>
 #include <QTimer>
+#include "modules/task/application/annotation/roi_batch_apply.h"
 #include <QToolButton>
 
 #include <algorithm>
@@ -55,7 +56,74 @@ static bool roi_failure(int line) {
     return false;
 }
 
+static bool check_roi_forward(const QTemporaryDir& directory) {
+    const QString source = directory.filePath("pattern.png");
+    const QString target = directory.filePath("translated.png");
+    QImage pattern(32, 24, QImage::Format_RGB32);
+    pattern.fill(Qt::white);
+    QPainter painter(&pattern);
+    painter.fillRect(4, 4, 12, 16, Qt::black);
+    painter.fillRect(20, 8, 8, 4, Qt::red);
+    painter.end();
+    const QRect expected(37, 17, 48, 12);
+    QImage image(110, 80, QImage::Format_RGB32);
+    image.fill(Qt::black);
+    QPainter output(&image);
+    output.drawImage(expected, pattern);
+    output.end();
+    if (!pattern.save(source) || !image.save(target)) { return roi_failure(__LINE__); }
+
+    studio::TaskDatasetBinding data;
+    const QRect previous(1, 2, 3, 4);
+    for (const char* id : {"after", "hidden", "current", "before"}) {
+        studio::TaskSampleBinding sample;
+        sample.sample_id = id;
+        sample.image_paths = {(sample.sample_id == "current" ? source : target).toStdString()};
+        sample.image_rois = {previous};
+        data.samples.push_back(sample);
+    }
+    studio::RoiBatchRequest request{"current", 0, pattern.rect(), pattern.rect(),
+        studio::RoiApplyScope::Forward, true, {"before", "current", "after"}};
+    if (studio::apply_roi_batch(data, request) != 0 ||
+        data.samples[0].image_roi(0) != expected || data.samples[1].image_roi(0) != previous ||
+        data.samples[2].image_roi(0) != pattern.rect() || data.samples[3].image_roi(0) != previous) {
+        return roi_failure(__LINE__);
+    }
+    request.auto_match = false;
+    if (studio::apply_roi_batch(data, request) != 0 ||
+        data.samples[0].image_roi(0) != pattern.rect() || data.samples[3].image_roi(0) != previous) {
+        return roi_failure(__LINE__);
+    }
+    studio::SampleBrowser browser;
+    for (const studio::TaskSampleBinding& sample : data.samples) {
+        QListWidgetItem* item = new QListWidgetItem(&browser);
+        item->setData(Qt::UserRole, QString::fromStdString(sample.sample_id));
+        item->setSelected(sample.sample_id != "current");
+    }
+    browser.setRowHidden(1, true);
+    data.samples[2].image_rois = {previous};
+    request.scope = studio::RoiApplyScope::Specific;
+    request.auto_match = true;
+    request.ids = browser.selected_sample_ids();
+    if (studio::apply_roi_batch(data, request) != 0 ||
+        data.samples[0].image_roi(0) != expected || data.samples[3].image_roi(0) != expected ||
+        data.samples[1].image_roi(0) != previous || data.samples[2].image_roi(0) != previous) {
+        return roi_failure(__LINE__);
+    }
+    // A different reference and a smaller selection replace only the overlapping target.
+    const QRect second(32, 10, 60, 28);
+    browser.item(3)->setSelected(false);
+    request = {"before", 0, second, second, studio::RoiApplyScope::Specific, true,
+               browser.selected_sample_ids()};
+    if (studio::apply_roi_batch(data, request) != 0 ||
+        data.samples[0].image_roi(0) != second || data.samples[3].image_roi(0) != expected) {
+        return roi_failure(__LINE__);
+    }
+    return true;
+}
+
 static bool check_roi_editor(const QTemporaryDir& directory) {
+    if (!check_roi_forward(directory)) { return false; }
     const QString large = directory.filePath("roi-large.png");
     QImage image(160, 120, QImage::Format_RGB888);
     image.fill(Qt::white);
@@ -146,11 +214,23 @@ static bool check_roi_editor(const QTemporaryDir& directory) {
     drag({30, 25}, {35, 30});
     drag({70, 50}, {90, 70});
     if (canvas->effective() != QRect(10, 10, 70, 50)) { return roi_failure(__LINE__); }
-    QTimer::singleShot(0, &view, [] {
-        auto* confirm = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
-        if (confirm) { confirm->button(QMessageBox::Yes)->click(); }
-    });
-    if (!action("Apply All") || !pan->isChecked()) { return roi_failure(__LINE__); }
+    QCheckBox* match = nullptr;
+    QPushButton* specific = nullptr;
+    for (QCheckBox* box : view.findChildren<QCheckBox*>()) {
+        if (box->text() == "Auto Match") { match = box; }
+    }
+    for (QPushButton* button : view.findChildren<QPushButton*>()) {
+        if (button->text() == "Specific") { specific = button; }
+    }
+    if (!match || !specific || specific->isVisible()) { return roi_failure(__LINE__); }
+    match->click();
+    view.browser()->clearSelection();
+    if (!specific->isVisible() || specific->isEnabled()) { return roi_failure(__LINE__); }
+    view.browser()->currentItem()->setSelected(true);
+    if (!specific->isEnabled()) { return roi_failure(__LINE__); }
+    match->click();
+    if (specific->isVisible()) { return roi_failure(__LINE__); }
+    if (!action("All") || !pan->isChecked()) { return roi_failure(__LINE__); }
     QApplication::processEvents();
     if (!visible_image() || edit->isChecked() || !canvas->isVisible() ||
         !canvas->testAttribute(Qt::WA_TransparentForMouseEvents)) { return roi_failure(__LINE__); }
@@ -161,7 +241,7 @@ static bool check_roi_editor(const QTemporaryDir& directory) {
         return roi_failure(__LINE__);
     }
     if (samples[0].image_roi(0) != QRect(10, 10, 70, 50) ||
-        samples[1].image_roi(0) != QRect(10, 10, 80, 60)) {
+        samples[1].image_roi(0) != QRect(1, 2, 3, 4)) {
         return roi_failure(__LINE__);
     }
     const auto request = service.build_training_request(jocelin::config::cpu_device());
@@ -185,14 +265,16 @@ static bool check_roi_editor(const QTemporaryDir& directory) {
         return roi_failure(__LINE__);
     }
     rectangle->trigger();
-    if (!action("Apply") || edit->isChecked()) { return roi_failure(__LINE__); }
+    QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+    QApplication::sendEvent(canvas, &enter);
+    if (edit->isChecked()) { return roi_failure(__LINE__); }
     QMouseEvent select(QEvent::MouseButtonPress, left_edge, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(view.canvas(), &select);
     if (!edit->isChecked()) { return roi_failure(__LINE__); }
     QKeyEvent remove(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
     QApplication::sendEvent(canvas, &remove);
     if (edit->isChecked() || samples[0].image_roi(0).isValid()) { return roi_failure(__LINE__); }
-    return samples[1].image_roi(0) == QRect(10, 10, 80, 60) &&
+    return samples[1].image_roi(0) == QRect(1, 2, 3, 4) &&
            samples[1].training_mask_path == "keep.png" && !samples[1].selected;
 }
 

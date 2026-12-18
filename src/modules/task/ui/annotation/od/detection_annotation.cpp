@@ -150,6 +150,7 @@ DetectionAnnotationWidget::DetectionAnnotationWidget(QTabWidget* inspector, QWid
     canvas_ = new DetectionCanvas(center);
     central->addWidget(canvas_, 1);
     roi_editor = new RoiEditor(canvas_, [this] { return canvas_->image_rect(); }, tools, layers, modes);
+    roi_editor->set_browser(browser());
     connect(roi_editor->tool, &QToolButton::toggled, this, [this, remove](bool editing) {
         if (editing) { canvas_->cancel_edit(); }
         remove->setEnabled(!editing && canvas_->selected_box());
@@ -266,6 +267,7 @@ DetectionAnnotationWidget::DetectionAnnotationWidget(QTabWidget* inspector, QWid
     shortcut(QKeySequence(Qt::Key_Escape), [this] { canvas_->cancel_edit(); });
 
     samples_->visibility_changed = [this] {
+        roi_editor->refresh_actions();
         previous_->setEnabled(samples_->adjacent_row(-1) >= 0);
         next_->setEnabled(samples_->adjacent_row(1) >= 0);
     };

@@ -6,6 +6,7 @@
 #include <functional>
 #include <string>
 
+class QCheckBox;
 class QButtonGroup;
 class QComboBox;
 class QHBoxLayout;
@@ -13,6 +14,8 @@ class QToolButton;
 class QPushButton;
 
 namespace studio {
+class SampleBrowser;
+enum class RoiApplyScope;
 class RoiCanvas;
 struct TaskDatasetBinding;
 struct TaskSampleBinding;
@@ -26,13 +29,19 @@ public:
     std::function<void()> committed;
     QToolButton* tool;
     void remove();
+    void set_browser(SampleBrowser* browser);
+    void refresh_actions();
 
 private:
     TaskSampleBinding* current() const;
     void reload();
     void finish_edit();
-    void refresh_actions();
-    void apply_all();
+    void apply_batch(RoiApplyScope scope);
+    QWidget* separator_;
+    QCheckBox* auto_match_;
+    QPushButton* forward_;
+    QPushButton* specific_;
+    SampleBrowser* browser_ = nullptr;
     RoiCanvas* overlay_;
     QComboBox* inputs_;
     QPushButton* apply_;

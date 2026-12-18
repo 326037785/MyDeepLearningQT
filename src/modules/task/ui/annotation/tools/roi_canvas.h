@@ -38,6 +38,7 @@ public:
     std::function<void()> changed;
 
     std::function<bool()> select_border;
+    std::function<void()> confirm;
     std::function<void()> delete_selected;
 
 protected:
@@ -61,6 +62,11 @@ protected:
     }
 
     void keyPressEvent(QKeyEvent* event) override {
+        if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+            !(event->modifiers() & ~Qt::KeypadModifier)) {
+            if (!dragging_ && !event->isAutoRepeat() && confirm) { confirm(); }
+            return;
+        }
         if (event->key() == Qt::Key_Delete && !event->isAutoRepeat()) {
             delete_selected();
             return;
