@@ -53,3 +53,11 @@ if(MSVC)
         "$<$<CONFIG:Integration>:$<TARGET_FILE_DIR:DeepLearningStudio>>")
 endif()
 studio_copy_runtime(DeepLearningStudio)
+
+# Refresh optional training resources even when the executable is up to date.
+add_custom_target(studio_pretrained_models
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_SOURCE_DIR}/pretrained_model"
+        "$<TARGET_FILE_DIR:DeepLearningStudio>/pretrained_model"
+    VERBATIM)
+add_dependencies(DeepLearningStudio studio_pretrained_models)

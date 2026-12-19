@@ -28,3 +28,6 @@
 CMakeFiles/
 CMakeCache.txt
 *.tlog
+
+# Local training resources
+/pretrained_model/**/*.pt

@@ -710,17 +710,15 @@ void ExecutionModule::start_training(
         }
 
         jocelin::config::WeightSource weight_source;
-        if (launch.mode == "inherit")
+        if (launch.mode == "inherit") {
             weight_source.mode = jocelin::config::WeightMode::Inheritance;
-        else if (launch.mode == "transfer") {
+        } else if (launch.mode == "transfer") {
             weight_source.mode = jocelin::config::WeightMode::Transfer;
             weight_source.transfer_policy = transfer_policy;
-        } else if (launch.mode == "resume")
+        } else if (launch.mode == "resume") {
             weight_source.mode = jocelin::config::WeightMode::Resume;
-        else {
-            weight_source.mode = tool_type == jocelin::config::ToolType::Od
-                ? jocelin::config::WeightMode::RandomInitialization
-                : jocelin::config::WeightMode::DefaultPretrained;
+        } else {
+            weight_source.mode = jocelin::config::WeightMode::DefaultPretrained;
         }
         if (launch.mode == "resume") {
             weight_source.path = resume_path;

@@ -12,6 +12,7 @@
 #include <common/config/ai_config.h>
 #include <segmentation/sg_preprocessor.h>
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -1429,6 +1430,23 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     jocelin::training::TrainingRequest request;
     request.config = backend;
     request.samples = std::move(samples);
+    if (weight_source.mode == jocelin::config::WeightMode::DefaultPretrained && weight_source.path.empty()) {
+        const QString task_name = config.task == "cls" ? QStringLiteral("cl") : QString::fromStdString(config.task);
+        QString capacity;
+        switch (backend.model_scale) {
+        case jocelin::config::ModelScale::N: capacity = "nano"; break;
+        case jocelin::config::ModelScale::S: capacity = "small"; break;
+        case jocelin::config::ModelScale::M: capacity = "medium"; break;
+        case jocelin::config::ModelScale::L: capacity = "large"; break;
+        case jocelin::config::ModelScale::X: capacity = "xlarge"; break;
+        }
+        const QString relative = QStringLiteral("pretrained_model/%1/%1_%2_%3_net.pt")
+            .arg(task_name, capacity).arg(backend.model_index, 2, 10, QChar('0'));
+        const QFileInfo file(QDir(QCoreApplication::applicationDirPath()), relative);
+        if (file.isFile()) {
+            weight_source.path = file.absoluteFilePath().toStdString();
+        }
+    }
     request.weight_source = std::move(weight_source);
     return request;
 }

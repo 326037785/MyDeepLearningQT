@@ -217,6 +217,19 @@ summary row. Training keeps its existing `runs/<run_id>/training.log`; the
 training page's View training log button opens that file. Progress, curves and
 business results remain in their workspaces.
 
+## Default training weights
+
+Studio looks for `pretrained_model/<task>/<task>_<capacity>_<index>_net.pt` beside
+`DeepLearningStudio.exe`. The build copies the project's `pretrained_model` directory
+alongside `platforms`. Keep these local files with the deployment when distributing it.
+Removing a source file does not delete a previously deployed copy.
+
+Use `sg`, `od` or `cl` (Core `cls`) for the task, a capacity such as `medium`, and
+a two-digit index. For example, `sg/sg_medium_01_net.pt` contains a PyTorch tensor
+dictionary keyed by Core parameter and buffer names. New training loads matching
+names and shapes, including class outputs. Missing or incompatible tensors keep
+their initial values. An absent file or zero matches keeps constructor initialization. Explicit inheritance, transfer and resume use the selected source.
+
 ## Runtime dependencies
 
 - Core's exported targets select the matching LibTorch, OpenCV, ONNX Runtime and

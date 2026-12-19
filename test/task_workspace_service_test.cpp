@@ -207,6 +207,20 @@ int main(int argc, char** argv) try {
         request.config.augment.rotation_ranges.front().high != 20.0 ||
         request.config.num_classes != 3)
         return 13;
+    const QFileInfo default_file(QDir(QCoreApplication::applicationDirPath()),
+                                 "pretrained_model/sg/sg_small_00_net.pt");
+    const std::string expected_path = default_file.isFile() ? default_file.absoluteFilePath().toStdString() : std::string{};
+    if (request.weight_source.mode != jocelin::config::WeightMode::DefaultPretrained ||
+        request.weight_source.path != expected_path) {
+        throw std::runtime_error("SG default weights must follow the selected model slot");
+    }
+    const auto inherited_request = service.build_training_request(
+        jocelin::config::cpu_device(),
+        {jocelin::config::WeightMode::Inheritance, "explicit-parent.pt"});
+    if (inherited_request.weight_source.mode != jocelin::config::WeightMode::Inheritance ||
+        inherited_request.weight_source.path != "explicit-parent.pt") {
+        throw std::runtime_error("default weights replaced an explicit inheritance source");
+    }
     const auto transfer_request = service.build_training_request(
         jocelin::config::cpu_device(),
         {jocelin::config::WeightMode::Transfer, "parent-model.pt"});
