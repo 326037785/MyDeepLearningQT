@@ -35,6 +35,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <common/config/augment_catalog.h>
 
 #include <iostream>
 #include <stdexcept>
@@ -149,16 +150,19 @@ int main(int argc, char** argv) try {
             for (int row = 0; row < operators->topLevelItemCount(); ++row) {
                 QTreeWidgetItem* item = operators->topLevelItem(row);
                 const QString id = item->data(0, Qt::UserRole).toString();
-                ids.push_back(id);
+                if (!id.isEmpty()) { ids.push_back(id); }
                 if (id == "flip_horizontal") {
                     flip = item;
                 }
             }
             ids.sort();
-            const QStringList expected{"brightness", "contrast", "crop", "flip_horizontal",
-                "flip_vertical", "gaussian_noise", "scale", "translate"};
+            QStringList expected;
+            for (const auto& op : jocelin::config::AugmentCatalog::describe(jocelin::config::ToolType::Od)) {
+                expected.push_back(QString::fromStdString(op.id));
+            }
+            expected.sort();
             if (ids != expected || !flip) {
-                dialog_error = "OD augmentation did not list its eight operators";
+                dialog_error = "OD augmentation did not list the configured operators";
                 augmentation->reject();
                 return;
             }

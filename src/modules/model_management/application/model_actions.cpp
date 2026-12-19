@@ -672,12 +672,12 @@ void ModelActions::delete_models(int node_id, const QStringList& model_ids, cons
     }
 
     const QString prompt = !valid_weights.empty()
-        ? tr("Permanently delete %1 selected weight branch(es)?\n\n%2\n\nTheir assets and inference results will be deleted. Model rows and other branches will be retained.")
+        ? tr("Permanently delete %1 selected weight branch(es)?\n\n%2\n\nTheir assets and inference results will be deleted. Deleting the last weight also deletes its model and all associated assets.")
             .arg(valid_weights.size()).arg(weight_names.join("\n"))
         : weight_id.isEmpty()
         ? tr("Permanently delete %1 selected model(s)?\n\n%2\n\nTheir model assets and all associated inference results will be deleted.")
             .arg(valid_model_ids.size()).arg(model_names.join("\n"))
-        : tr("Permanently delete weight %1 from %2?\n\nOnly this weight's assets and inference results will be deleted.")
+        : tr("Permanently delete weight %1 from %2?\n\nThis deletes the weight and its inference results. Deleting the last weight also deletes the model and all associated assets.")
             .arg(weight_id, model_names.join("\n"));
     if (QMessageBox::question(
             dialog_parent_, !valid_weights.empty() || !weight_id.isEmpty() ? tr("Delete Weight") : tr("Delete Model"),

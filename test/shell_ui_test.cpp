@@ -1,4 +1,7 @@
 #include "app/main_window.h"
+#include "modules/task/ui/pages/augmentation_dialog.h"
+#include <QDoubleSpinBox>
+#include <QTreeWidget>
 #include "modules/project/application/project_manager.h"
 #include "modules/project/ui/project_module.h"
 #include "modules/project/ui/dialogs/new_project_dialog.h"
@@ -42,6 +45,42 @@ namespace {
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+void check_augmentation_preview() {
+    jocelin::config::Augment settings;
+    settings.rotation_ranges = {{-30, -10}, {10, 30}};
+    studio::AugmentationDialog dialog(jocelin::config::ToolType::Sg, settings);
+    dialog.show();
+    auto* source = dialog.findChild<QComboBox*>("augmentationImageSource");
+    auto* tree = dialog.findChild<QTreeWidget*>("augmentationOperatorCatalog");
+    auto* canvas = dialog.findChild<QWidget*>("augmentationCanvas");
+    require(source && tree && canvas, "augmentation preview is missing");
+    require(QTest::qWaitFor([source] { return source->isEnabled(); }, 5000),
+            "built-in preview failed to load");
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        auto* item = tree->topLevelItem(i);
+        const QString id = item->data(0, Qt::UserRole).toString();
+        if (id.isEmpty()) { continue; }
+        tree->setCurrentItem(item);
+        QTest::qWait(25);
+        require(item->checkState(0) == Qt::Unchecked, "preview enabled an operator");
+        if (id == "rotate") {
+            auto* editor = tree->itemWidget(item->child(0), 0);
+            require(editor && editor->isVisible(), "rotation controls did not expand");
+            const auto boxes = editor->findChildren<QDoubleSpinBox*>("rotation_ranges");
+            require(boxes.size() == 4, "multi-interval editor lost an endpoint");
+            boxes.back()->setValue(25);
+            const QImage before = canvas->grab().toImage();
+            boxes.back()->setValue(40);
+            require(canvas->grab().toImage() != before && dialog.value().rotation_ranges[1].high == 40 &&
+                    dialog.value().rotation_ranges[0].high == -10, "range preview did not follow its endpoint");
+            QTest::mouseClick(canvas, Qt::LeftButton, {}, QPoint(canvas->width() / 4, canvas->height() / 2));
+            require(dialog.value().rotation_ranges[1].high == 40, "image comparison altered the draft");
+        }
+    }
+    dialog.reject();
+    require(settings.rotation_ranges[1].high == 30, "cancel modified the original configuration");
 }
 
 void change_language(studio::MainWindow& window, const char* language) {
@@ -271,6 +310,7 @@ int main(int argc, char** argv) try {
         window.resize(1280, 800);
         window.show();
         app.processEvents();
+        check_augmentation_preview();
         require(!window.windowIcon().pixmap(32, 32).isNull(), "window icon cannot be rendered");
         auto* activity = window.findChild<QAction*>("activityLogAction");
         auto* activity_dialog = window.findChild<QDialog*>("activityLogDialog");

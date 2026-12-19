@@ -109,6 +109,7 @@ private:
     QLabel* state_ = nullptr;
     QLabel* epoch_ = nullptr;
     QLabel* loss_ = nullptr;
+    QLabel* validation_loss_ = nullptr;
     QLabel* metric_ = nullptr;
     QProgressBar* progress_ = nullptr;
     LossChart* chart_ = nullptr;

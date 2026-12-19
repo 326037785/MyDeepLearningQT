@@ -94,8 +94,7 @@ struct Source {
     NormalizedHeight height;
 };
 
-Source decode(const QString& path) {
-    const QSize limit(2048, 2048);
+Source decode(const QString& path, QSize limit = QSize(2048, 2048)) {
     const std::string file = path.toStdString();
     if (!jocelin::processor::is_height_tiff_path(file)) {
         return {read_image(path, limit), {}};
@@ -120,6 +119,22 @@ Source decode(const QString& path) {
         return {};
     }
 }
+}
+
+QFuture<QImage> load_preview_image(const QString& path, QSize limit) {
+    return QtConcurrent::run(preview_pool(), [path, limit] {
+        try {
+            const Source source = decode(path, limit);
+            if (!source.image.isNull() || source.height.values.empty()) {
+                return source.image;
+            }
+            cv::Mat gray;
+            source.height.values.convertTo(gray, CV_8U, 255);
+            return QImage(gray.data, gray.cols, gray.rows, int(gray.step), QImage::Format_Grayscale8).copy();
+        } catch (const std::exception&) {
+            return QImage{};
+        }
+    });
 }
 
 void install_thumbnails(QAbstractItemView* view, int column, int path_role) {

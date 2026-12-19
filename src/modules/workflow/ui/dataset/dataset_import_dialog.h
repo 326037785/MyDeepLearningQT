@@ -16,7 +16,7 @@ namespace studio {
 class ImagePreview;
 
 class DatasetItemModel;
-class HeightColorRangeSlider;
+class RangeSlider;
 
 class DatasetImportDialog final : public QDialog {
 public:
@@ -43,7 +43,7 @@ private:
     QLabel* preview_ = nullptr;
     QLabel* detail_ = nullptr;
     QToolButton* pseudocolor_ = nullptr;
-    HeightColorRangeSlider* color_range_ = nullptr;
+    RangeSlider* color_range_ = nullptr;
     ImagePreview* display_ = nullptr;
     QList<QWidget*> import_controls_;
     bool importing_ = false;

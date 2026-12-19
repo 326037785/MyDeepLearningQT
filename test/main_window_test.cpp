@@ -1434,14 +1434,14 @@ int main(int argc, char** argv) try {
         peer_model->weights.front().id != "onnx_fp32" || QDir(independent_inference).exists()) {
         throw std::runtime_error("confirmed missing training weight cleanup lost another branch or retained inference");
     }
-    // The normal Qt single-weight command also persists a valid empty model row.
+    // Removing the last weight must remove its model after reopening.
     confirm_model_change.start(10);
     import_workspace->delete_model_weight_requested(independent_node_id, "model_1", "onnx_fp32");
     confirm_model_change.stop();
     managed.open_project(import_project.project_file());
-    if (!std::get<studio::TaskNodeConfig>(managed.active_workflow().document.graph.node(independent_node_id).config)
-        .model_list.find("model_1")->weights.empty()) {
-        throw std::runtime_error("Qt weight deletion did not persist an empty model row");
+    if (std::get<studio::TaskNodeConfig>(managed.active_workflow().document.graph.node(independent_node_id).config)
+        .model_list.find("model_1") != nullptr) {
+        throw std::runtime_error("Qt retained a model after deleting its last weight");
     }
 
     const int next_node_before_clear = scene->model()->next_node_id();

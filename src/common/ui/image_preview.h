@@ -1,6 +1,7 @@
 #pragma once
 #include "common/processor/height_image.h"
 #include <QImage>
+#include <QFuture>
 #include <QObject>
 #include <QTimer>
 #include <functional>
@@ -10,6 +11,7 @@ class QLabel;
 class QAbstractItemView;
 
 namespace studio {
+QFuture<QImage> load_preview_image(const QString& path, QSize limit);
 void install_thumbnails(QAbstractItemView* view, int column, int path_role);
 
 class ImagePreview final : public QObject {

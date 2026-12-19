@@ -87,6 +87,9 @@ int main(int argc, char** argv) {
     task.training.augment.enable.crop = true;
     task.training.augment.enable.translate = true;
     task.training.augment.enable.brightness = true;
+    task.training.augment.enable.gamma = true;
+    task.training.augment.gamma_ranges = {{0.4, 0.6}, {1.35, 1.6}};
+    task.training.augment.blur_sigma = 2.5f;
     task.training.augment.scale_ranges = {{0.75, 1.25}, {1.5, 2.0}};
     task.training.augment.crop_ratio = 0.22f;
     task.training.augment.translate_ratio = 0.18f;
@@ -202,6 +205,10 @@ int main(int argc, char** argv) {
         !decoded_task.training.augment.enable.crop ||
         !decoded_task.training.augment.enable.translate ||
         !decoded_task.training.augment.enable.brightness ||
+        !decoded_task.training.augment.enable.gamma ||
+        decoded_task.training.augment.gamma_ranges.size() != 2 ||
+        decoded_task.training.augment.gamma_ranges.back().low != 1.35 ||
+        decoded_task.training.augment.blur_sigma != 2.5f ||
         decoded_task.training.augment.scale_ranges.size() != 2 ||
         decoded_task.training.augment.scale_ranges[1].low != 1.5 ||
         std::abs(decoded_task.training.augment.crop_ratio - 0.22f) > 1e-6f ||
@@ -668,6 +675,21 @@ int main(int argc, char** argv) {
     auto invalid_task_config = invalid_task_node.value("config").toObject();
     auto invalid_training = invalid_task_config.value("training").toObject();
     auto invalid_augmentation = invalid_training.value("augment").toObject();
+    QJsonObject old_switches = invalid_augmentation.value("enable").toObject();
+    old_switches.remove("gamma");
+    invalid_augmentation["enable"] = old_switches;
+    invalid_augmentation.remove("gamma_ranges");
+    invalid_augmentation.remove("blur_sigma");
+    invalid_training["augment"] = invalid_augmentation;
+    invalid_task_config["training"] = invalid_training;
+    invalid_task_node["config"] = invalid_task_config;
+    invalid_nodes[1] = invalid_task_node;
+    invalid_augment["nodes"] = invalid_nodes;
+    const auto old_project = studio::parse_workflow(QJsonDocument(invalid_augment).toJson(), assets.path());
+    const auto& old = std::get<studio::TaskNodeConfig>(old_project.graph.node(node_id).config).training.augment;
+    if (old.enable.gamma || !old.enable.brightness || old.blur_sigma != 1.5f || old.scale_ranges.size() != 2) {
+        return 78;
+    }
     invalid_augmentation["brightness_delta"] = 1000.0;
     invalid_training["augment"] = invalid_augmentation;
     invalid_task_config["training"] = invalid_training;

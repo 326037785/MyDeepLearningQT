@@ -55,11 +55,10 @@ YOLO26n. Select the corresponding weight branch in ModelList to run inference.
 YOLO26n uses the one-to-one Top-K output and its results show the
 effective confidence threshold and detection limit.
 
-Configure OD training augmentation under **Train → Advanced → Data augmentation**.
-Core provides brightness, contrast, Gaussian noise, horizontal and vertical
-flip, scale, random crop and translation. The probability applies per training
-image, with at most one operator per sample. The project saves these settings,
-and validation and inference use deterministic preprocessing.
+Open **Training → Data augmentation** to configure the global probability and
+enabled operators. Select a row to preview its effect on the built-in image or
+one bound sample. Drag the divider to compare the images. Each training sample
+uses at most one operator. Validation and inference keep deterministic preprocessing.
 
 SG and OD compose one Classes panel for add/rename/delete interactions. SG keeps
 pixel, lock and ordering behavior in its own adapter; OD keeps box edits in its

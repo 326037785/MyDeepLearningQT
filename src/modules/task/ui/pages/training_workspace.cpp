@@ -34,6 +34,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QToolTip>
 #include <QPainter>
 #include <QPainterPath>
 #include <QProgressBar>
@@ -60,12 +62,14 @@ using task_page::set_runtime_state;
 class LossChart final : public QWidget {
 public:
     explicit LossChart(QWidget* parent = nullptr) : QWidget(parent) {
+        setMouseTracking(true);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
 
     void reset(const jocelin::model::ModelEntry* model = nullptr,
                int through_epoch = std::numeric_limits<int>::max()) {
         points_.clear();
+        cursor_ = 0;
         if (model && !model->asset_directory.empty()) {
             QFile file(QDir(QString::fromStdString(model->asset_directory)).filePath(
                 QString::fromLatin1(jocelin::training::training_history_filename)));
@@ -121,114 +125,174 @@ public:
         }
     }
 
+    const TrainingProgress* latest() const {
+        return points_.empty() ? nullptr : &points_.back();
+    }
+
 protected:
+    void mouseMoveEvent(QMouseEvent* event) override {
+        if (points_.empty() || width() <= 88) { return; }
+        const double epoch = 1 + (event->x() - 68.) / (width() - 88) * (points_.back().epoch - 1);
+        auto it = std::lower_bound(points_.begin(), points_.end(), epoch,
+            [](const TrainingProgress& p, double e) { return p.epoch < e; });
+        if (it == points_.end() || (it != points_.begin() && epoch - (it - 1)->epoch < it->epoch - epoch)) {
+            --it;
+        }
+        cursor_ = it->epoch;
+        const auto& result = it->result;
+        QString text = tr("Epoch %1\nTrain loss   %2").arg(cursor_).arg(result.loss, 0, 'g', 6);
+        if (result.validation_loss) {
+            text += tr("\nVal loss   %1").arg(*result.validation_loss, 0, 'g', 6);
+        }
+        if (result.validation_metric) {
+            text += tr("\nVal %1   %2").arg(QString::fromStdString(result.validation_metric_name))
+                .arg(*result.validation_metric, 0, 'g', 6);
+        }
+        QToolTip::showText(event->globalPos(), text, this);
+        update();
+    }
+
+    void leaveEvent(QEvent*) override {
+        cursor_ = 0;
+        QToolTip::hideText();
+        update();
+    }
+
+    void mousePressEvent(QMouseEvent* e) override {
+        if (train_key_.contains(e->pos())) { train_visible_ = !train_visible_; }
+        if (val_key_.contains(e->pos())) { val_visible_ = !val_visible_; }
+        update();
+    }
+
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.fillRect(rect(), QColor("#F8FAFA"));
-        const QRectF plot = rect().adjusted(52, 34, -52, -47);
-        painter.setPen(QColor("#173F46"));
-        QFont title_font = painter.font();
-        title_font.setBold(true);
-        painter.setFont(title_font);
-        painter.drawText(QRectF(12, 5, width() - 24, 18), Qt::AlignLeft,
-                         tr("Training trend"));
-        painter.setFont(font());
-        painter.setPen(QPen(QColor("#D7E0E0"), 1));
-        painter.drawRect(plot);
-        for (int line = 1; line < 4; ++line) {
-            const qreal y = plot.top() + plot.height() * line / 4.0;
-            painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
-        }
-        if (points_.empty()) {
-            painter.setPen(QColor("#718386"));
-            painter.drawText(plot, Qt::AlignCenter, tr("No training history"));
-            return;
-        }
-
-        double minimum_loss = points_.front().result.loss;
-        double maximum_loss = minimum_loss;
-        for (const TrainingProgress& point : points_) {
-            const double validation_loss = point.result.validation_loss.value_or(point.result.loss);
-            minimum_loss = std::min({minimum_loss, point.result.loss, validation_loss});
-            maximum_loss = std::max({maximum_loss, point.result.loss, validation_loss});
-        }
-        if (maximum_loss - minimum_loss < 1e-12) {
-            const double pad = std::max(1e-6, std::abs(maximum_loss) * 0.1);
-            minimum_loss -= pad;
-            maximum_loss += pad;
-        }
-        const jocelin::geo::Interval loss_range{minimum_loss, maximum_loss};
-        const jocelin::geo::Interval metric_range{0.0, 1.0};
-        const int first_epoch = points_.front().epoch;
-        const int last_epoch = points_.back().epoch;
-        const QColor loss_color("#27879B");
-        const QColor metric_color("#A74720");
-        const auto draw_series = [&](const auto& value_at,
-                                     const jocelin::geo::Interval& range,
-                                     const QPen& pen) {
-            const double span = std::max(1e-12, range.high - range.low);
-            QPainterPath path;
-            QPolygonF samples;
-            int previous_epoch = 0;
-            for (const TrainingProgress& point : points_) {
-                const std::optional<double> value = value_at(point);
-                if (!value || !std::isfinite(*value)) {
-                    continue;
-                }
-                const qreal x = first_epoch == last_epoch
-                    ? plot.center().x()
-                    : plot.left() + plot.width() * (point.epoch - first_epoch) / (last_epoch - first_epoch);
-                const qreal normalized = std::clamp(
-                    (*value - range.low) / span, 0.0, 1.0);
-                const QPointF sample(x, plot.bottom() - plot.height() * normalized);
-                if (previous_epoch != 0 && point.epoch - previous_epoch == 1) {
-                    path.lineTo(sample);
-                } else {
-                    path.moveTo(sample);
-                }
-                samples.append(sample);
-                previous_epoch = point.epoch;
-            }
-            painter.setPen(pen);
-            painter.drawPath(path);
-            painter.drawPoints(samples);
+        painter.fillRect(rect(), QColor("#F3F6F8"));
+        if (width() <= 100) { return; }
+        const QColor train("#3978C5"), val("#CE7724"), metric("#008F78"), ink("#253948");
+        const int last = points_.empty() ? 1 : points_.back().epoch;
+        const int span = qMax(1, last - 1);
+        const auto x = [&](int epoch) { return 68. + (width() - 88.) * (epoch - 1) / span; };
+        double low = std::numeric_limits<double>::max(), high = std::numeric_limits<double>::lowest();
+        const auto include = [&](double value) {
+            low = std::min(low, value);
+            high = std::max(high, value);
         };
-
-        draw_series([](const auto& point) { return point.result.loss; }, loss_range, QPen(loss_color, 2));
-        draw_series([](const auto& point) { return point.result.validation_loss; }, loss_range, QPen(loss_color, 2, Qt::DashLine));
-        draw_series([](const auto& point) { return point.result.validation_metric; },
-                    metric_range, QPen(metric_color, 2, Qt::DashLine));
-
-        painter.setPen(QColor("#718386"));
-        painter.drawText(QRectF(4, plot.top() - 7, 44, 16), Qt::AlignRight,
-                         QString::number(loss_range.high, 'g', 4));
-        painter.drawText(QRectF(4, plot.bottom() - 8, 44, 16), Qt::AlignRight,
-                         QString::number(loss_range.low, 'g', 4));
-        painter.drawText(QRectF(plot.right() + 5, plot.top() - 7, 44, 16), Qt::AlignLeft,
-                         QString::number(metric_range.high, 'g', 4));
-        painter.drawText(QRectF(plot.right() + 5, plot.bottom() - 8, 44, 16), Qt::AlignLeft,
-                         QString::number(metric_range.low, 'g', 4));
-        const QRectF epoch_labels(plot.left(), plot.bottom() + 3, plot.width(), 16);
-        painter.drawText(epoch_labels, first_epoch == last_epoch ? Qt::AlignHCenter : Qt::AlignLeft,
-                         QString::number(first_epoch));
-        if (first_epoch != last_epoch) {
-            painter.drawText(epoch_labels, Qt::AlignRight, QString::number(last_epoch));
+        QString name;
+        bool has_metric = false;
+        for (const auto& pt : points_) {
+            if (train_visible_) { include(pt.result.loss); }
+            if (val_visible_ && pt.result.validation_loss) { include(*pt.result.validation_loss); }
+            if (pt.result.validation_metric) {
+                has_metric = true;
+                name = QString::fromStdString(pt.result.validation_metric_name);
+            }
         }
-        painter.drawText(QRectF(plot.left(), plot.bottom() + 21, plot.width(), 18), Qt::AlignCenter,
-                         tr("Epoch · Train (solid) · Validation (dashed)"));
-        painter.setPen(loss_color);
-        painter.drawText(QRectF(plot.left(), 21, plot.width(), 16), Qt::AlignLeft, tr("Loss"));
-        painter.setPen(metric_color);
-        painter.drawText(QRectF(plot.left(), 21, plot.width(), 16), Qt::AlignRight,
-                         QString::fromStdString(points_.back().result.validation_metric_name));
+        if (low > high) { low = 0; high = 1; }
+        const double pad = qMax((high - low) * .06, qMax(1e-6, std::abs(high) * .01));
+        low = low >= 0 ? qMax(0., low - pad) : low - pad;
+        high += pad;
+        const auto tick_step = [](double target) {
+            const double unit = std::pow(10., std::floor(std::log10(target)));
+            const double fraction = target / unit;
+            return unit * (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10);
+        };
+        const int gap = height() >= 600 ? 18 : 12;
+        const int first_height = has_metric ? qRound((height() - gap) * .53) : height();
+        const QRectF first(0, 0, width(), first_height);
+        const QRectF second(0, first_height + gap, width(), height() - first_height - gap);
+        const int top = height() < 350 ? 36 : 48;
+        const int foot = height() < 350 ? 25 : 32;
+        const QRectF upper = first.adjusted(68, top, -20, -foot);
+        const QRectF lower = second.adjusted(68, top, -20, -foot);
+        const double step = tick_step((high - low) / qBound(2, int(upper.height() / 52), 7));
+        low = std::floor(low / step) * step;
+        high = std::ceil(high / step) * step;
+        const int epoch_step = int(tick_step(qMax(1., double(span) / qBound(1, int(upper.width() / 76), 12))));
+        const auto axes = [&](QRectF frame, QRectF plot, const QString& title, double min, double max, int ticks) {
+            painter.setBrush(Qt::white);
+            painter.setPen(QColor("#DCE4E9"));
+            painter.drawRoundedRect(frame.adjusted(.5, .5, -.5, -.5), 6, 6);
+            painter.setBrush(Qt::NoBrush);
+            QFont heading = font();
+            heading.setPixelSize(14);
+            heading.setWeight(QFont::DemiBold);
+            painter.setFont(heading);
+            painter.setPen(ink);
+            painter.drawText(QRectF(16, frame.top() + (top - 28) / 2, width() - 32, 24),
+                             Qt::AlignVCenter | Qt::AlignLeft, title);
+            painter.setFont(font());
+            const auto draw_epoch = [&](int epoch) {
+                painter.setPen(QColor("#607584"));
+                const double center = qMin(x(epoch), width() - 27.);
+                painter.drawText(QRectF(center - 27, plot.bottom() + 3, 54, 20),
+                                 Qt::AlignCenter, QString::number(epoch));
+            };
+            painter.drawText(QRectF(4, plot.bottom() + 3, 46, 20), Qt::AlignCenter, tr("Epoch"));
+            draw_epoch(1);
+            for (int epoch = epoch_step; epoch < last; epoch += epoch_step) {
+                if (x(epoch) - x(1) >= 50 && x(last) - x(epoch) >= 56) { draw_epoch(epoch); }
+            }
+            if (last > 1) { draw_epoch(last); }
+            for (int i = 0; i <= ticks; ++i) {
+                const double t = double(i) / ticks;
+                const double y = plot.bottom() - plot.height() * t;
+                painter.setPen(QColor("#E6EBEF"));
+                painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
+                painter.setPen(QColor("#5C7180"));
+                painter.drawText(QRectF(0, y - 10, 60, 20), Qt::AlignRight | Qt::AlignVCenter,
+                                 QString::number(min + (max - min) * t, 'g', 3));
+            }
+            if (cursor_ > 0) {
+                painter.setPen(QPen(QColor("#8697A5"), 1, Qt::DashLine));
+                painter.drawLine(QPointF(x(cursor_), plot.top()), QPointF(x(cursor_), plot.bottom()));
+            }
+        };
+        axes(first, upper, tr("Loss"), low, high, qMax(1, qRound((high - low) / step)));
+        if (has_metric) { axes(second, lower, tr("Validation %1").arg(name), 0, 1, lower.height() < 90 ? 2 : 4); }
+        const auto key = [&](const QRect& box, const QString& title, QColor color, bool visible) {
+            painter.setPen(QPen(visible ? color : QColor("#BAC6CF"), 2));
+            painter.drawLine(box.left(), box.center().y(), box.left() + 15, box.center().y());
+            painter.drawText(box.adjusted(20, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, title);
+        };
+        train_key_ = QRect(width() - 198, (top - 28) / 2, 76, 24);
+        val_key_ = QRect(width() - 116, (top - 28) / 2, 110, 24);
+        key(train_key_, tr("Train"), train, train_visible_);
+        key(val_key_, tr("Validation"), val, val_visible_);
+        const auto series = [&](QRectF plot, double min, double max, QColor color, auto read) {
+            painter.setPen(QPen(color, 1.8, Qt::SolidLine, Qt::RoundCap));
+            QPolygonF line;
+            const auto flush = [&] {
+                if (line.size() == 1) { painter.drawPoint(line.first()); }
+                else if (!line.isEmpty()) { painter.drawPolyline(line); }
+                line.clear();
+            };
+            for (const auto& pt : points_) {
+                const std::optional<double> v = read(pt.result);
+                if (!v || !std::isfinite(*v)) { flush(); continue; }
+                line.append(QPointF(x(pt.epoch), plot.bottom() - plot.height() * (*v - min) / (max - min)));
+            }
+            flush();
+        };
+        if (train_visible_) { series(upper, low, high, train, [](const auto& r) { return r.loss; }); }
+        if (val_visible_) { series(upper, low, high, val, [](const auto& r) { return r.validation_loss; }); }
+        if (has_metric) { series(lower, 0, 1, metric, [](const auto& r) { return r.validation_metric; }); }
     }
 
 private:
+    int cursor_ = 0;
+    QRect train_key_, val_key_;
+    bool train_visible_ = true, val_visible_ = true;
     std::vector<TrainingProgress> points_;
 };
 
 namespace {
+
+QString reading(const QString& caption, const QString& number = QStringLiteral("—")) {
+    return QStringLiteral("<span style='font-size:12px;color:#5B7080;font-weight:400'>%1</span>"
+                          "<br><span style='font-size:19px;color:#193641;font-weight:600'>%2</span>")
+        .arg(caption.toHtmlEscaped(), number.toHtmlEscaped());
+}
 
 class CompactDoubleSpinBox final : public QDoubleSpinBox {
 public:
@@ -298,7 +362,11 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     auto* split = new CollapsibleSplitter(Qt::Horizontal, this);
     workspace_splitter_ = split;
     split->setObjectName("trainingWorkspaceSplitter");
-    workspace_scroll_ = new QScrollArea(split);
+    auto* inspector = new QWidget(split);
+    auto* inspector_layout = new QVBoxLayout(inspector);
+    inspector_layout->setContentsMargins(8, 8, 8, 8);
+    workspace_scroll_ = new QScrollArea(inspector);
+    inspector_layout->addWidget(workspace_scroll_, 1);
     workspace_scroll_->setObjectName("trainingSettingsScrollArea");
     workspace_scroll_->setWidgetResizable(true);
     workspace_scroll_->setFrameShape(QFrame::NoFrame);
@@ -311,7 +379,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     workspace_scroll_->setWidget(settings);
     auto* settings_layout = new QVBoxLayout(settings);
     settings_layout->setContentsMargins(0, 0, ThemeTokens::Space2, 0);
-    settings_layout->setSpacing(ThemeTokens::Space1);
+    settings_layout->setSpacing(8);
 
     const auto field_label = [](const QString& text, QWidget* parent) {
         auto* label = new QLabel(text, parent);
@@ -324,8 +392,8 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
         control->setMaximumHeight(inspector_control_height);
     };
 
-    auto* configuration_heading = new QLabel(tr("CONFIGURATION"), settings);
-    configuration_heading->setProperty("eyebrow", true);
+    auto* configuration_heading = new QLabel(tr("Training setup"), settings);
+    configuration_heading->setProperty("sectionTitle", true);
     settings_layout->addWidget(configuration_heading);
 
     auto* model_section = new QFrame(settings);
@@ -358,7 +426,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     run_grid->setContentsMargins(ThemeTokens::Space2, ThemeTokens::Space1,
                                  ThemeTokens::Space2, ThemeTokens::Space1);
     run_grid->setHorizontalSpacing(ThemeTokens::Space2);
-    run_grid->setVerticalSpacing(ThemeTokens::Space1);
+    run_grid->setVerticalSpacing(6);
     auto* image_size = new QWidget(run_section);
     image_size_ = image_size;
     image_size_->setObjectName("trainingImageSizeRow");
@@ -488,9 +556,14 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     run_grid->addWidget(batch_size_, 3, 0);
     run_grid->addWidget(epochs_, 3, 1);
     run_grid->addWidget(field_label(tr("Learning rate"), run_section), 4, 0);
-    run_grid->addWidget(learning_rate_, 5, 0);
+    run_grid->addWidget(learning_rate_, 5, 0, 1, 2);
     run_grid->setColumnStretch(0, 1);
     run_grid->setColumnStretch(1, 1);
+    run_grid->addWidget(field_label(tr("Data augmentation"), run_section), 6, 0, 1, 2);
+    augmentation_button_ = new QPushButton(tr("Off"), run_section);
+    augmentation_button_->setObjectName("trainingAugmentationButton");
+    compact_control(augmentation_button_);
+    run_grid->addWidget(augmentation_button_, 7, 0, 1, 2);
     settings_layout->addWidget(run_section);
 
     advanced_toggle_ = new QPushButton(settings);
@@ -540,10 +613,6 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     advanced_form->addRow(tr("Weight decay"), weight_decay_);
     advanced_form->addRow(tr("Optimizer"), optimizer_);
     advanced_form->addRow(tr("Scheduler"), scheduler_);
-    augmentation_button_ = new QPushButton(tr("Configure augmentation…"), advanced_panel_);
-    augmentation_button_->setObjectName("trainingAugmentationButton");
-    compact_control(augmentation_button_);
-    advanced_form->addRow(tr("Data augmentation"), augmentation_button_);
     QLineEdit* output = nullptr;
     auto* output_row = path_editor(
         advanced_panel_, output, "trainingOutputDirectory", "trainingOutputBrowseButton",
@@ -565,15 +634,15 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     start_ = new QPushButton(tr("Start training"), settings);
     start_->setObjectName("trainingStartButton");
     start_->setProperty("primary", true);
-    settings_layout->addWidget(start_);
+    inspector_layout->addWidget(start_);
     settings_layout->addStretch();
 
     auto* monitor = new QFrame(split);
     monitor->setObjectName("embeddedTrainingMonitor");
     monitor->setProperty("sectionPanel", true);
     auto* monitor_layout = new QVBoxLayout(monitor);
-    monitor_layout->setContentsMargins(ThemeTokens::Space2, ThemeTokens::Space2,
-                                       ThemeTokens::Space2, ThemeTokens::Space2);
+    monitor_layout->setContentsMargins(12, 10, 12, 8);
+    monitor_layout->setSpacing(8);
     auto* monitor_header = new QHBoxLayout;
     monitor_header->addWidget(title_label(tr("Training monitor"), monitor));
     state_ = new QLabel(tr("Idle"), monitor);
@@ -605,22 +674,29 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     monitor_header->addWidget(resume_);
     monitor_layout->addLayout(monitor_header);
     auto* runtime_metrics = new QHBoxLayout;
-    epoch_ = new QLabel(tr("Epoch —"), monitor);
-    loss_ = new QLabel(tr("Loss —"), monitor);
-    metric_ = new QLabel(tr("Metric —"), monitor);
-    for (auto* value : {epoch_, loss_, metric_}) value->setProperty("runtimeMetric", true);
-    runtime_metrics->addWidget(epoch_);
-    runtime_metrics->addWidget(loss_);
-    runtime_metrics->addWidget(metric_);
-    runtime_metrics->addStretch();
+    runtime_metrics->setContentsMargins(6, 4, 6, 4);
+    runtime_metrics->setSpacing(12);
+    epoch_ = new QLabel(reading(tr("Epoch")), monitor);
+    loss_ = new QLabel(reading(tr("Train loss")), monitor);
+    metric_ = new QLabel(reading(tr("Metric")), monitor);
+    validation_loss_ = new QLabel(reading(tr("Val loss")), monitor);
+    for (auto* value : {epoch_, loss_, validation_loss_, metric_}) {
+        value->setProperty("runtimeMetric", true);
+    }
+    runtime_metrics->addWidget(epoch_, 1);
+    runtime_metrics->addWidget(loss_, 1);
+    runtime_metrics->addWidget(validation_loss_, 1);
+    runtime_metrics->addWidget(metric_, 1);
     monitor_layout->addLayout(runtime_metrics);
     progress_ = new QProgressBar(monitor);
     progress_->setObjectName("trainingProgress");
     progress_->setRange(0, 100);
+    progress_->setTextVisible(false);
+    progress_->setFixedHeight(5);
     monitor_layout->addWidget(progress_);
     chart_ = new LossChart(monitor);
     chart_->setObjectName("embeddedLossChart");
-    chart_->setMinimumHeight(220);
+    chart_->setMinimumHeight(260);
     monitor_layout->addWidget(chart_, 1);
     auto* log_bar = new QHBoxLayout;
     log_bar->addStretch();
@@ -687,9 +763,9 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     models_layout->addWidget(source_status_);
     ResourceMonitorWidget* resources = new ResourceMonitorWidget(models_panel);
     resources->setObjectName("trainingResourceMonitor");
-    models_layout->addWidget(resources, 1);
+    models_layout->addWidget(resources);
 
-    split->addWidget(workspace_scroll_);
+    split->addWidget(inspector);
     split->addWidget(monitor);
     split->addWidget(models_panel);
     split->setStretchFactor(0, 0);
@@ -710,10 +786,13 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     root->addWidget(split, 1);
 
     connect(augmentation_button_, &QPushButton::clicked, this, [this] {
-        if (!service_) return;
+        if (!service_) { return; }
+        const auto& samples = service_->task().dataset_binding.samples;
+        const QString sample = samples.empty() || samples.front().image_paths.empty()
+            ? QString() : QString::fromStdString(samples.front().image_paths.front());
         AugmentationDialog dialog(
             jocelin::config::tool_type_from_string(service_->task().task),
-            service_->task().training.augment, this);
+            service_->task().training.augment, this, sample);
         if (dialog.exec() != QDialog::Accepted) return;
         service_->task().training.augment = dialog.value();
         update_advanced_presentation();
@@ -839,6 +918,12 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
 
 void TrainingWorkspace::update_advanced_presentation() {
     if (!advanced_toggle_ || !optimizer_ || !scheduler_ || !workers_) return;
+    if (service_) {
+        const auto& augment = service_->task().training.augment;
+        const int count = int(jocelin::config::AugmentCatalog::enabled_operator_ids(augment).size());
+        augmentation_button_->setText(count ? tr("%1 enabled · %2%    ›").arg(count).arg(qRound(100 * augment.probability))
+                                            : tr("Configure augmentation…"));
+    }
     auto display_name = [](QString value) {
         if (value.compare("sgd", Qt::CaseInsensitive) == 0) {
             return QStringLiteral("SGD");
@@ -1118,15 +1203,20 @@ void TrainingWorkspace::refresh() {
             : QStringLiteral("idle");
         const int completed_epochs = model ? model->completed_epochs : 0;
         set_runtime_state(state_, status);
-        epoch_->setText(tr("Epoch %1 / %2").arg(completed_epochs).arg(task.training.epochs));
+        epoch_->setText(reading(tr("Epoch"), QStringLiteral("%1 / %2").arg(completed_epochs).arg(task.training.epochs)));
         loss_->setText(model
-            ? tr("Loss %1").arg(model->training_loss, 0, 'g', 5)
-            : tr("Loss —"));
+            ? reading(tr("Train loss"), QString::number(model->training_loss, 'g', 5))
+            : reading(tr("Train loss")));
+        const auto* selected = model_browser_->current_model();
+        const auto* last = chart_->latest();
+        const auto val = model && selected && selected->id == model->id && last && last->epoch == completed_epochs
+            ? last->result.validation_loss : std::nullopt;
+        validation_loss_->setText(val ? reading(tr("Val loss"), QString::number(*val, 'g', 5)) : reading(tr("Val loss")));
         metric_->setText(
             !model || model->metric_name.empty()
-                ? tr("Metric —")
-                : tr("%1 %2").arg(QString::fromStdString(model->metric_name))
-                                 .arg(model->metric, 0, 'g', 5));
+                ? reading(tr("Metric"))
+                : reading(tr("Val %1").arg(QString::fromStdString(model->metric_name)),
+                          QString::number(model->metric, 'g', 5)));
         progress_->setValue(task.training.epochs > 0
             ? qBound(0, completed_epochs * 100 / task.training.epochs, 100) : 0);
     }
@@ -1195,6 +1285,7 @@ void TrainingWorkspace::set_busy(bool busy) {
             static_cast<QWidget*>(epochs_),
             static_cast<QWidget*>(learning_rate_),
             static_cast<QWidget*>(use_gpu_),
+            static_cast<QWidget*>(augmentation_button_),
             static_cast<QWidget*>(advanced_panel_)}) {
         widget->setEnabled(!settings_locked);
     }
@@ -1212,19 +1303,21 @@ void TrainingWorkspace::begin() {
     const int completed_epochs = model ? model->completed_epochs : 0;
     chart_->reset(model, completed_epochs);
     progress_->setValue(qBound(0, completed_epochs * 100 / epochs_->value(), 100));
-    epoch_->setText(tr("Epoch %1 / %2").arg(completed_epochs).arg(epochs_->value()));
-    loss_->setText(tr("Loss —"));
-    metric_->setText(tr("Metric —"));
+    epoch_->setText(reading(tr("Epoch"), QStringLiteral("%1 / %2").arg(completed_epochs).arg(epochs_->value())));
+    loss_->setText(reading(tr("Train loss")));
+    validation_loss_->setText(reading(tr("Val loss")));
+    metric_->setText(reading(tr("Metric")));
     set_runtime_state(state_, QStringLiteral("running"));
 }
 
 void TrainingWorkspace::update_progress(const TrainingProgress& value) {
-    epoch_->setText(tr("Epoch %1 / %2").arg(value.epoch).arg(value.total_epochs));
-    loss_->setText(tr("Loss %1").arg(value.result.loss, 0, 'g', 5));
+    epoch_->setText(reading(tr("Epoch"), QStringLiteral("%1 / %2").arg(value.epoch).arg(value.total_epochs)));
+    loss_->setText(reading(tr("Train loss"), QString::number(value.result.loss, 'g', 5)));
+    validation_loss_->setText(value.result.validation_loss
+        ? reading(tr("Val loss"), QString::number(*value.result.validation_loss, 'g', 5)) : reading(tr("Val loss")));
     const QString metric_value = value.result.validation_metric && std::isfinite(*value.result.validation_metric)
         ? QString::number(*value.result.validation_metric, 'g', 5) : QStringLiteral("—");
-    metric_->setText(tr("%1 %2")
-        .arg(QString::fromStdString(value.result.validation_metric_name), metric_value));
+    metric_->setText(reading(tr("Val %1").arg(QString::fromStdString(value.result.validation_metric_name)), metric_value));
     progress_->setValue(value.total_epochs > 0
         ? qBound(0, value.epoch * 100 / value.total_epochs, 100) : 0);
     chart_->add_point(value);

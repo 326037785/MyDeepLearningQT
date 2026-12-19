@@ -612,8 +612,7 @@ void model_list_ownership_roundtrip(const studio::ProjectModel& prototype) {
     reopened.remove_models(second, {"model_1"}, "onnx_fp16");
     reopened.open_project(project.project_file());
     require(studio::TaskWorkspaceService(reopened.active_workflow().document.graph, second)
-        .find_model("model_1")->weights.empty(), "empty model row did not survive reopen");
-    reopened.remove_models(second, {"model_1"});
+        .find_model("model_1") == nullptr, "model survived deletion of its last weight");
     require(!QDir(QFileInfo(converted_path).absolutePath()).exists() &&
         studio::TaskWorkspaceService(reopened.active_workflow().document.graph, first).find_model("model_3"),
         "model removal did not clean assets in only its owning Node");

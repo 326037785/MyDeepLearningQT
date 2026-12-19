@@ -1,5 +1,6 @@
 <RCC>
   <qresource prefix="/studio">
+    <file>pcb.png</file>
     <file alias="studio.ico">icons/studio.ico</file>
     <file alias="studio.svg">icons/studio.svg</file>
     <file alias="home-vision.svg">home-vision.svg</file>

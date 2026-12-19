@@ -687,6 +687,9 @@ bool TaskWorkspaceService::remove_model_weight(const QString& model_id, const QS
     if (!weight) {
         return false;
     }
+    if (model->weights.size() == 1) {
+        return remove_model(model_id);
+    }
     if (!node_directory_.isEmpty()) {
         const QString branch = QDir(node_directory_).filePath("../" +
             inference_result_directory(node_id_, model_id.toStdString(), weight_id.toStdString()));

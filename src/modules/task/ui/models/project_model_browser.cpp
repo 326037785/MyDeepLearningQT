@@ -32,9 +32,10 @@ ProjectModelBrowser::ProjectModelBrowser(QWidget* parent) : QWidget(parent) {
     root->setSpacing(8);
 
     auto* header = new QHBoxLayout;
-    auto* title = new QLabel(tr("TASK MODELS"), this);
-    title->setProperty("eyebrow", true);
+    auto* title = new QLabel(tr("Task models"), this);
+    title->setProperty("sectionTitle", true);
     header->addWidget(title);
+    header->setSpacing(6);
     header->addStretch();
     details_ = new QToolButton(this);
     details_->setObjectName("projectModelDetailsButton");
@@ -82,10 +83,13 @@ ProjectModelBrowser::ProjectModelBrowser(QWidget* parent) : QWidget(parent) {
     table_->setColumnCount(5);
     table_->setHeaderLabels({tr("Model"), tr("LibTorch"), tr("ONNX"), tr("OpenVINO"), tr("TensorRT")});
     table_->setRootIsDecorated(false);
-    table_->setAlternatingRowColors(true);
+    table_->setUniformRowHeights(false);
     table_->setSelectionMode(QAbstractItemView::SingleSelection);
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    table_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    table_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    table_->header()->setStretchLastSection(false);
+    table_->header()->setMinimumSectionSize(66);
     table_->setMinimumWidth(0);
     table_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     table_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
@@ -336,6 +340,7 @@ void ProjectModelBrowser::set_models(const std::vector<jocelin::model::ModelEntr
         const QString model_id = QString::fromStdString(model.id);
         auto* item = new QTreeWidgetItem(table_);
         item->setText(0, QString::fromStdString(model.name));
+        item->setSizeHint(0, QSize(86, 36));
         item->setData(0, Qt::UserRole, model_id);
         item->setToolTip(0, QString::fromStdString(model.asset_directory));
         set_weight_cell(item, 1, model, jocelin::config::WeightType::LibTorch);
@@ -607,18 +612,23 @@ void ProjectModelBrowser::set_weight_cell(
         }
         branches.push_back(QString::fromStdString(weight->id) + QStringLiteral(" · ") + precision);
     }
-    item->setText(column, precisions.isEmpty() ? QStringLiteral("—") : precisions.join(QStringLiteral(" / ")));
+    item->setTextAlignment(column, Qt::AlignCenter);
     if (!branches.isEmpty()) {
         item->setToolTip(column, branches.join(QStringLiteral("\n")));
     }
     if (weights.empty() || (!weight_branch_selection_changed && !management_actions_enabled_)) {
+        item->setText(column, precisions.isEmpty() ? QStringLiteral("—") : precisions.join(QStringLiteral(" / ")));
+        if (weights.empty()) { item->setForeground(column, QColor("#96A8B2")); }
         return;
     }
     item->setData(column, Qt::UserRole, QString::fromStdString(weights.front()->id));
     QComboBox* branch = nullptr;
-    if (weights.size() == 1) {
-        item->setText(column, precision_label(weights.front()->precision));
-    } else {
+    // An index widget and the underlying item both paint into the same cell.
+    if (weights.size() == 1 && !management_actions_enabled_) {
+        item->setText(column, precisions.front());
+        return;
+    }
+    if (weights.size() > 1) {
         branch = new QComboBox(table_);
         branch->setObjectName("projectModelWeightBranch");
         for (const jocelin::model::ModelWeight* weight : weights) {
@@ -630,31 +640,30 @@ void ProjectModelBrowser::set_weight_cell(
             branch->addItem(precision_label(weight->precision) +
                 (repeated_precision ? QStringLiteral(" · ") + id : QString{}), id);
         }
+        branch->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        branch->setMinimumContentsLength(5);
         branch->setToolTip(branches.join(QStringLiteral("\n")));
     }
     if (management_actions_enabled_) {
         QWidget* cell = new QWidget(table_);
-        cell->setMinimumWidth(0);
-        cell->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        cell->setObjectName("modelWeightCell");
+        cell->setToolTip(item->toolTip(column));
         QHBoxLayout* cell_layout = new QHBoxLayout(cell);
-        cell_layout->setContentsMargins(0, 0, 0, 0);
-        cell_layout->setSpacing(3);
-        cell_layout->setSizeConstraint(QLayout::SetNoConstraint);
+        cell_layout->setContentsMargins(5, 2, 5, 2);
+        cell_layout->setSpacing(4);
+        cell_layout->setAlignment(Qt::AlignCenter);
         QCheckBox* target = new QCheckBox(cell);
         target->setObjectName("projectModelWeightDeleteCheckBox");
         target->setToolTip(tr("Select Weight %1 for deletion").arg(QString::fromStdString(weights.front()->id)));
         target->setEnabled(model.training_status != jocelin::model::ModelTrainingStatus::Running);
         cell_layout->addWidget(target);
         if (branch) {
-            branch->setMinimumWidth(0);
-            branch->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-            cell_layout->addWidget(branch, 1);
+            cell_layout->addWidget(branch);
         } else {
-            QLabel* label = new QLabel(item->text(column), cell);
-            label->setMinimumWidth(0);
-            label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            QLabel* label = new QLabel(precisions.front(), cell);
+            label->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
             label->setAttribute(Qt::WA_TransparentForMouseEvents);
-            cell_layout->addWidget(label, 1);
+            cell_layout->addWidget(label);
         }
         if (format == jocelin::config::WeightType::LibTorch && convert_weight_requested) {
             QToolButton* convert = new QToolButton(cell);
@@ -672,6 +681,7 @@ void ProjectModelBrowser::set_weight_cell(
                 }
             });
         }
+        item->setSizeHint(column, cell_layout->sizeHint().expandedTo(QSize(66, 36)));
         table_->setItemWidget(item, column, cell);
         connect(target, &QCheckBox::toggled, this, [this, item, column, target](bool checked) {
             if (branch_check_selection_ && !target->isEnabled()) {
@@ -702,6 +712,7 @@ void ProjectModelBrowser::set_weight_cell(
             table_->customContextMenuRequested(cell->mapTo(table_->viewport(), position));
         });
     } else if (branch) {
+        item->setSizeHint(column, branch->sizeHint().expandedTo(QSize(72, 36)));
         table_->setItemWidget(item, column, branch);
     }
     if (!branch) {

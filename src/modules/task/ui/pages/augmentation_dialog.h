@@ -8,15 +8,16 @@
 class QDoubleSpinBox;
 class QTreeWidget;
 class QTreeWidgetItem;
-class QVBoxLayout;
+class QVariantAnimation;
 
 namespace studio {
 
+class AugmentationCanvas;
 class AugmentationDialog final : public QDialog {
 public:
     AugmentationDialog(jocelin::config::ToolType task,
                        const jocelin::config::Augment& current,
-                       QWidget* parent = nullptr);
+                       QWidget* parent = nullptr, const QString& sample = {});
 
     const jocelin::config::Augment& value() const { return draft_; }
 
@@ -29,7 +30,12 @@ private:
     std::vector<jocelin::config::AugmentDescriptor> descriptors_;
     QDoubleSpinBox* probability_ = nullptr;
     QTreeWidget* operations_ = nullptr;
-    QVBoxLayout* parameters_layout_ = nullptr;
+    QTreeWidgetItem* editor_ = nullptr;
+    AugmentationCanvas* canvas_ = nullptr;
+    QVariantAnimation* animation_ = nullptr;
+    std::string selected_;
+    void show_effect(double amount, int interval = 0);
+    void demonstrate();
 };
 
 } // namespace studio

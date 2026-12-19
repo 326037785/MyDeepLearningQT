@@ -221,6 +221,12 @@ QJsonObject augment_to_json(const jocelin::config::Augment& value) {
             {"flip_vertical", enable.flip_vertical},
             {"rotate", enable.rotate},
             {"translate", enable.translate},
+            {"gamma", enable.gamma},
+            {"gaussian_blur", enable.gaussian_blur},
+            {"motion_blur", enable.motion_blur},
+            {"illumination", enable.illumination},
+            {"downscale", enable.downscale},
+            {"impulse_noise", enable.impulse_noise},
             {"shear", enable.shear}}},
         {"scale_ranges", intervals_to_json(value.scale_ranges)},
         {"crop_ratio", value.crop_ratio},
@@ -232,27 +238,44 @@ QJsonObject augment_to_json(const jocelin::config::Augment& value) {
         {"noise_std", value.noise_std},
         {"rotation_ranges", intervals_to_json(value.rotation_ranges)},
         {"translate_ratio", value.translate_ratio},
+        {"gamma_ranges", intervals_to_json(value.gamma_ranges)},
+        {"blur_sigma", value.blur_sigma},
+        {"motion_length", value.motion_length},
+        {"illumination_delta", value.illumination_delta},
+        {"downscale_ranges", intervals_to_json(value.downscale_ranges)},
+        {"impulse_ratio", value.impulse_ratio},
         {"shear_degrees", value.shear_degrees}};
 }
 
 jocelin::config::Augment augment_from_json(
-    const QJsonObject& object,
+    QJsonObject object,
     jocelin::config::ToolType task)
 {
     const QString context = "Task training augment";
+    // Projects saved before the imaging operators omit their switches and values.
+    const QJsonObject defaults = augment_to_json({});
+    QJsonObject switches = required_object(object, "enable", context);
+    const QJsonObject default_switches = defaults.value("enable").toObject();
+    for (const char* key : {"gamma", "gaussian_blur", "motion_blur", "illumination", "downscale", "impulse_noise"}) {
+        if (!switches.contains(key)) { switches.insert(key, default_switches.value(key)); }
+    }
+    object.insert("enable", switches);
+    for (const char* key : {"gamma_ranges", "blur_sigma", "motion_length", "illumination_delta", "downscale_ranges", "impulse_ratio"}) {
+        if (!object.contains(key)) { object.insert(key, defaults.value(key)); }
+    }
     require_exact_fields(
         object,
         {"probability", "enable", "scale_ranges", "crop_ratio",
          "brightness_delta", "contrast_ranges", "saturation_ranges", "hue_delta",
          "noise_mean", "noise_std", "rotation_ranges", "translate_ratio",
-         "shear_degrees"},
+         "gamma_ranges", "blur_sigma", "motion_length", "illumination_delta", "downscale_ranges", "impulse_ratio", "shear_degrees"},
         context);
     const auto enabled = required_object(object, "enable", context);
     require_exact_fields(
         enabled,
         {"scale", "crop", "brightness", "contrast", "saturation", "hue",
          "gaussian_noise", "flip_horizontal", "flip_vertical", "rotate",
-         "translate", "shear"},
+         "translate", "gamma", "gaussian_blur", "motion_blur", "illumination", "downscale", "impulse_noise", "shear"},
         context + " enable");
 
     jocelin::config::Augment result;
@@ -279,6 +302,18 @@ jocelin::config::Augment augment_from_json(
     result.noise_std = static_cast<float>(required_number(object, "noise_std", context));
     result.rotation_ranges = intervals_from_json(object, "rotation_ranges", context);
     result.translate_ratio = static_cast<float>(required_number(object, "translate_ratio", context));
+    result.enable.gamma = required_bool(enabled, "gamma", context);
+    result.gamma_ranges = intervals_from_json(object, "gamma_ranges", context);
+    result.enable.gaussian_blur = required_bool(enabled, "gaussian_blur", context);
+    result.blur_sigma = static_cast<float>(required_number(object, "blur_sigma", context));
+    result.enable.motion_blur = required_bool(enabled, "motion_blur", context);
+    result.motion_length = static_cast<float>(required_number(object, "motion_length", context));
+    result.enable.illumination = required_bool(enabled, "illumination", context);
+    result.illumination_delta = static_cast<float>(required_number(object, "illumination_delta", context));
+    result.enable.downscale = required_bool(enabled, "downscale", context);
+    result.downscale_ranges = intervals_from_json(object, "downscale_ranges", context);
+    result.enable.impulse_noise = required_bool(enabled, "impulse_noise", context);
+    result.impulse_ratio = static_cast<float>(required_number(object, "impulse_ratio", context));
     result.shear_degrees = static_cast<float>(required_number(object, "shear_degrees", context));
     try {
         jocelin::config::AugmentCatalog::validate(result, task);

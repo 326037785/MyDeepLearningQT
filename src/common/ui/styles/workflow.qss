@@ -25,8 +25,17 @@ QWidget#recentProjectCell { background: #F8FAFD; }
 QLabel#recentProjectsEmpty, QFrame[emptyState=true] { background: #F8FAFB; border: 1px dashed #C8D6DA; border-radius: 8px; padding: 16px; }
 QPushButton[nodeLibraryItem=true] { background: transparent; border: 0; padding: 6px 12px; font-size: 12px; font-weight: 500; }
 QPushButton[nodeLibraryItem=true]:hover { background: #DDF5EE; }
-QTreeWidget#projectModelBrowserList { font-size: 10px; }
-QTreeWidget#projectModelBrowserList QHeaderView::section { font-size: 11px; }
+QTreeWidget#projectModelBrowserList { font-size: 12px; border: none; outline: none; background: white; }
+QTreeWidget#projectModelBrowserList::item { border-bottom: 1px solid #EDF1F3; }
+QTreeWidget#projectModelBrowserList::item:hover:!selected { background: #F3F8F8; }
+QWidget#modelWeightCell, QWidget#modelWeightCell QCheckBox { background: transparent; }
+QWidget#modelWeightCell QLabel { color: #254C52; font-size: 12px; }
+QComboBox#projectModelWeightBranch { padding: 2px 4px; border: 1px solid #D6E2E5; border-radius: 4px; }
+QToolButton#projectModelImportButton { background: #E8F6F1; border: 1px solid #C5E7DC; border-radius: 4px; color: #006F5D; padding: 4px 8px; font-weight: 600; }
+QToolButton#projectModelImportButton:hover { background: #D2EFE6; }
+QToolButton#projectModelImportButton:disabled { color: #87999C; background: #F3F6F7; }
+QCheckBox#projectModelSelectAllCheckBox { font-size: 12px; color: #455C67; spacing: 5px; }
+QTreeWidget#projectModelBrowserList QHeaderView::section { font-size: 12px; padding: 8px 4px; color: #536775; background: #F3F6F8; }
 QTreeWidget#projectModelBrowserList::item:selected { background: #DDF5EE; color: #123C35; }
 QFrame#workflowContextHeader { background: #FFFFFF; border-bottom: 1px solid #DCE4E7; }
 QLabel[libraryGroup=true] { background: #EDF2F5; color: #172B32; font-weight: 700; border-radius: 4px; padding: 8px; }

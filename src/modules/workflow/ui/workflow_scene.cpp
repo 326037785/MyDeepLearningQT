@@ -301,16 +301,15 @@ void NodeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event) {
     auto* open = menu.addAction(QObject::tr("Open node workspace"));
     QAction* train = nullptr;
     QAction* infer = nullptr;
-    QAction* remove = nullptr;
     const Node& node = graph_->node(node_id_);
     const TaskNodeConfig* task = std::get_if<TaskNodeConfig>(&node.config);
     if (task) {
         menu.addSeparator();
         train = menu.addAction(QObject::tr("Train..."));
         infer = menu.addAction(QObject::tr("Infer..."));
-        menu.addSeparator();
-        remove = menu.addAction(QObject::tr("Delete"));
     }
+    menu.addSeparator();
+    QAction* remove = menu.addAction(QObject::tr("Delete"));
     QAction* selected = menu.exec(event->screenPos());
     auto* workflow_scene = static_cast<WorkflowScene*>(scene());
     if (selected == open) {

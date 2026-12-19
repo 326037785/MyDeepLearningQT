@@ -24,7 +24,7 @@ TaskNode
 
 TaskNodeConfig 持有 Core 的 `jocelin::model::ModelList`。Training、Inference 和 Results 通过当前 TaskNode 访问同一份清单。
 
-**ModelEntry**：一行表示一次独立训练或外部导入形成的逻辑模型。New、Inherit、Transfer 分别创建模型行，Pause、Resume 延续同一模型行。模型行可以保留空权重集合。
+**ModelEntry**：一行表示一次独立训练或外部导入形成的逻辑模型。New、Inherit、Transfer 分别创建模型行，Pause、Resume 延续同一模型行。训练尚未生成权重时，模型行可以暂时没有权重。
 
 **ModelWeight**：一个 branch 表示一份权重。权重转换向所属模型行添加 branch，并通过 parent_weight_id 记录来源。
 
@@ -272,7 +272,7 @@ Annotation package import 显式提供接收 Task 的新类别和标注。它保
 
 ## 9. 模型与权重删除
 
-**勾选删除**：Inference 的删除按钮按勾选的 `model_id + weight_id` 清理 branch 及对应结果。使用行首勾选后删除，保留该模型行。Training 使用自己的模型来源选择，删除按钮按勾选的格式单元格当前显示的 branch 操作。
+**勾选删除**：Inference 的删除按钮按勾选的 `model_id + weight_id` 清理 branch 及对应结果。勾选整行并删除全部权重时，同时删除该模型行。Training 使用自己的模型来源选择，删除按钮按勾选的格式单元格当前显示的 branch 操作。
 
 **顶部全选**：Training 和 Inference 的顶部“全选”作用于当前 TaskNode 的整个 ModelList。全选后点击删除并确认，会清除所有模型行（含空行）、全部 branch 及相关推理结果。修改单个 branch 的勾选后退出整表全选。Inference 修改行首勾选后也退出整表全选。
 
@@ -280,7 +280,7 @@ Annotation package import 显式提供接收 Task 的新类别和标注。它保
 
 **删除 ModelEntry**：应用删除模型行、模型资产、该 model_id 的全部 inference records 和 inference/<model_id>/，并清除对应 training_model_id。
 
-**删除 ModelWeight**：应用删除该 weight branch、对应资产、model_id + weight_id 的 inference records 和 inference/<model_id>/<weight_id>/。其他 branch 及其结果继续保留。应用清空直接子 branch 的 parent_weight_id，保留模型原训练状态；删完全部权重后，模型行保留空权重集合。
+**删除 ModelWeight**：应用删除该 weight branch、对应资产、model_id + weight_id 的 inference records 和 inference/<model_id>/<weight_id>/。其他 branch 及其结果继续保留。应用清空直接子 branch 的 parent_weight_id，保留模型原训练状态；删除最后一个权重时，按删除 ModelEntry 的规则清理整行及关联资产。
 
 **清空 ModelList**：应用删除当前 TaskNode 的全部模型行、模型资产、inference records 和 inference/，并清除 training_model_id。
 

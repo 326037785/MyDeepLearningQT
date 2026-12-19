@@ -1,3 +1,4 @@
+#include "common/ui/range_slider.h"
 #include "modules/workflow/ui/dataset/dataset_import_dialog.h"
 
 #include "common/ui/icon_provider.h"
@@ -36,118 +37,6 @@
 #include <functional>
 
 namespace studio {
-
-class HeightColorRangeSlider final : public QWidget {
-public:
-    explicit HeightColorRangeSlider(QWidget* parent) : QWidget(parent) {
-        setFixedHeight(24);
-        setMinimumWidth(96);
-        setFocusPolicy(Qt::StrongFocus);
-    }
-
-    double low() const { return double(low_) / max_position; }
-    double high() const { return double(high_) / max_position; }
-    std::function<void()> range_changed;
-
-protected:
-    void paintEvent(QPaintEvent*) override {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const int y = height() / 2;
-        const int left = position(low_);
-        const int right = position(high_);
-        const QColor accent = palette().color(QPalette::Highlight);
-        painter.setPen(QPen(palette().color(QPalette::Mid), 3, Qt::SolidLine, Qt::RoundCap));
-        painter.drawLine(position(0), y, position(max_position), y);
-        painter.setPen(QPen(accent, 3, Qt::SolidLine, Qt::RoundCap));
-        painter.drawLine(left, y, right, y);
-
-        painter.setBrush(palette().color(QPalette::Base));
-        painter.setPen(QPen(palette().color(QPalette::Text), 1));
-        painter.drawEllipse(QPoint(left, y), handle_radius, handle_radius);
-        painter.drawEllipse(QPoint(right, y), handle_radius, handle_radius);
-        if (hasFocus()) {
-            painter.setPen(QPen(accent, 2));
-            painter.drawEllipse(QPoint(low_active_ ? left : right, y), handle_radius, handle_radius);
-        }
-    }
-
-    void mousePressEvent(QMouseEvent* event) override {
-        if (event->button() != Qt::LeftButton) {
-            return;
-        }
-        const int x = event->pos().x();
-        const int left = position(low_);
-        const int right = position(high_);
-        low_active_ = left == right ? x <= left : qAbs(x - left) <= qAbs(x - right);
-        const int offset = x - (low_active_ ? left : right);
-        drag_offset_ = qAbs(offset) <= handle_radius ? offset : 0;
-        choose_overlapping_handle_ = left == right && qAbs(offset) <= handle_radius;
-        move_handle(value_at(x - drag_offset_));
-        update();
-    }
-
-    void mouseMoveEvent(QMouseEvent* event) override {
-        if (!(event->buttons() & Qt::LeftButton)) {
-            return;
-        }
-        const int value = value_at(event->pos().x() - drag_offset_);
-        if (choose_overlapping_handle_ && value != low_) {
-            low_active_ = value < low_;
-            choose_overlapping_handle_ = false;
-        }
-        move_handle(value);
-    }
-
-    void keyPressEvent(QKeyEvent* event) override {
-        switch (event->key()) {
-        case Qt::Key_Space:
-            low_active_ = !low_active_;
-            update();
-            break;
-        case Qt::Key_Left:
-            move_handle((low_active_ ? low_ : high_) - 1);
-            break;
-        case Qt::Key_Right:
-            move_handle((low_active_ ? low_ : high_) + 1);
-            break;
-        default:
-            QWidget::keyPressEvent(event);
-        }
-    }
-
-private:
-    static constexpr int max_position = 255;
-    static constexpr int handle_radius = 6;
-    static constexpr int margin = handle_radius + 3;
-
-    int track_span() const { return qMax(1, width() - 2 * margin - 1); }
-    int position(int value) const {
-        return margin + QStyle::sliderPositionFromValue(0, max_position, value, track_span());
-    }
-    int value_at(int x) const {
-        return QStyle::sliderValueFromPosition(0, max_position, x - margin, track_span());
-    }
-
-    void move_handle(int value) {
-        int& selected = low_active_ ? low_ : high_;
-        const int bounded = low_active_ ? qBound(0, value, high_) : qBound(low_, value, max_position);
-        if (selected == bounded) {
-            return;
-        }
-        selected = bounded;
-        update();
-        if (range_changed) {
-            range_changed();
-        }
-    }
-
-    int low_ = 0;
-    int high_ = max_position;
-    int drag_offset_ = 0;
-    bool low_active_ = true;
-    bool choose_overlapping_handle_ = false;
-};
 
 DatasetImportDialog::DatasetImportDialog(const DatasetConfig& current, QWidget* parent)
     : QDialog(parent), working_(current) {
@@ -243,7 +132,7 @@ DatasetImportDialog::DatasetImportDialog(const DatasetConfig& current, QWidget* 
     pseudocolor_->setObjectName("datasetHeightPseudocolor");
     IconProvider::configure(pseudocolor_, "pseudocolor", pseudocolor_label);
     pseudocolor_->setCheckable(true);
-    color_range_ = new HeightColorRangeSlider(this);
+    color_range_ = new RangeSlider(this);
     color_range_->setObjectName("datasetHeightColorRange");
     color_range_->setAccessibleName(QCoreApplication::translate("DatasetImportDialog", "Pseudocolor range"));
     height_tools->addWidget(pseudocolor_, 0, Qt::AlignLeft | Qt::AlignVCenter);
