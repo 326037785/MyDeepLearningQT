@@ -114,6 +114,38 @@ static bool check_roi_forward(const QTemporaryDir& directory) {
         data.samples[0].image_roi(0) != second || data.samples[3].image_roi(0) != previous) {
         return roi_failure(__LINE__);
     }
+    studio::TaskDatasetBinding classification;
+    classification.samples = {data.samples[2], data.samples[0]};
+    classification.samples[1].image_rois = {previous};
+    studio::ClassificationAnnotationWidget view;
+    view.roi_editor->binding = [&] { return &classification; };
+    view.resize(1200, 720);
+    view.set_dataset(classification.samples, {"object"}, {0, 0});
+    view.show();
+    QApplication::processEvents();
+    QToolButton* edit = view.findChild<QToolButton*>("taskEditRoi");
+    QLabel* context = view.findChild<QLabel*>("classificationContextLabel");
+    if (!edit || !context || !edit->isEnabled() || edit->x() >= context->x()) {
+        return roi_failure(__LINE__);
+    }
+    edit->click();
+    QApplication::processEvents();
+    QCheckBox* match = nullptr;
+    QPushButton* specific = nullptr;
+    for (QCheckBox* box : view.findChildren<QCheckBox*>()) {
+        if (box->text() == "Auto Match") { match = box; }
+    }
+    for (QPushButton* button : view.findChildren<QPushButton*>()) {
+        if (button->text() == "Specific") { specific = button; }
+    }
+    if (!match || !match->isVisible() || !specific) { return roi_failure(__LINE__); }
+    match->click();
+    QApplication::processEvents();
+    if (!specific->isVisible() || !specific->isEnabled()) { return roi_failure(__LINE__); }
+    specific->click();
+    if (classification.samples[1].image_roi(0) != expected || edit->isChecked()) {
+        return roi_failure(__LINE__);
+    }
     return true;
 }
 

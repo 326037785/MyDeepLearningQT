@@ -168,11 +168,9 @@ ClassificationAnnotationWidget::ClassificationAnnotationWidget(QWidget* parent, 
     context_layout->addSpacing(10);
     context_layout->addWidget(toggle_images);
     context_layout->addWidget(toggle_classes);
-    context_layout->addWidget(context_, 1);
     heatmap_layer_ = new QCheckBox(tr("Heatmap"), context_bar);
     heatmap_layer_->setObjectName("classificationHeatmapLayerCheck");
     heatmap_layer_->setEnabled(false);
-    context_layout->addWidget(heatmap_layer_);
     root->addWidget(context_bar);
 
     auto* splitter = new QSplitter(Qt::Horizontal, this);
@@ -240,9 +238,12 @@ ClassificationAnnotationWidget::ClassificationAnnotationWidget(QWidget* parent, 
     roi_editor = new RoiEditor(preview_, [this] {
         return QRectF(QStyle::alignedRect(preview_->layoutDirection(), preview_->alignment(),
             preview_->pixmap(Qt::ReturnByValue).size(), preview_->contentsRect()));
+    }, context_layout, review_layout);
+    context_layout->addWidget(context_, 1);
+    context_layout->addWidget(heatmap_layer_);
     roi_editor->set_browser(browser());
     images_->visibility_changed = [this] { roi_editor->refresh_actions(); };
-    }, context_layout, context_layout);
+    connect(roi_editor->tool, &QToolButton::toggled, review_state_, &QWidget::setHidden);
 
     auto* classes_panel = new QFrame(splitter);
     classes_panel->setObjectName("classificationClassesPanel");
