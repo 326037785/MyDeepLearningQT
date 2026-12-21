@@ -46,6 +46,12 @@ SettingsModule::SettingsModule(QWidget* parent) : QObject(parent), dialog_parent
     connect(annotation_auto_save, &QAction::toggled, this, [](bool enabled) {
         set_annotation_auto_save(enabled);
     });
+    QAction* cache = preferences_->addAction(tr("Annular ROI Cache"));
+    cache->setObjectName("annularRoiCacheAction");
+    cache->setCheckable(true);
+    cache->setChecked(annular_cache_enabled());
+    cache->setToolTip(tr("Reuse unwrapped images across jobs. When off, training files are temporary."));
+    connect(cache, &QAction::toggled, this, &set_annular_cache_enabled);
     connect(language_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this] { save_language(language_->currentData().toString()); });
 }

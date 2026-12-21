@@ -1619,7 +1619,7 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     layers->addStretch(); layers->addWidget(opacity_caption_); layers->addWidget(opacity_slider_); layers->addWidget(opacity_value);
     viewport_layout->addWidget(layers_panel);
     canvas_ = new MaskCanvas(viewport_panel);
-    roi_editor = new RoiEditor(canvas_, [this] { return canvas_->image_target(); }, tools, layers, tool_group);
+    roi_editor = new RoiEditor(canvas_, [this] { return canvas_->image_target(); }, tools, layers, tool_group, true);
     roi_editor->set_browser(browser());
     images_->visibility_changed = [this] { roi_editor->refresh_actions(); };
     connect(roi_editor->tool, &QToolButton::toggled, this, [this](bool selected) {
@@ -1632,6 +1632,9 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     canvas_->set_overlay_opacity(opacity_slider_->value() / 100.0);
     canvas_->set_tool(AnnotationTool::Pan);
     viewport_layout->addWidget(canvas_, 1);
+    roi_editor->install_preview(viewport_layout, [this] { return canvas_->source_image(); },
+        [this] { return canvas_->annotation_overlay(); },
+        [this] { return opacity_slider_->value() / 100.0; });
 
     QTabWidget* tabs = inspector ? inspector : new QTabWidget(content);
     tabs->setObjectName("segmentationAnnotationInspector");
@@ -1709,11 +1712,11 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     connect(undo, &QToolButton::clicked, canvas_, [this] { canvas_->undo(); });
     connect(redo, &QToolButton::clicked, canvas_, [this] { canvas_->redo(); });
     connect(save, &QToolButton::clicked, this, [this] { save_current(); });
-    connect(annotation_layer_, &QCheckBox::toggled, canvas_, [this](bool visible) { canvas_->set_overlay_visible(visible); });
+    connect(annotation_layer_, &QCheckBox::toggled, canvas_, [this](bool visible) { canvas_->set_overlay_visible(visible); roi_editor->refresh_preview(); });
     connect(mask_layer_, &QCheckBox::toggled, canvas_, [this](bool visible) { canvas_->set_mask_visible(visible); });
     connect(prediction_layer_, &QCheckBox::toggled, canvas_, [this](bool visible) { canvas_->set_prediction_visible(visible); });
     connect(heatmap_layer_, &QCheckBox::toggled, canvas_, [this](bool visible) { canvas_->set_heatmap_visible(visible); });
-    connect(opacity_slider_, &QSlider::valueChanged, canvas_, [this, opacity_value](int value) { canvas_->set_overlay_opacity(value / 100.0); opacity_value->setText(QString::number(value) + "%"); });
+    connect(opacity_slider_, &QSlider::valueChanged, canvas_, [this, opacity_value](int value) { canvas_->set_overlay_opacity(value / 100.0); roi_editor->refresh_preview(); opacity_value->setText(QString::number(value) + "%"); });
     connect(brush_size_slider_, &QSlider::valueChanged, canvas_, [this, size_value](int value) { canvas_->set_brush_size(value); size_value->setText(tr("%1 px").arg(value)); });
     canvas_->polygon_active_changed = [this](bool active) {
         state_->setText(active
@@ -2083,17 +2086,19 @@ void SegmentationAnnotationWidget::load_index(int index) {
         refresh_inference_layers();
         return;
     }
-    if (index >= static_cast<int>(sample_bindings_.size())) {
+    if (index >= static_cast<int>(sample_bindings_.size()) ||
+        sample_bindings_[static_cast<size_t>(index)].image_paths.empty()) {
+        load_index(-1);
         return;
     }
     const TaskSampleBinding& sample = sample_bindings_[static_cast<size_t>(index)];
-    if (sample.image_paths.empty()) {
-        return;
-    }
     const QString path = QString::fromStdString(sample.image_paths.front());
     QString error;
     if (!canvas_->load(path, {}, &error)) {
-        state_->setText(error); if (status) status(error); return;
+        load_index(-1);
+        state_->setText(error);
+        if (status) { status(error); }
+        return;
     }
     canvas_->apply_mask(segmentation_annotation_image(sample), false);
     current_index_ = index;
@@ -2107,6 +2112,7 @@ void SegmentationAnnotationWidget::load_index(int index) {
     }
     if (images_->current_source_index() != index)
         images_->set_current_source_index(index);
+    roi_editor->refresh_actions();
     refresh_inference_layers();
     update_context_label();
     state_->setText(tr("Ready"));

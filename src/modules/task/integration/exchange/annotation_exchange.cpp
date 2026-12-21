@@ -16,6 +16,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QUuid>
 
 #include <algorithm>
 #include <cmath>
@@ -802,7 +803,7 @@ AnnotationImportStats AnnotationExchange::import_stats(
     return result;
 }
 
-AnnotationImportResult AnnotationExchange::import_labelme(const QString& source) {
+static AnnotationImportResult read_labelme_pairs(const QString& source, const QFileInfoList* bound) {
     const QDir root(source);
     AnnotationImportResult result;
     result.source = source;
@@ -817,10 +818,14 @@ AnnotationImportResult AnnotationExchange::import_labelme(const QString& source)
         const QString stem = file.completeBaseName().toCaseFolded();
         if (file.suffix().compare("json", Qt::CaseInsensitive) == 0) {
             records[stem].append(file);
-        } else if (QImageReader(file.absoluteFilePath()).canRead()) {
+        } else if (!bound && QImageReader(file.absoluteFilePath()).canRead()) {
             images.append(file);
             ++image_counts[stem];
         }
+    }
+    if (bound) {
+        images = *bound;
+        for (const QFileInfo& image : images) { ++image_counts[image.completeBaseName().toCaseFolded()]; }
     }
     if (images.isEmpty()) {
         invalid_annotation(source, "No readable images found");
@@ -904,6 +909,130 @@ AnnotationImportResult AnnotationExchange::import_labelme(const QString& source)
         }
     }
     return result;
+}
+
+AnnotationImportResult AnnotationExchange::import_labelme(const QString& source) {
+    return read_labelme_pairs(source, nullptr);
+}
+
+TaskDatasetBinding AnnotationExchange::annotations_only(
+    const QString& source, AnnotationExchangeFormat format, const TaskDatasetBinding& current) {
+    TaskDatasetBinding updates;
+    updates.classes = current.classes;
+    if (current.samples.empty()) { return updates; }
+
+    // Keep the receiving class order and IDs. Only successful pairs may add classes.
+    const auto append = [&](const TaskSampleBinding& original, TaskSampleBinding& parsed,
+                            const std::vector<AnnotationClass>& schema) {
+        if (parsed.annotation_state != "annotated") { return; }
+        auto classes = updates.classes;
+        std::vector<int> labels(schema.size(), -1);
+        for (const auto& region : parsed.regions) {
+            for (const auto& run : region.vRun) {
+                if (run.label <= 0 || static_cast<size_t>(run.label) >= schema.size()) { return; }
+                labels[run.label] = 0;
+            }
+        }
+        for (size_t i = 1; i < schema.size(); ++i) {
+            if (labels[i] < 0) { continue; }
+            AnnotationClass value = schema[i];
+            const QString name = QString::fromStdString(value.name);
+            const auto match = std::find_if(classes.begin(), classes.end(), [&](const AnnotationClass& item) {
+                return name.compare(QString::fromStdString(item.name), Qt::CaseInsensitive) == 0;
+            });
+            if (match == classes.begin()) { return; }
+            labels[i] = static_cast<int>(match - classes.begin());
+            if (match == classes.end()) {
+                if (classes.size() >= 256) { return; }
+                value.id = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+                classes.push_back(std::move(value));
+            }
+        }
+        for (auto& region : parsed.regions) {
+            for (auto& run : region.vRun) { run.label = labels[run.label]; }
+        }
+        parsed.sample_id = original.sample_id;
+        parsed.image_paths = original.image_paths;
+        updates.classes = std::move(classes);
+        updates.samples.push_back(std::move(parsed));
+    };
+
+    QFileInfoList images;
+    std::vector<const TaskSampleBinding*> owners;
+    std::map<QString, int> counts;
+    for (const auto& sample : current.samples) {
+        if (sample.image_paths.empty()) { continue; }
+        const QFileInfo image(QString::fromStdString(sample.image_paths.front()));
+        images.append(image);
+        owners.push_back(&sample);
+        ++counts[image.completeBaseName().toCaseFolded()];
+    }
+    if (images.isEmpty()) { return updates; }
+    if (format == AnnotationExchangeFormat::LabelMe) {
+        auto pairs = read_labelme_pairs(source, &images);
+        for (size_t i = 0; i < owners.size(); ++i) {
+            append(*owners[i], pairs.binding.samples[i], pairs.binding.classes);
+        }
+        return updates;
+    }
+
+    const QDir root(source);
+    QDir masks(root);
+    if (!masks.cd("Mask") && !masks.cd("masks")) {
+        invalid_annotation(source, "Select a folder containing Mask or masks");
+    }
+    std::map<QString, QFileInfoList> files;
+    for (const QFileInfo& file : masks.entryInfoList(QDir::Files | QDir::NoSymLinks)) {
+        if (QImageReader(file.absoluteFilePath()).canRead()) {
+            files[file.completeBaseName().toCaseFolded()].append(file);
+        }
+    }
+    std::vector<AnnotationClass> schema;
+    std::map<QString, QString> exported;
+    if (root.exists(NativeManifest)) {
+        const QJsonObject manifest = read_object(root.filePath(NativeManifest));
+        for (const auto& value : required_array(manifest, "classes", source)) {
+            schema.push_back(class_from_json(value.toObject()));
+        }
+        if (schema.empty() || schema.front().id != "background" || schema.size() > 256) {
+            invalid_annotation(source, "Invalid Native class list");
+        }
+        for (const auto& value : required_array(manifest, "samples", source)) {
+            const QJsonObject item = value.toObject();
+            const QJsonArray paths = item.value("image_paths").toArray();
+            if (paths.isEmpty()) { continue; }
+            const QString stem = QFileInfo(paths.first().toString()).completeBaseName().toCaseFolded();
+            const QString mask = QFileInfo(item.value("mask_path").toString()).completeBaseName().toCaseFolded();
+            if (!exported.emplace(stem, mask).second) { exported[stem].clear(); }
+        }
+    } else if (current.classes.size() > 1) {
+        schema = current.classes;
+    }
+    for (int i = 0; i < images.size(); ++i) {
+        const QFileInfo& image = images.at(i);
+        const QString stem = image.completeBaseName().toCaseFolded();
+        if (counts[stem] != 1 || QImageReader(image.absoluteFilePath()).size().isEmpty()) { continue; }
+        const QString key = exported.count(stem) ? exported.at(stem) : stem;
+        auto found = files.find(key);
+        if (found == files.end() && !key.isEmpty()) {
+            found = files.find(QString::fromStdString(owners[i]->sample_id).toCaseFolded());
+        }
+        if (found == files.end() || found->second.size() != 1) { continue; }
+        const QString path = found->second.first().absoluteFilePath();
+        TaskSampleBinding parsed;
+        parsed.image_paths = owners[i]->image_paths;
+        try {
+            std::vector<int> labels;
+            AnnotationDocument document;
+            document.samples.push_back({{}, {}, path});
+            const auto classes = schema.empty() ? AnnotationClassResolver::resolve(document, labels) : schema;
+            import_segmentation_annotation(classes, parsed, path, labels);
+            append(*owners[i], parsed, classes);
+        } catch (const std::runtime_error&) {
+            continue;
+        }
+    }
+    return updates;
 }
 
 AnnotationImportResult AnnotationExchange::import_auto(

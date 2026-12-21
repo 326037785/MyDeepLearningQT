@@ -246,6 +246,14 @@ BindingSyncResult synchronize_task_dataset_binding(
                 }
                 sample.image_rois = std::move(reordered);
             }
+            if (!sample.image_annuli.empty()) {
+                std::vector<jocelin::geo::Annulus> reordered;
+                for (const std::string& path : paths) {
+                    const auto match = std::find(sample.image_paths.begin(), sample.image_paths.end(), path);
+                    reordered.push_back(sample.image_annulus(match - sample.image_paths.begin()));
+                }
+                sample.image_annuli = std::move(reordered);
+            }
             sample.image_paths = std::move(paths);
             outcome.changed = true;
         }

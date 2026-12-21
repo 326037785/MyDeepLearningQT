@@ -122,7 +122,23 @@ void WorkflowGraph::remove_node(int node_id) {
         [node_id](const Connection& edge) { return edge.from_node_id == node_id || edge.to_node_id == node_id; }), connections_.end());
 }
 
-void WorkflowGraph::connect(int from_node_id, size_t from_port, int to_node_id, size_t to_port) {
+int WorkflowGraph::annotation_predecessor(int source, int target) const {
+    if (node(source).kind != NodeKind::DatasetInput || node(target).kind != NodeKind::TaskConfig) {
+        return 0;
+    }
+    const auto& next = std::get<TaskNodeConfig>(node(target).config);
+    if (!next.dataset_binding.samples.empty() ||
+        next.dataset_binding.classes.size() > (next.task == "sg" ? 1u : 0u)) { return 0; }
+    for (auto it = connections_.rbegin(); it != connections_.rend(); ++it) {
+        if (it->from_node_id != source || node(it->to_node_id).kind != NodeKind::TaskConfig) { continue; }
+        const auto& previous = std::get<TaskNodeConfig>(node(it->to_node_id).config);
+        return previous.task == next.task && !previous.dataset_binding.samples.empty() ? it->to_node_id : 0;
+    }
+    return 0;
+}
+
+void WorkflowGraph::connect(int from_node_id, size_t from_port, int to_node_id, size_t to_port,
+                            bool inherit_annotations) {
     if (from_node_id == to_node_id) throw std::runtime_error("self-connections are not allowed");
     const auto source = nodes_.find(from_node_id);
     const auto target = nodes_.find(to_node_id);
@@ -142,12 +158,30 @@ void WorkflowGraph::connect(int from_node_id, size_t from_port, int to_node_id, 
     if (source->second.kind == NodeKind::DatasetInput && target->second.kind == NodeKind::TaskConfig)
         validate_task_dataset_rebind(std::get<TaskNodeConfig>(target->second.config).dataset_binding,
                                     std::get<DatasetConfig>(source->second.config));
+    const int previous = inherit_annotations ? annotation_predecessor(from_node_id, to_node_id) : 0;
     connections_.push_back(candidate);
     try {
         (void)topological_order();
         if (source->second.kind == NodeKind::DatasetInput &&
-            target->second.kind == NodeKind::TaskConfig)
+            target->second.kind == NodeKind::TaskConfig) {
             (void)synchronize_task_dataset_binding(*this, to_node_id);
+            if (previous) {
+                const auto& source_data = std::get<TaskNodeConfig>(node(previous).config).dataset_binding;
+                auto& data = std::get<TaskNodeConfig>(target->second.config).dataset_binding;
+                std::map<std::string, const TaskSampleBinding*> by_id;
+                for (const auto& sample : source_data.samples) { by_id.emplace(sample.sample_id, &sample); }
+                data.classes = source_data.classes;
+                for (auto& sample : data.samples) {
+                    const auto found = by_id.find(sample.sample_id);
+                    if (found == by_id.end()) { continue; }
+                    const TaskSampleBinding& prior = *found->second;
+                    sample.class_label = prior.class_label;
+                    sample.regions = prior.regions;
+                    sample.bbox_comps = prior.bbox_comps;
+                    sample.annotation_state = prior.annotation_state;
+                }
+            }
+        }
     } catch (...) {
         connections_.pop_back();
         throw;

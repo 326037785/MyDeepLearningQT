@@ -728,6 +728,14 @@ void ExecutionModule::start_training(
         const auto job_classes = service.training_classes();
         auto request = service.build_training_request(
             device.device, std::move(weight_source), resume_model, &job_classes);
+        // Snapshot before save_project replaces the graph backing service.
+        TrainingRings rings;
+        if (tool_type == jocelin::config::ToolType::Sg) {
+            for (const TaskSampleBinding& sample : service.binding().samples) {
+                const jocelin::geo::Annulus ring = sample.image_annulus(0);
+                if (sample.selected && ring.valid()) { rings.emplace(sample.sample_id, ring); }
+            }
+        }
         if (launch.mode == "inherit" && inheritance_class_channels != request.config.num_classes) {
             throw std::runtime_error("inheritance weight output channels do not match the current class space");
         }
@@ -832,7 +840,7 @@ void ExecutionModule::start_training(
             {"by_patch", active_training_by_patch_},
             {"patch_size", QJsonArray{active_training_patch_size_[0], active_training_patch_size_[1]}},
             {"step_size", QJsonArray{active_training_step_size_[0], active_training_step_size_[1]}}});
-        training_job_.start(std::move(request), total_epochs);
+        training_job_.start(std::move(request), total_epochs, std::move(rings));
     } catch (const std::exception& error) {
         if (!training_job_.is_running()) {
             if (created_model_row && !active_training_model_id_.isEmpty()) {

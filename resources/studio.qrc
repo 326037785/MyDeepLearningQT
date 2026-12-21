@@ -9,6 +9,7 @@
     <file alias="previous.svg">icons/previous.svg</file>
     <file alias="next.svg">icons/next.svg</file>
     <file alias="roi.svg">icons/roi.svg</file>
+    <file alias="annulus.svg">icons/annulus.svg</file>
     <file alias="grabcut.svg">icons/grabcut.svg</file>
     <file alias="pan.svg">icons/pan.svg</file>
     <file alias="move.svg">icons/move.svg</file>

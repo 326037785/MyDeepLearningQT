@@ -2,6 +2,7 @@
 
 #include <common/config/ai_config.h>
 #include <common/config/augment.h>
+#include <common/geometry/annular.h>
 #include <common/geometry/run.h>
 #include <common/config/runtime_route.h>
 #include <common/meta/bbox_comp.h>
@@ -83,8 +84,13 @@ struct TaskSampleBinding {
     std::vector<jocelin::meta::BboxComp> bbox_comps;
     // Indexed by image_paths. A null rectangle uses the full image.
     std::vector<QRect> image_rois;
+    // Indexed by image_paths. A non-valid annulus is unset.
+    std::vector<jocelin::geo::Annulus> image_annuli;
     QRect image_roi(size_t index) const {
         return index < image_rois.size() ? image_rois[index] : QRect{};
+    }
+    jocelin::geo::Annulus image_annulus(size_t index) const {
+        return index < image_annuli.size() ? image_annuli[index] : jocelin::geo::Annulus{};
     }
 };
 
@@ -215,7 +221,9 @@ public:
     void restore_nodes(std::vector<Node> nodes, int next_node_id);
     int next_node_id() const { return next_node_id_; }
     void remove_node(int node_id);
-    void connect(int from_node_id, size_t from_port, int to_node_id, size_t to_port);
+    int annotation_predecessor(int source, int target) const;
+    void connect(int from_node_id, size_t from_port, int to_node_id, size_t to_port,
+                 bool inherit_annotations = false);
     void remove_connection(const Connection& connection);
     Node& node(int node_id);
     const Node& node(int node_id) const;

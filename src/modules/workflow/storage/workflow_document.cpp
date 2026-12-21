@@ -360,6 +360,19 @@ QJsonObject binding_to_json(const TaskDatasetBinding& binding, const std::string
         if (!rois.isEmpty()) {
             sample.insert("image_rois", rois);
         }
+        QJsonArray annuli;
+        for (size_t i = 0; i < value.image_annuli.size(); ++i) {
+            const jocelin::geo::Annulus annulus = value.image_annuli[i];
+            if (annulus.valid()) {
+                annuli.append(QJsonObject{{"index", static_cast<int>(i)},
+                    {"cx", annulus.cx}, {"cy", annulus.cy},
+                    {"inner_radius", annulus.inner_radius},
+                    {"outer_radius", annulus.outer_radius}});
+            }
+        }
+        if (!annuli.isEmpty()) {
+            sample.insert("image_annuli", annuli);
+        }
         if (task == "cls") {
             sample.insert("class_label", value.class_label);
         } else if (task == "od") {
@@ -516,6 +529,7 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
         }
         fields.remove(target_field);
         fields.remove("image_rois");
+        fields.remove("image_annuli");
         require_exact_fields(fields, {"sample_id", "image_paths", "selected", "training_mask_path", "split",
             "split_manual", "annotation_state"}, sample_context);
         TaskSampleBinding sample;
@@ -537,6 +551,29 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
                     invalid_document(sample_context, "invalid image ROI");
                 }
                 sample.image_rois[index] = QRect(x, y, width, height);
+            }
+        }
+        if (value.contains("image_annuli")) {
+            sample.image_annuli.resize(sample.image_paths.size());
+            for (const QJsonValue& item : required_array(value, "image_annuli", sample_context)) {
+                if (!item.isObject()) {
+                    invalid_document(sample_context, "annular ROI must be an object");
+                }
+                const QJsonObject roi = item.toObject();
+                require_exact_fields(roi, {"index", "cx", "cy", "inner_radius", "outer_radius"}, sample_context);
+                const int index = required_integer(roi, "index", sample_context);
+                jocelin::geo::Annulus annulus;
+                annulus.cx = required_number(roi, "cx", sample_context);
+                annulus.cy = required_number(roi, "cy", sample_context);
+                annulus.inner_radius = required_number(roi, "inner_radius", sample_context);
+                annulus.outer_radius = required_number(roi, "outer_radius", sample_context);
+                if (index < 0 || index >= static_cast<int>(sample.image_paths.size()) ||
+                    sample.image_annuli[index].valid() ||
+                    (index < static_cast<int>(sample.image_rois.size()) && sample.image_rois[index].isValid()) ||
+                    !annulus.valid() || annulus.cx < 0 || annulus.cy < 0) {
+                    invalid_document(sample_context, "invalid annular ROI");
+                }
+                sample.image_annuli[index] = annulus;
             }
         }
         sample.sample_id =

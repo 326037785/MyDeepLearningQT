@@ -1,3 +1,5 @@
+#include "modules/settings/application/annotation_preferences.h"
+#include <QTemporaryDir>
 #include "modules/execution/integration/training_job.h"
 
 #include <QtConcurrent/QtConcurrentRun>
@@ -32,7 +34,7 @@ TrainingJob::~TrainingJob() {
     watcher_.waitForFinished();
 }
 
-void TrainingJob::start(jocelin::training::TrainingRequest request, int total_epochs) {
+void TrainingJob::start(jocelin::training::TrainingRequest request, int total_epochs, TrainingRings rings) {
     if (watcher_.isRunning()) {
         throw std::runtime_error("training job is already running");
     }
@@ -55,12 +57,14 @@ void TrainingJob::start(jocelin::training::TrainingRequest request, int total_ep
             warning(message);
         }
     }
-    watcher_.setFuture(QtConcurrent::run([this, request = std::move(request), total_epochs] {
-        return run(request, total_epochs);
+    watcher_.setFuture(QtConcurrent::run([this, request = std::move(request), total_epochs,
+                                          rings = std::move(rings), cache = annular_cache_enabled()]() mutable {
+        return run(request, total_epochs, rings, cache);
     }));
 }
 
-TrainingOutcome TrainingJob::run(const jocelin::training::TrainingRequest& request, int total_epochs) {
+TrainingOutcome TrainingJob::run(jocelin::training::TrainingRequest& request, int total_epochs,
+                                 const TrainingRings& rings, bool cache) {
     namespace fs = std::filesystem;
 
     TrainingOutcome outcome;
@@ -74,6 +78,24 @@ TrainingOutcome TrainingJob::run(const jocelin::training::TrainingRequest& reque
     };
 
     try {
+        // Keep files alive through pause/resume and until Core releases its loaders.
+        std::unique_ptr<QTemporaryDir> temporary;
+        if (!rings.empty()) {
+            if (!cache) {
+                temporary = std::make_unique<QTemporaryDir>();
+                if (!temporary->isValid()) { throw std::runtime_error("Cannot create annular training directory"); }
+            }
+            for (auto& sample : request.samples.samples) {
+                const auto ring = rings.find(sample.sample_id);
+                if (ring == rings.end()) { continue; }
+                {
+                    const std::lock_guard<std::mutex> lock(command_mutex_);
+                    if (command_ == Command::Stop) { outcome.stopped = true; return outcome; }
+                }
+                prepare_annular_sample(sample, ring->second, temporary ? temporary->path() : QString{},
+                                        request.config.num_classes);
+            }
+        }
         jocelin::training::Training job(request, post_log);
         const auto& resume = job.resume();
         outcome.epoch = resume.epoch;

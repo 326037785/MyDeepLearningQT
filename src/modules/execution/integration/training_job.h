@@ -1,4 +1,6 @@
 #pragma once
+#include "modules/task/application/annular_samples.h"
+
 
 #include "common/diagnostics/exception.h"
 
@@ -36,7 +38,7 @@ public:
     explicit TrainingJob(QObject* parent = nullptr);
     ~TrainingJob() override;
 
-    void start(jocelin::training::TrainingRequest request, int total_epochs);
+    void start(jocelin::training::TrainingRequest request, int total_epochs, TrainingRings rings = {});
     void request_stop();
     void request_pause();
     bool request_resume();
@@ -51,7 +53,7 @@ public:
 private:
     enum class Command { Run, Pausing, Paused, Stop };
 
-    TrainingOutcome run(const jocelin::training::TrainingRequest& request, int total_epochs);
+    TrainingOutcome run(jocelin::training::TrainingRequest& request, int total_epochs, const TrainingRings& rings, bool cache);
 
     QFutureWatcher<TrainingOutcome> watcher_;
     std::mutex command_mutex_;

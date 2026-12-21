@@ -13,6 +13,8 @@
 #include <QPainter>
 #include <QPainterPathStroker>
 #include <QMenu>
+#include <QMessageBox>
+#include <QGraphicsView>
 #include <QStyleOptionGraphicsItem>
 #include <QTimer>
 #include <QtMath>
@@ -541,7 +543,14 @@ void WorkflowScene::finish_connection_drag(PortItem*, const QPointF& scene_posit
         return;
     }
     try {
-        graph_->connect(drag_start_->node_id(), drag_start_->port_index(), target->node_id(), target->port_index());
+        const int source = drag_start_->node_id();
+        const int destination = target->node_id();
+        const int previous = graph_->annotation_predecessor(source, destination);
+        const bool inherit = previous && QMessageBox::question(
+            views().isEmpty() ? nullptr : views().first(), tr("Inherit annotations"),
+            tr("Copy the class list and annotations from Task #%1? Later edits stay independent.").arg(previous),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+        graph_->connect(source, drag_start_->port_index(), destination, target->port_index(), inherit);
         delete drag_path_; drag_path_ = nullptr; drag_start_ = nullptr;
         sync_connections();
         if (feedback) feedback("Connection created");

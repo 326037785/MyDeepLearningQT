@@ -17,6 +17,15 @@ QImage read_image(const std::string& path) {
 void store_roi(TaskSampleBinding& sample, size_t index, QRect roi) {
     sample.image_rois.resize(sample.image_paths.size());
     sample.image_rois[index] = roi;
+    sample.image_annuli.resize(sample.image_paths.size());
+    sample.image_annuli[index] = {};
+}
+
+void store_annulus(TaskSampleBinding& sample, size_t index, jocelin::geo::Annulus annulus) {
+    sample.image_annuli.resize(sample.image_paths.size());
+    sample.image_annuli[index] = annulus;
+    sample.image_rois.resize(sample.image_paths.size());
+    sample.image_rois[index] = {};
 }
 }
 
@@ -28,8 +37,30 @@ int apply_roi_batch(TaskDatasetBinding& data, const RoiBatchRequest& request) {
     for (TaskSampleBinding& sample : data.samples) { samples.emplace(sample.sample_id, &sample); }
     TaskSampleBinding* source = samples[request.source_id];
     const size_t index = request.image_index;
-    if (!source || current == request.ids.end() || index >= source->image_paths.size() ||
-        !request.effective.isValid()) { return -1; }
+    if (!source || current == request.ids.end() || index >= source->image_paths.size()) { return -1; }
+
+    if (request.shape == RoiShape::Annulus) {
+        if (request.auto_match || !request.annulus.valid()) { return -1; }
+        store_annulus(*source, index, request.annulus);
+        int skipped = 0;
+        const auto first = request.scope == RoiApplyScope::Forward ? current + 1 : request.ids.begin();
+        for (auto it = first; it != request.ids.end(); ++it) {
+            TaskSampleBinding* sample = samples[*it];
+            if (!sample) { continue; }
+            for (size_t i = 0; i < sample->image_paths.size(); ++i) {
+                if (sample == source && i == index) { continue; }
+                const QSize size = roi_image_size(sample->image_paths[i]);
+                if (size.isEmpty() || !request.annulus.fits(size.width(), size.height())) {
+                    ++skipped;
+                    continue;
+                }
+                store_annulus(*sample, i, request.annulus);
+            }
+        }
+        return skipped;
+    }
+
+    if (!request.effective.isValid()) { return -1; }
 
     QImage pattern;
     if (request.auto_match) {

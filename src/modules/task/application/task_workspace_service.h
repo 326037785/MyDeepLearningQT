@@ -92,6 +92,7 @@ public:
     TaskDatasetStats dataset_stats() const;
     TaskSplitStats split_stats() const;
     void refresh_quality();
+    int apply_annotation_updates(TaskDatasetBinding updates);
 
     void set_sample_selected(const std::string& sample_id, bool selected);
     void set_sample_split(const std::string& sample_id, const std::string& split);

@@ -1,3 +1,4 @@
+#include "modules/task/application/annular_samples.h"
 #include "modules/task/application/task_workspace_service.h"
 #include "modules/task/integration/storage/model_weight_assets.h"
 #include <QDateTime>
@@ -158,7 +159,11 @@ jocelin::inference::InferenceTarget inference_target(
 }
 
 void set_input_geometry(jocelin::inference::InferenceTarget& target,
-                        const TaskSampleBinding& sample, size_t index) {
+                        const TaskSampleBinding& sample, size_t index, bool segmentation) {
+    if (segmentation) {
+        const jocelin::geo::Annulus ring = sample.image_annulus(index);
+        if (ring.valid()) { set_annular_mapping(target, ring); }
+    }
     const QRect roi = sample.image_roi(index);
     if (roi.isValid()) {
         target.roi = cv::Rect(roi.x(), roi.y(), roi.width(), roi.height());
@@ -968,7 +973,8 @@ void TaskWorkspaceService::refresh_supervision(std::map<std::string, const TaskS
                 if (QFileInfo(QString::fromStdString(sample.image_paths[i])).absoluteFilePath() ==
                     QFileInfo(QString::fromStdString(path)).absoluteFilePath()) {
                     if (target.available) {
-                        set_input_geometry(target, sample, i);
+                        set_input_geometry(target, sample, i,
+                            std::holds_alternative<jocelin::result::sg::SgResult>(entry.result));
                     }
                     break;
                 }
@@ -1073,6 +1079,32 @@ void TaskWorkspaceService::assign_reproducible_split(
     assign_smart_split(
         task(), binding(), train_percent, validation_percent, test_percent,
         seed, replace_manual_overrides, sample_ids);
+}
+
+int TaskWorkspaceService::apply_annotation_updates(TaskDatasetBinding updates) {
+    if (task().task != "sg" || updates.samples.empty()) { return 0; }
+    auto& data = binding();
+    std::map<std::string, TaskSampleBinding*> samples;
+    for (auto& sample : data.samples) { samples.emplace(sample.sample_id, &sample); }
+    for (const auto& update : updates.samples) {
+        const auto found = samples.find(update.sample_id);
+        if (found == samples.end() || found->second->image_paths != update.image_paths) {
+            throw std::runtime_error("Dataset changed during annotation import");
+        }
+    }
+    const bool added = data.classes.size() != updates.classes.size();
+    data.classes = std::move(updates.classes);
+    std::map<std::string, const TaskSampleBinding*> edited;
+    for (auto& update : updates.samples) {
+        TaskSampleBinding& sample = *samples.at(update.sample_id);
+        clear_segmentation_target_issues(sample);
+        sample.regions = std::move(update.regions);
+        sample.annotation_state = std::move(update.annotation_state);
+        edited.emplace(sample.sample_id, &sample);
+    }
+    if (added) { refresh_supervision(); }
+    else { refresh_supervision(std::move(edited)); }
+    return static_cast<int>(updates.samples.size());
 }
 
 void TaskWorkspaceService::set_segmentation_mask(
@@ -1609,7 +1641,7 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
             if (include) {
                 images.push_back(image);
                 targets.push_back(target);
-                set_input_geometry(targets.back(), sample, i);
+                set_input_geometry(targets.back(), sample, i, task_type == jocelin::config::ToolType::Sg);
             }
         }
     }

@@ -13,6 +13,11 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFutureWatcher>
+#include <QProgressDialog>
+#include <QtConcurrentRun>
 #include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
@@ -229,15 +234,70 @@ DatasetSelectionView::DatasetSelectionView(QWidget* parent) : QWidget(parent) {
                 QMessageBox::warning(this, tr("Import"), tr("Annotation import requires a segmentation task."));
                 return;
             }
-            const QString format = QInputDialog::getItem(this, tr("Import annotations"),
-                tr("Source format"), {"Native", "LabelMe"}, 0, false);
-            if (format.isEmpty()) {
-                return;
-            }
+            QDialog options(this);
+            options.setWindowTitle(tr("Import annotations"));
+            QVBoxLayout layout(&options);
+            layout.addWidget(new QLabel(tr("Source format"), &options));
+            QComboBox formats(&options);
+            formats.addItems({"Native", "LabelMe"});
+            layout.addWidget(&formats);
+            QCheckBox only(tr("Annotation only"), &options);
+            only.setToolTip(tr("Replace matching annotations only. Keep the current images and unmatched annotations."));
+            layout.addWidget(&only);
+            QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &options);
+            layout.addWidget(&buttons);
+            connect(&buttons, &QDialogButtonBox::accepted, &options, &QDialog::accept);
+            connect(&buttons, &QDialogButtonBox::rejected, &options, &QDialog::reject);
+            if (options.exec() != QDialog::Accepted) { return; }
+            const QString format = formats.currentText();
             const QString source = QFileDialog::getExistingDirectory(
                 this, tr("Select annotation package"));
             if (source.isEmpty()) return;
             try {
+                if (only.isChecked()) {
+                    const AnnotationExchangeFormat codec = format == "LabelMe"
+                        ? AnnotationExchangeFormat::LabelMe : AnnotationExchangeFormat::StudioNative;
+                    QProgressDialog progress(tr("Matching annotations…"), tr("Cancel"), 0, 0, this);
+                    progress.setWindowModality(Qt::ApplicationModal);
+                    progress.setMinimumDuration(0);
+                    struct ReadResult {
+                        TaskDatasetBinding updates;
+                        QString error;
+                    };
+                    QFutureWatcher<ReadResult> watcher;
+                    connect(&watcher, &QFutureWatcher<ReadResult>::finished, &progress, &QDialog::accept);
+                    TaskWorkspaceService* owner = service_;
+                    const int node = owner->node_id();
+                    const int total = static_cast<int>(owner->binding().samples.size());
+                    // The reader needs identities and paths only, never the existing pixel runs.
+                    TaskDatasetBinding inventory;
+                    inventory.classes = owner->binding().classes;
+                    inventory.samples.reserve(total);
+                    for (const TaskSampleBinding& sample : owner->binding().samples) {
+                        TaskSampleBinding& input = inventory.samples.emplace_back();
+                        input.sample_id = sample.sample_id;
+                        input.image_paths = sample.image_paths;
+                    }
+                    watcher.setFuture(QtConcurrent::run([source, codec, data = std::move(inventory)]() -> ReadResult {
+                        try {
+                            return {AnnotationExchange::annotations_only(source, codec, data), {}};
+                        } catch (const std::exception& error) {
+                            return {{}, QString::fromUtf8(error.what())};
+                        }
+                    }));
+                    if (progress.exec() != QDialog::Accepted || service_ != owner || !service_ ||
+                        service_->node_id() != node) { return; }
+                    ReadResult result = watcher.result();
+                    if (!result.error.isEmpty()) { throw std::runtime_error(result.error.toStdString()); }
+                    const int matched = service_->apply_annotation_updates(std::move(result.updates));
+                    if (matched > 0) {
+                        refresh();
+                        if (changed) { changed(); }
+                    }
+                    QMessageBox::information(this, tr("Annotations imported"),
+                        tr("%1 updated · %2 skipped").arg(matched).arg(total - matched));
+                    return;
+                }
                 auto imported =
                     format == "LabelMe" ? AnnotationExchange::import_labelme(source)
                                         : AnnotationExchange::import_auto(source);

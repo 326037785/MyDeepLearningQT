@@ -47,6 +47,8 @@ public:
     bool load(const QString& image_path, const QString& mask_path, QString* error);
     QRectF image_target() const;
     const QImage& mask_image() const { return mask_; }
+    const QImage& source_image() const { return image_; }
+    QImage annotation_overlay() const { return overlay_visible_ ? overlay_ : QImage{}; }
     void mark_saved();
     void clear();
     bool save(const QString& mask_path, QString* error);

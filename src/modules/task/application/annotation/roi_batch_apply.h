@@ -1,5 +1,7 @@
 #pragma once
 
+#include <common/geometry/annular.h>
+
 #include <QRect>
 #include <string>
 #include <vector>
@@ -7,6 +9,7 @@
 namespace studio {
 struct TaskDatasetBinding;
 enum class RoiApplyScope { All, Forward, Specific };
+enum class RoiShape { Rectangle, Annulus };
 
 struct RoiBatchRequest {
     std::string source_id;
@@ -18,6 +21,8 @@ struct RoiBatchRequest {
     // Ordered working set after filtering.
     std::vector<std::string> ids;
     double max_error = 0.10;
+    RoiShape shape = RoiShape::Rectangle;
+    jocelin::geo::Annulus annulus{};
 };
 
 // Returns the number of skipped images, or -1 if the source is unavailable.
