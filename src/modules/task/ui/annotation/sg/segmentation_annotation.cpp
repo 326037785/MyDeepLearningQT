@@ -1904,10 +1904,10 @@ void SegmentationAnnotationWidget::refresh_samples(
 }
 
 void SegmentationAnnotationWidget::set_inference_result(
-    const InferenceResultSet* result, const QHash<int, QString>& model_classes,
+    std::function<const InferenceResultSet*()> current_result, const QHash<int, QString>& model_classes,
     const std::vector<jocelin::model::ModelClass>& model_schema,
     const std::vector<AnnotationClass>& task_classes) {
-    inference_results_ = result ? result->samples : std::vector<ResultReference>{};
+    current_result_ = std::move(current_result);
     prediction_class_names_ = model_classes;
     prediction_model_schema_ = model_schema;
     prediction_task_classes_ = task_classes;
@@ -1934,54 +1934,57 @@ void SegmentationAnnotationWidget::refresh_inference_layers() {
     canvas_->set_prediction_overlay({});
     canvas_->set_heatmap_overlay({});
     const TaskSampleBinding& sample = sample_bindings_[static_cast<size_t>(current_index_)];
-    for (const auto& reference : inference_results_) {
-        const auto* value = std::get_if<jocelin::result::sg::SgResult>(&reference.result);
-        if (!value || reference.source_sample_id != sample.sample_id ||
-            QFileInfo(QString::fromStdString(value->image_path)).absoluteFilePath() !=
-                QFileInfo(QString::fromStdString(sample.image_paths.front())).absoluteFilePath()) {
-            continue;
-        }
-        if (result_details_) {
-            const jocelin::metric::MetricResult benchmark = value->metrics.benchmark();
-            const QString unavailable = QStringLiteral("—");
-            result_details_->setText(
-                tr("Confidence: %1\nPredicted area: %2 px\n%3: %4\nPrecision: %5\nRecall: %6\nF1: %7")
-                    .arg(value->mean_confidence, 0, 'f', 4)
-                    .arg(value->predicted_area)
-                    .arg(QString::fromStdString(benchmark.metric_name))
-                    .arg(value->metrics.available ? QString::number(benchmark.primary_value, 'f', 4) : unavailable)
-                    .arg(value->metrics.available ? QString::number(value->metrics.precision, 'f', 4) : unavailable)
-                    .arg(value->metrics.available ? QString::number(value->metrics.recall, 'f', 4) : unavailable)
-                    .arg(value->metrics.available ? QString::number(value->metrics.f1, 'f', 4) : unavailable));
-        }
-        if (confusion_matrix_) {
-            const auto& matrix = value->metrics.confusion_matrix;
-            if (value->metrics.available && !matrix.empty()) {
-                const size_t class_count = matrix.size();
-                QStringList class_names;
-                if (prediction_model_schema_.size() == class_count) {
-                    for (const auto& value_class : prediction_model_schema_) {
-                        class_names.push_back(QString::fromStdString(value_class.name));
-                    }
-                } else {
-                    for (size_t index = 0; index < class_count; ++index) {
-                        class_names.push_back(prediction_class_names_.value(
-                            static_cast<int>(index), tr("Class %1").arg(static_cast<int>(index))));
-                    }
-                }
-                populate_confusion_matrix_table(confusion_matrix_, matrix, class_names, class_names);
-                confusion_matrix_->show();
-            } else {
-                confusion_matrix_->hide();
+    const auto* result = current_result_ ? current_result_() : nullptr;
+    if (result) {
+        for (const auto& reference : result->samples) {
+            const auto* value = std::get_if<jocelin::result::sg::SgResult>(&reference.result);
+            if (!value || reference.source_sample_id != sample.sample_id ||
+                QFileInfo(QString::fromStdString(value->image_path)).absoluteFilePath() !=
+                    QFileInfo(QString::fromStdString(sample.image_paths.front())).absoluteFilePath()) {
+                continue;
             }
+            if (result_details_) {
+                const QString unavailable = QStringLiteral("—");
+                result_details_->setText(
+                    tr("Confidence: %1\nPredicted area: %2 px\n%3: %4\nPrecision: %5\nRecall: %6\nF1: %7")
+                        .arg(value->metrics.prediction.confidence_count ? QString::number(value->mean_confidence, 'f', 4) : unavailable)
+                        .arg(value->predicted_area)
+                        .arg(tr("Mean IoU"))
+                        .arg(value->metrics.available ? QString::number(value->metrics.mean_iou, 'f', 4) : unavailable)
+                        .arg(value->metrics.available ? QString::number(value->metrics.precision, 'f', 4) : unavailable)
+                        .arg(value->metrics.available ? QString::number(value->metrics.recall, 'f', 4) : unavailable)
+                        .arg(value->metrics.available ? QString::number(value->metrics.f1, 'f', 4) : unavailable));
+            }
+            if (confusion_matrix_) {
+                const auto& matrix = value->metrics.confusion_matrix;
+                if (value->metrics.available && !matrix.empty()) {
+                    const size_t class_count = matrix.size();
+                    QStringList class_names;
+                    if (prediction_model_schema_.size() == class_count) {
+                        for (const auto& value_class : prediction_model_schema_) {
+                            class_names.push_back(QString::fromStdString(value_class.name));
+                        }
+                    } else {
+                        for (size_t index = 0; index < class_count; ++index) {
+                            class_names.push_back(prediction_class_names_.value(
+                                static_cast<int>(index), tr("Class %1").arg(static_cast<int>(index))));
+                        }
+                    }
+                    populate_confusion_matrix_table(confusion_matrix_, matrix, class_names, class_names);
+                    confusion_matrix_->show();
+                } else {
+                    confusion_matrix_->hide();
+                }
+            }
+            canvas_->set_prediction_overlay(prediction_overlay_from_result(
+                                                *value, prediction_model_schema_, prediction_task_classes_),
+                                            present_result(*value, prediction_class_names_));
+            if (!value->result_name.empty() && !value->save_dir.empty()) {
+                canvas_->set_heatmap_overlay(QImage(QDir(QString::fromStdString(value->save_dir))
+                    .filePath(QString::fromStdString(value->result_name) + "_heatmap.png")));
+            }
+            break;
         }
-        canvas_->set_prediction_overlay(prediction_overlay_from_result(
-                                            *value, prediction_model_schema_, prediction_task_classes_),
-                                        present_result(*value, prediction_class_names_));
-        if (!value->result_name.empty() && !value->save_dir.empty())
-            canvas_->set_heatmap_overlay(QImage(QDir(QString::fromStdString(value->save_dir))
-                .filePath(QString::fromStdString(value->result_name) + "_heatmap.png")));
-        break;
     }
     const QImage training_mask(QString::fromStdString(sample.training_mask_path));
     canvas_->set_mask_overlay(neutral_mask_overlay(training_mask));

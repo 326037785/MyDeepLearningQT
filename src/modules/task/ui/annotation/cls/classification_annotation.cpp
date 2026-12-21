@@ -374,11 +374,12 @@ ClassificationAnnotationWidget::ClassificationAnnotationWidget(QWidget* parent, 
 }
 
 void ClassificationAnnotationWidget::set_inference_result(
-    const InferenceResultSet* result,
+    std::function<const InferenceResultSet*()> current_result,
     const QStringList& model_classes,
     const jocelin::metric::cls::ClsScopeMetrics* aggregate)
 {
-    inference_results_ = result ? result->samples : std::vector<ResultReference>{};
+    current_result_ = std::move(current_result);
+    const auto* result = current_result_ ? current_result_() : nullptr;
     prediction_class_names_ = model_classes;
     if (model_metrics_) {
         if (!result) {
@@ -438,8 +439,9 @@ void ClassificationAnnotationWidget::refresh_inference_result() {
     confidence_ = 0.0;
     current_heatmap_ = {};
 
-    if (current_row_ >= 0 && current_row_ < image_paths_.size()) {
-        for (const auto& reference : inference_results_) {
+    const auto* result = current_result_ ? current_result_() : nullptr;
+    if (result && current_row_ >= 0 && current_row_ < image_paths_.size()) {
+        for (const auto& reference : result->samples) {
             const auto* value = std::get_if<jocelin::result::cls::ClsResult>(&reference.result);
             if (!value || reference.source_sample_id != sample_bindings_[static_cast<size_t>(current_row_)].sample_id ||
                 QFileInfo(QString::fromStdString(value->image_path)).absoluteFilePath() != image_paths_[current_row_]) continue;

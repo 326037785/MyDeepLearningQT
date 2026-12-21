@@ -45,6 +45,9 @@ private:
         bool numeric = false;
     };
     struct RowData {
+        size_t result_index = 0;
+        QString split;
+        bool included = false;
         QString sample_id;
         QString image_path;
         bool openable = false;
@@ -68,7 +71,6 @@ private:
     void sort_rows();
     void update_empty_state();
     void set_performance_value(const QString& key, const QString& text);
-    std::optional<QSet<QString>> performance_scope_samples() const;
 
     TaskWorkspaceService* service_ = nullptr;
     TaskWorkspaceService* bound_filter_service_ = nullptr;

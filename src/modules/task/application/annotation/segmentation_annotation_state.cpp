@@ -6,17 +6,22 @@
 #include <set>
 
 namespace studio {
-namespace {
 
-bool valid_target(const std::vector<AnnotationClass>& classes, TaskSampleBinding& sample) {
+void clear_segmentation_target_issues(TaskSampleBinding& sample) {
     auto& issues = sample.quality_issues;
     issues.erase(std::remove_if(issues.begin(), issues.end(), [](const auto& value) {
         return value == "segmentation target is outside image bounds" ||
             value == "segmentation target contains undefined class values" ||
             value == "mask is unreadable" || value == "mask dimensions do not match the sample image";
     }), issues.end());
-    const QSize dimensions = sample.image_paths.empty() ? QSize{}
-        : QImageReader(QString::fromStdString(sample.image_paths.front())).size();
+}
+
+namespace {
+
+bool valid_target(const std::vector<AnnotationClass>& classes, TaskSampleBinding& sample,
+                  const QSize& dimensions) {
+    clear_segmentation_target_issues(sample);
+    auto& issues = sample.quality_issues;
     bool bounds = true, labels = true;
     for (const auto& region : sample.regions)
         for (const auto& run : region.vRun) {
@@ -37,6 +42,7 @@ bool has_foreground(const TaskSampleBinding& sample) {
 } // namespace
 
 void confirm_empty_segmentation_annotation(TaskSampleBinding& sample) {
+    clear_segmentation_target_issues(sample);
     sample.regions.clear();
     sample.annotation_state = "annotated";
 }
@@ -44,8 +50,13 @@ void confirm_empty_segmentation_annotation(TaskSampleBinding& sample) {
 void refresh_segmentation_annotation(
     const std::vector<AnnotationClass>& classes, TaskSampleBinding& sample)
 {
-    if (!valid_target(classes, sample)) sample.annotation_state = "unannotated";
-    else if (has_foreground(sample)) sample.annotation_state = "annotated";
+    const QSize dimensions = sample.image_paths.empty() || sample.regions.empty() ? QSize{}
+        : QImageReader(QString::fromStdString(sample.image_paths.front())).size();
+    if (!valid_target(classes, sample, dimensions)) {
+        sample.annotation_state = "unannotated";
+    } else if (has_foreground(sample)) {
+        sample.annotation_state = "annotated";
+    }
 }
 
 bool commit_segmentation_mask(
@@ -68,7 +79,7 @@ bool commit_segmentation_mask(
     auto region = jocelin::geo::label_image_to_region_simd_omp({labels.constBits(), labels.height(),
         labels.width(), static_cast<size_t>(labels.bytesPerLine())});
     if (!region.empty()) sample.regions.push_back(std::move(region));
-    if (!valid_target(classes, sample)) {
+    if (!valid_target(classes, sample, dimensions)) {
         sample.regions.clear();
         return false;
     }

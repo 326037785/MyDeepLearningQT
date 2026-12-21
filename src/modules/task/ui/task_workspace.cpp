@@ -434,7 +434,7 @@ QWidget* TaskWorkspace::build_annotation_page() {
     segmentation_->samples_empty_requested = [this](const std::vector<std::string>& ids) {
         if (!service_) return;
         try {
-            for (const auto& node_id : ids) service_->set_segmentation_sample_empty(node_id);
+            service_->set_segmentation_samples_empty(ids);
             segmentation_->refresh_samples(service_->binding().samples, ids);
             domain_changed();
         } catch (const std::exception& error) {
@@ -717,7 +717,11 @@ void TaskWorkspace::refresh_inference_result() {
         detection_annotation_->refresh_prediction();
         return;
     }
-    const InferenceResultSet* selected = service_ && service_->source_node_id() != 0 ? service_->selected_inference_result() : nullptr;
+    // Resolve on each image change because a partial inference can replace the result set.
+    const auto current_result = [this]() -> const InferenceResultSet* {
+        return service_ && service_->source_node_id() != 0 ? service_->selected_inference_result() : nullptr;
+    };
+    const InferenceResultSet* selected = current_result();
     QStringList classes;
     QHash<int, QString> segmentation_class_names;
     if (model) {
@@ -729,18 +733,35 @@ void TaskWorkspace::refresh_inference_result() {
     }
     if (!service_ || service_->task().task == "sg") {
         if (model && service_) {
-            segmentation_->set_inference_result(selected, segmentation_class_names,
+            segmentation_->set_inference_result(current_result, segmentation_class_names,
                                                 model->classes, service_->binding().classes);
         } else {
-            segmentation_->set_inference_result(selected, segmentation_class_names);
+            segmentation_->set_inference_result(current_result, segmentation_class_names);
         }
     }
     if (!service_ || service_->task().task == "cls") {
-        jocelin::metric::cls::ClsScopeMetrics cls_metrics;
+        std::optional<jocelin::inference::InferenceMetric> filtered;
+        const jocelin::metric::cls::ClsScopeMetrics* metrics = nullptr;
         if (service_ && selected) {
-            cls_metrics = service_->classification_metrics(*selected);
+            QSet<QString> ids;
+            for (const auto& sample : service_->binding().samples) {
+                if (sample.selected) {
+                    ids.insert(QString::fromStdString(sample.sample_id));
+                }
+            }
+            std::vector<const ResultReference*> included;
+            for (const auto& entry : selected->samples) {
+                if (ids.contains(QString::fromStdString(entry.source_sample_id))) {
+                    included.push_back(&entry);
+                }
+            }
+            if (included.size() != selected->samples.size()) {
+                filtered = service_->metrics(*selected, included);
+            }
+            const auto& scope = filtered ? *filtered : service_->full_metrics(*selected);
+            metrics = std::get_if<jocelin::metric::cls::ClsScopeMetrics>(&scope);
         }
-        classification_->set_inference_result(selected, classes, selected ? &cls_metrics : nullptr);
+        classification_->set_inference_result(current_result, classes, metrics);
     }
 }
 
@@ -909,6 +930,7 @@ void TaskWorkspace::domain_changed() {
             if (service_ && annotation_browser_ && active_step_ == Step::Annotation) {
                 annotation_browser_->filter()->refresh_classes();
                 annotation_browser_->apply_filter();
+                refresh_inference_result();
             }
         });
     }

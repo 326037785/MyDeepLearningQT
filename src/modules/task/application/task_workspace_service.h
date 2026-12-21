@@ -78,12 +78,9 @@ public:
     const QString& selected_model_id() const { return selected_model_id_; }
     const QString& selected_weight_id() const { return selected_weight_id_; }
     const InferenceResultSet* selected_inference_result() const;
-    jocelin::result::cls::ClsScopeMetrics classification_metrics(
-        const InferenceResultSet& results, const QSet<QString>* sample_ids = nullptr) const;
-    jocelin::metric::sg::SgMetrics segmentation_metrics(
-        const InferenceResultSet& results, const QSet<QString>* sample_ids = nullptr) const;
-    jocelin::metric::od::OdScopeMetrics detection_metrics(
-        const InferenceResultSet& results, const QSet<QString>* sample_ids = nullptr) const;
+    const jocelin::inference::InferenceMetric& full_metrics(const InferenceResultSet& results) const;
+    jocelin::inference::InferenceMetric metrics(
+        const InferenceResultSet& results, const std::vector<const ResultReference*>& selected) const;
     TaskDatasetBinding& binding();
     const TaskDatasetBinding& binding() const;
     const DatasetConfig& source_dataset() const;
@@ -109,7 +106,8 @@ public:
         bool replace_manual_overrides = false,
         const std::vector<std::string>& sample_ids = {});
     void set_segmentation_mask(const std::string& sample_id, const QImage& mask);
-    void set_segmentation_sample_empty(const std::string& sample_id);
+    void set_segmentation_samples_empty(const std::vector<std::string>& ids);
+    void set_segmentation_sample_empty(const std::string& id) { set_segmentation_samples_empty({id}); }
     void set_detection_boxes(const std::string& sample_id,
                              const std::vector<jocelin::meta::BboxComp>& boxes,
                              bool confirmed_empty = false);
@@ -152,6 +150,7 @@ public:
         const std::map<std::string, double>& inference_times_ms = {});
 
 private:
+    void refresh_supervision(std::map<std::string, const TaskSampleBinding*> samples = {});
     TaskSampleBinding& require_sample(const std::string& sample_id);
     AnnotationClass& require_class(const std::string& class_id);
 

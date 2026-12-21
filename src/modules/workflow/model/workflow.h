@@ -6,7 +6,7 @@
 #include <common/config/runtime_route.h>
 #include <common/meta/bbox_comp.h>
 #include <common/model/model_list.h>
-#include <Result/cls/cls_result.h>
+#include <inference/inference_service.h>
 #include <Result/od/od_result.h>
 #include <Result/sg/sg_result.h>
 
@@ -146,6 +146,7 @@ struct InferenceResultSet {
     std::string weight_format = "libtorch";
     std::string result_directory;
     std::vector<ResultReference> samples;
+    mutable std::optional<jocelin::inference::InferenceMetric> full_metrics;
 };
 
 struct TaskRuntimeState {

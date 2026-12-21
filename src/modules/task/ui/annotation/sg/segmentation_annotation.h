@@ -186,7 +186,7 @@ public:
     void refresh_samples(const std::vector<TaskSampleBinding>& samples,
                          const std::vector<std::string>& reload_sample_ids);
     MaskCanvas* canvas() const { return canvas_; }
-    void set_inference_result(const InferenceResultSet* result,
+    void set_inference_result(std::function<const InferenceResultSet*()> current_result,
                               const QHash<int, QString>& model_classes = {},
                               const std::vector<jocelin::model::ModelClass>& model_schema = {},
                               const std::vector<AnnotationClass>& task_classes = {});
@@ -213,7 +213,7 @@ private:
 
     std::vector<TaskSampleBinding> sample_bindings_;
     QStringList display_names_;
-    std::vector<ResultReference> inference_results_;
+    std::function<const InferenceResultSet*()> current_result_;
     QHash<int, QString> prediction_class_names_;
     std::vector<jocelin::model::ModelClass> prediction_model_schema_;
     std::vector<AnnotationClass> prediction_task_classes_;

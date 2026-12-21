@@ -144,6 +144,30 @@ jocelin::geo::Region training_mask_region(const std::string& path) {
         mask.height(), mask.width(), static_cast<size_t>(mask.bytesPerLine())});
 }
 
+jocelin::inference::InferenceTarget inference_target(
+    const TaskSampleBinding& sample, const std::vector<int>& labels) {
+    jocelin::inference::InferenceTarget target;
+    target.available = !labels.empty() && sample.annotation_state == "annotated";
+    if (target.available) {
+        target.class_label = sample.class_label;
+        target.regions = sample.regions;
+        target.bbox_comps = sample.bbox_comps;
+        remap_labels(target.class_label, target.regions, target.bbox_comps, labels);
+    }
+    return target;
+}
+
+void set_input_geometry(jocelin::inference::InferenceTarget& target,
+                        const TaskSampleBinding& sample, size_t index) {
+    const QRect roi = sample.image_roi(index);
+    if (roi.isValid()) {
+        target.roi = cv::Rect(roi.x(), roi.y(), roi.width(), roi.height());
+    }
+    if (!sample.training_mask_path.empty()) {
+        target.mask.push_back(training_mask_region(sample.training_mask_path));
+    }
+}
+
 std::string split_stratum(
     const TaskNodeConfig& task,
     const TaskSampleBinding& sample)
@@ -902,11 +926,85 @@ void TaskWorkspaceService::refresh_quality() {
     }
 }
 
-void TaskWorkspaceService::set_segmentation_sample_empty(const std::string& sample_id) {
-    if (task().task != "sg")
+void TaskWorkspaceService::refresh_supervision(std::map<std::string, const TaskSampleBinding*> samples) {
+    if (task().runtime.results.empty()) {
+        return;
+    }
+    if (samples.empty()) {
+        for (const auto& sample : binding().samples) {
+            samples.emplace(sample.sample_id, &sample);
+        }
+    }
+    const auto schema = training_classes();
+    for (auto& set : task().runtime.results) {
+        const auto* model = task().model_list.find(set.model_id);
+        if (!model) {
+            continue;
+        }
+        auto labels = class_permutation(schema, model->classes);
+        if (labels && task().task == "sg" && labels->front() != 0) {
+            labels.reset();
+        }
+        const int classes = static_cast<int>(model->classes.size());
+        for (auto& entry : set.samples) {
+            const auto found = samples.find(entry.source_sample_id);
+            if (found == samples.end()) {
+                continue;
+            }
+            const auto& sample = *found->second;
+            set.full_metrics.reset();
+            auto target = labels ? inference_target(sample, *labels) : jocelin::inference::InferenceTarget{};
+            if (auto* cls = std::get_if<jocelin::result::cls::ClsResult>(&entry.result)) {
+                cls->target_class.reset();
+                if (target.available && target.class_label >= 0) {
+                    cls->target_class = target.class_label;
+                }
+                continue;
+            }
+            const auto& path = std::visit([](const auto& value) -> const std::string& {
+                return value.image_path;
+            }, entry.result);
+            for (size_t i = 0; i < sample.image_paths.size(); ++i) {
+                if (QFileInfo(QString::fromStdString(sample.image_paths[i])).absoluteFilePath() ==
+                    QFileInfo(QString::fromStdString(path)).absoluteFilePath()) {
+                    if (target.available) {
+                        set_input_geometry(target, sample, i);
+                    }
+                    break;
+                }
+            }
+            if (auto* sg = std::get_if<jocelin::result::sg::SgResult>(&entry.result)) {
+                jocelin::inference::reevaluate(*sg, target, classes);
+            } else {
+                jocelin::inference::reevaluate(std::get<jocelin::result::od::OdResult>(entry.result), target, classes);
+            }
+        }
+    }
+}
+
+void TaskWorkspaceService::set_segmentation_samples_empty(const std::vector<std::string>& ids) {
+    if (task().task != "sg") {
         throw std::runtime_error("empty targets are not supported by this Task");
-    confirm_empty_segmentation_annotation(require_sample(sample_id));
-    refresh_quality();
+    }
+    if (ids.empty()) {
+        return;
+    }
+    std::set<std::string> requested(ids.begin(), ids.end());
+    std::vector<TaskSampleBinding*> selected;
+    for (auto& sample : binding().samples) {
+        if (requested.erase(sample.sample_id)) {
+            selected.push_back(&sample);
+        }
+    }
+    if (!requested.empty()) {
+        throw std::runtime_error("Task sample does not exist");
+    }
+    std::map<std::string, const TaskSampleBinding*> changed;
+    for (auto* sample : selected) {
+        confirm_empty_segmentation_annotation(*sample);
+        changed.emplace(sample->sample_id, sample);
+    }
+    refresh_supervision(std::move(changed));
 }
 
 TaskSampleBinding& TaskWorkspaceService::require_sample(const std::string& sample_id) {
@@ -989,9 +1087,11 @@ void TaskWorkspaceService::set_segmentation_mask(
     if (!commit_segmentation_mask(binding().classes, edited, mask)) {
         throw std::runtime_error(edited.quality_issues.front());
     }
+    // The edit was checked against this image. Keep existing source-file diagnostics.
+    clear_segmentation_target_issues(sample);
     sample.regions = std::move(edited.regions);
     sample.annotation_state = std::move(edited.annotation_state);
-    refresh_quality();
+    refresh_supervision({{sample_id, &sample}});
 }
 
 void TaskWorkspaceService::set_class_for_sample(
@@ -1005,6 +1105,7 @@ void TaskWorkspaceService::set_class_for_sample(
     TaskSampleBinding& sample = require_sample(sample_id);
     sample.class_label = label;
     refresh_classification_annotation(binding().classes, sample);
+    refresh_supervision({{sample_id, &sample}});
 }
 
 void TaskWorkspaceService::set_detection_boxes(
@@ -1032,6 +1133,7 @@ void TaskWorkspaceService::set_detection_boxes(
     sample.bbox_comps = boxes;
     // Only an explicit review confirms that an empty target is a negative sample.
     sample.annotation_state = boxes.empty() && !confirmed_empty ? "unannotated" : "annotated";
+    refresh_supervision({{sample_id, &sample}});
 }
 
 std::string TaskWorkspaceService::add_class(
@@ -1053,6 +1155,7 @@ std::string TaskWorkspaceService::add_class(
     const int color_index = static_cast<int>(binding().classes.size()) + (task().task == "sg" ? 0 : 1);
     const std::string id = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
     binding().classes.push_back({id, name, color.empty() ? default_class_color(color_index) : color});
+    refresh_supervision();
     return id;
 }
 
@@ -1068,6 +1171,7 @@ void TaskWorkspaceService::rename_class(const std::string& class_id, const std::
     }
     AnnotationClass& value = require_class(class_id);
     value.name = name;
+    refresh_supervision();
 }
 
 void TaskWorkspaceService::set_class_color(const std::string& class_id, const std::string& color) {
@@ -1092,6 +1196,7 @@ std::vector<int> TaskWorkspaceService::remove_class(const std::string& class_id)
             refresh_segmentation_annotation(data.classes, sample);
         }
     }
+    refresh_supervision();
     return labels;
 }
 
@@ -1494,14 +1599,7 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
         if (detection && sample.image_paths.size() != 1) {
             continue;
         }
-        jocelin::inference::InferenceTarget target;
-        target.available = sample.annotation_state == "annotated";
-        if (target.available) {
-            target.class_label = sample.class_label;
-            target.regions = sample.regions;
-            target.bbox_comps = sample.bbox_comps;
-            remap_labels(target.class_label, target.regions, target.bbox_comps, *labels);
-        }
+        const auto target = inference_target(sample, *labels);
         for (size_t i = 0; i < sample.image_paths.size(); ++i) {
             const std::string& image = sample.image_paths[i];
             const auto name = QFileInfo(QString::fromStdString(image)).fileName().toStdString();
@@ -1511,13 +1609,7 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
             if (include) {
                 images.push_back(image);
                 targets.push_back(target);
-                const QRect roi = sample.image_roi(i);
-                if (roi.isValid()) {
-                    targets.back().roi = cv::Rect(roi.x(), roi.y(), roi.width(), roi.height());
-                }
-                if (!sample.training_mask_path.empty()) {
-                    targets.back().mask.push_back(training_mask_region(sample.training_mask_path));
-                }
+                set_input_geometry(targets.back(), sample, i);
             }
         }
     }
@@ -1593,78 +1685,50 @@ void TaskWorkspaceService::record_inference_started() {
     task().runtime.inference_status = "running";
 }
 
-jocelin::result::cls::ClsScopeMetrics TaskWorkspaceService::classification_metrics(
-    const InferenceResultSet& results, const QSet<QString>* sample_ids) const {
-    const auto* model = find_model(QString::fromStdString(results.model_id));
-    if (!model || model->classes.empty()) {
-        return {};
-    }
-    const int count = static_cast<int>(model->classes.size());
-    std::vector<int> predictions;
-    std::vector<int> targets;
-    for (const ResultReference& entry : results.samples) {
-        if (sample_ids && !sample_ids->contains(QString::fromStdString(entry.source_sample_id))) {
-            continue;
+const jocelin::inference::InferenceMetric& TaskWorkspaceService::full_metrics(
+    const InferenceResultSet& results) const {
+    if (!results.full_metrics) {
+        std::vector<const ResultReference*> all;
+        all.reserve(results.samples.size());
+        for (const auto& entry : results.samples) {
+            all.push_back(&entry);
         }
-        const auto* value = std::get_if<jocelin::result::cls::ClsResult>(&entry.result);
-        if (!value || !value->target_class.has_value() ||
-            value->predicted_class < -1 || value->predicted_class >= count ||
-            *value->target_class < 0 || *value->target_class >= count) {
-            continue;
-        }
-        predictions.push_back(value->predicted_class);
-        targets.push_back(*value->target_class);
+        results.full_metrics = metrics(results, all);
     }
-    if (predictions.empty()) {
-        return {};
-    }
-    return jocelin::result::cls::evaluate_scope(predictions, targets, count);
+    return *results.full_metrics;
 }
 
-jocelin::metric::sg::SgMetrics TaskWorkspaceService::segmentation_metrics(
-    const InferenceResultSet& results, const QSet<QString>* sample_ids) const {
-    std::vector<jocelin::metric::sg::SgMetrics> metrics;
-    for (const ResultReference& entry : results.samples) {
-        if (sample_ids && !sample_ids->contains(QString::fromStdString(entry.source_sample_id))) {
-            continue;
+jocelin::inference::InferenceMetric TaskWorkspaceService::metrics(
+    const InferenceResultSet& results, const std::vector<const ResultReference*>& selected) const {
+    if (task().task == "cls") {
+        const auto* model = find_model(QString::fromStdString(results.model_id));
+        if (!model || model->classes.empty() || selected.empty()) {
+            return jocelin::metric::cls::ClsScopeMetrics{};
         }
-        const auto* value = std::get_if<jocelin::result::sg::SgResult>(&entry.result);
-        if (!value) {
-            continue;
+        jocelin::metric::cls::ClsAccumulator accumulator(static_cast<int>(model->classes.size()));
+        for (const auto* entry : selected) {
+            const auto& value = std::get<jocelin::result::cls::ClsResult>(entry->result);
+            if (value.target_class) {
+                accumulator.update(value.predicted_class, *value.target_class);
+            }
         }
-        metrics.push_back(value->metrics);
+        return std::move(accumulator).result();
     }
-    if (metrics.empty()) {
-        return {};
-    }
-    return jocelin::metric::sg::aggregate(metrics);
-}
-
-jocelin::metric::od::OdScopeMetrics TaskWorkspaceService::detection_metrics(
-    const InferenceResultSet& results, const QSet<QString>* sample_ids) const {
-    const auto* model = find_model(QString::fromStdString(results.model_id));
-    std::vector<jocelin::metric::od::OdImageEvaluation> evaluations;
-    for (const ResultReference& entry : results.samples) {
-        if (sample_ids && !sample_ids->contains(QString::fromStdString(entry.source_sample_id))) {
-            continue;
+    if (task().task == "sg") {
+        jocelin::metric::sg::SgAccumulator accumulator;
+        for (const auto* entry : selected) {
+            accumulator.update(std::get<jocelin::result::sg::SgResult>(entry->result).metrics);
         }
-        const auto* value = std::get_if<jocelin::result::od::OdResult>(&entry.result);
-        if (!value || !value->evaluation.has_value()) {
-            continue;
+        return std::move(accumulator).result();
+    }
+    jocelin::metric::od::OdScopeMetrics scope;
+    for (const auto* entry : selected) {
+        const auto& value = std::get<jocelin::result::od::OdResult>(entry->result);
+        if (value.evaluation) {
+            scope.update(*value.evaluation);
         }
-        evaluations.push_back(*value->evaluation);
     }
-    if (evaluations.empty()) {
-        return {};
-    }
-    int count = model ? static_cast<int>(model->classes.size()) : 0;
-    if (count <= 0) {
-        count = static_cast<int>(evaluations.front().per_class.size());
-    }
-    if (count <= 0) {
-        return {};
-    }
-    return jocelin::metric::od::aggregate(evaluations, count);
+    return scope;
 }
 
 void TaskWorkspaceService::record_inference_result(
@@ -1702,14 +1766,6 @@ void TaskWorkspaceService::record_inference_result(
             }
         }
     }
-    const auto sample_id_for = [&samples_by_path](const std::string& image_path) -> const std::string& {
-        const QString path = QFileInfo(QString::fromStdString(image_path)).absoluteFilePath();
-        const TaskSampleBinding* sample = samples_by_path.value(path, nullptr);
-        if (!sample) {
-            throw std::runtime_error("inference result has no bound source_sample_id");
-        }
-        return sample->sample_id;
-    };
     QHash<QString, double> image_times;
     for (const auto& [path, time_ms] : inference_times_ms) {
         if (std::isfinite(time_ms) && time_ms >= 0.0) {
@@ -1717,52 +1773,52 @@ void TaskWorkspaceService::record_inference_result(
         }
     }
 
-    std::visit([&set, &sample_id_for, &image_times](auto& batch) {
-        set.samples.reserve(batch.samples.size());
+    auto existing = std::find_if(runtime.results.begin(), runtime.results.end(), [&](const auto& item) {
+        return item.model_id == model_id && item.weight_id == weight_id;
+    });
+    QSet<QString> updated;
+    std::visit([&](auto& batch) {
+        set.full_metrics = std::move(batch.metrics);
+        const size_t prior = existing == runtime.results.end() ? 0 : existing->samples.size();
+        set.samples.reserve(std::max(prior, batch.samples.size()));
         for (auto& record : batch.samples) {
-            const std::string& sample_id = sample_id_for(record.image_path);
             const QString path = QFileInfo(QString::fromStdString(record.image_path)).absoluteFilePath();
+            const TaskSampleBinding* sample = samples_by_path.value(path, nullptr);
+            if (!sample) {
+                throw std::runtime_error("inference result has no bound source_sample_id");
+            }
+            updated.insert(path);
+            auto& reference = set.samples.emplace_back();
+            reference.source_sample_id = sample->sample_id;
             const auto timing = image_times.constFind(path);
-            ResultReference reference;
-            reference.source_sample_id = sample_id;
             if (timing != image_times.cend()) {
                 reference.inference_time_ms = timing.value();
             }
             reference.result = std::move(record);
-            set.samples.push_back(std::move(reference));
         }
     }, report);
 
-    // A sample may have several input images. Replace only the images in this run.
-    const auto image_key = [](const ResultReference& entry) {
-        return std::visit([](const auto& value) {
-            return QFileInfo(QString::fromStdString(value.image_path)).absoluteFilePath();
-        }, entry.result);
-    };
-    QSet<QString> updated;
-    for (const ResultReference& entry : set.samples) {
-        updated.insert(image_key(entry));
-    }
-    for (const InferenceResultSet& existing : runtime.results) {
-        if (existing.model_id != model_id || existing.weight_id != weight_id) {
-            continue;
-        }
-        for (const ResultReference& entry : existing.samples) {
-            const QString path = image_key(entry);
+    // One sample may own multiple images. Retain only unchanged, still-bound images.
+    if (existing != runtime.results.end()) {
+        std::vector<ResultReference*> retained;
+        for (auto& entry : existing->samples) {
+            const QString path = std::visit([](const auto& value) {
+                return QFileInfo(QString::fromStdString(value.image_path)).absoluteFilePath();
+            }, entry.result);
             const TaskSampleBinding* sample = samples_by_path.value(path, nullptr);
             if (sample && sample->sample_id == entry.source_sample_id && !updated.contains(path)) {
-                set.samples.push_back(entry);
+                retained.push_back(&entry);
             }
         }
+        if (!retained.empty()) {
+            set.full_metrics.reset();
+            set.samples.reserve(set.samples.size() + retained.size());
+            for (auto* entry : retained) {
+                set.samples.push_back(std::move(*entry));
+            }
+        }
+        runtime.results.erase(existing);
     }
-    runtime.results.erase(
-        std::remove_if(
-            runtime.results.begin(), runtime.results.end(),
-            [&model_id, &weight_id](const InferenceResultSet& existing) {
-                return existing.model_id == model_id &&
-                    existing.weight_id == weight_id;
-            }),
-        runtime.results.end());
     runtime.results.push_back(std::move(set));
     runtime.inference_status = "completed";
 }

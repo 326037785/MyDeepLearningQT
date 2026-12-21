@@ -5,6 +5,7 @@
 
 namespace studio {
 
+void clear_segmentation_target_issues(TaskSampleBinding& sample);
 void confirm_empty_segmentation_annotation(TaskSampleBinding& sample);
 void refresh_segmentation_annotation(
     const std::vector<AnnotationClass>& classes, TaskSampleBinding& sample);

@@ -685,7 +685,9 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime) {
                     data.insert("mean_confidence", result.mean_confidence);
                     data.insert("predicted_area", static_cast<double>(result.predicted_area));
                     data.insert("metrics", QJsonObject{
-                        {"available", result.metrics.available},
+                        {"prediction_pixels", static_cast<double>(result.metrics.prediction.pixels)},
+                        {"confidence_count", static_cast<double>(result.metrics.prediction.confidence_count)},
+                        {"confidence_sum", result.metrics.prediction.confidence_sum},
                         {"confusion_matrix", matrix}});
                     data.insert("mask_path", QString::fromStdString(result.mask_path));
                     data.insert("visualization_path", QString::fromStdString(result.visualization_path));
@@ -731,6 +733,7 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime) {
             samples.append(sample_object);
         }
         results.append(QJsonObject{
+            {"metric_version", 2},
             {"model_id", QString::fromStdString(set.model_id)},
             {"weight_id", QString::fromStdString(set.weight_id)},
             {"weight_format", QString::fromStdString(set.weight_format)},
@@ -770,7 +773,9 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
             invalid_document(result_context, "must be an object");
         const auto value = entry.toObject();
         QJsonObject result_fields = value;
-        result_fields.remove("aggregate_metrics");
+        if (result_fields.take("metric_version").toInt() != 2) {
+            continue;
+        }
         require_exact_fields(
             result_fields,
             {"model_id", "weight_id", "weight_format", "result_directory", "samples"},
@@ -896,16 +901,15 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                     value.mask_path = required_string(data, "mask_path", sample_context).toStdString();
                     value.visualization_path = required_string(data, "visualization_path", sample_context).toStdString();
                     const auto metrics = required_object(data, "metrics", sample_context);
-                    QJsonObject metric_fields = metrics;
-                    for (const char* field : {"precision", "recall", "f1", "mean_iou"}) {
-                        if (metrics.contains(QString::fromLatin1(field))) {
-                            (void)required_number(metrics, field, sample_context);
-                            metric_fields.remove(QString::fromLatin1(field));
+                    require_exact_fields(metrics, {"prediction_pixels", "confidence_count",
+                        "confidence_sum", "confusion_matrix"}, sample_context);
+                    const auto pixel_count = [&](const char* field) {
+                        const double count = required_number(metrics, field, sample_context);
+                        if (count < 0 || count > 9007199254740991.0 || std::trunc(count) != count) {
+                            invalid_document(sample_context, "invalid prediction pixel count");
                         }
-                    }
-                    metric_fields.remove("confusion_matrix");
-                    require_exact_fields(metric_fields, {"available"}, sample_context);
-                    const bool available = required_bool(metrics, "available", sample_context);
+                        return static_cast<uint64_t>(count);
+                    };
                     std::vector<std::vector<std::uint64_t>> confusion_matrix;
                     if (metrics.contains("confusion_matrix")) {
                         for (const auto& row : required_array(metrics, "confusion_matrix", sample_context)) {
@@ -921,9 +925,10 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                             confusion_matrix.push_back(std::move(counts));
                         }
                     }
-                    if (available && !confusion_matrix.empty()) {
-                        value.metrics = jocelin::metric::sg::evaluate_confusion_matrix(confusion_matrix);
-                    }
+                    value.metrics = jocelin::metric::sg::evaluate_confusion_matrix(std::move(confusion_matrix));
+                    value.metrics.prediction = {1, static_cast<uint64_t>(value.predicted_area),
+                        pixel_count("prediction_pixels"), required_number(metrics, "confidence_sum", sample_context),
+                        pixel_count("confidence_count")};
                     for (const auto& label : required_array(data, "present_labels", sample_context)) {
                         if (!label.isDouble() || label.toDouble() < 1 || label.toDouble() > 255 ||
                             std::trunc(label.toDouble()) != label.toDouble())
@@ -1444,10 +1449,16 @@ void config_from_json(Node& node, const QJsonObject& object, const QString& node
             if (error.error != QJsonParseError::NoError || !document.isObject())
                 invalid_document(context, "invalid inference result.json");
             const auto result = document.object();
+            if (result.value("metric_version").toInt() != 2) {
+                continue;
+            }
             if (result.value("model_id") != reference.value("model_id") ||
                 result.value("weight_id") != reference.value("weight_id"))
                 invalid_document(context, "inference asset does not match its Node reference");
             restored_results.append(result);
+        }
+        if (restored_results.isEmpty() && !runtime.value("results").toArray().isEmpty()) {
+            runtime["inference_status"] = "idle";
         }
         runtime["results"] = restored_results;
         config.runtime = runtime_from_json(runtime, config.task);

@@ -220,6 +220,8 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
     performance_scope_->addItem(tr("Train"), QStringLiteral("train"));
     performance_scope_->addItem(tr("Validation"), QStringLiteral("validation"));
     performance_scope_->addItem(tr("Test"), QStringLiteral("test"));
+    performance_scope_->setToolTip(tr("Only selected, inferred images matching the table filters are included. "
+                                      "Supervised metrics require confirmed annotations. Test includes unassigned images."));
     performance_scope_->setMinimumWidth(140);
     performance_header->addWidget(performance_scope_);
     performance_layout->addLayout(performance_header);
@@ -598,7 +600,8 @@ void ResultsWorkspace::rebuild_performance_cards(const QString& task) {
                   {"recall", tr("Recall")}, {"f1", tr("F1")}};
     } else if (task == "sg") {
         fields = {{"mean_iou", tr("Mean IoU")}, {"precision", tr("Precision")},
-                  {"recall", tr("Recall")}, {"f1", tr("F1")}};
+                  {"recall", tr("Recall")}, {"f1", tr("F1")},
+                  {"foreground_ratio", tr("Foreground ratio")}, {"mean_confidence", tr("Mean confidence")}};
     } else if (task == "od") {
         fields = {{"precision", tr("Precision")}, {"recall", tr("Recall")},
                   {"f1", tr("F1")}, {"mean_matched_iou", tr("Mean matched IoU")},
@@ -607,11 +610,12 @@ void ResultsWorkspace::rebuild_performance_cards(const QString& task) {
                   {"false_positives_per_negative_image", tr("FP / negative image")}};
     }
     if (!fields.isEmpty()) {
-        fields.append({"result_count", tr("Images")});
+        fields.append({"result_count", tr("Inferred images")});
+        fields.append({"supervised_count", tr("Evaluated images")});
         fields.append({"mean_time_ms", tr("Mean time (ms)")});
     }
-    const int quality_count = fields.isEmpty() ? 0 : fields.size() - 2;
-    const int quality_rows = task == "od" ? 2 : 1;
+    const int quality_count = fields.isEmpty() ? 0 : fields.size() - 3;
+    const int quality_rows = (quality_count + 3) / 4;
     for (int index = 0; index < quality_count; ++index) {
         QFrame* card = new QFrame(performance_panel_);
         card->setProperty("resultsMetricBlock", true);
@@ -749,25 +753,6 @@ void ResultsWorkspace::configure_table(const QString& task) {
     rebuilding_ = false;
 }
 
-std::optional<QSet<QString>> ResultsWorkspace::performance_scope_samples() const {
-    if (!service_ || !performance_scope_) {
-        return std::nullopt;
-    }
-    const QString scope = performance_scope_->currentData().toString();
-    if (scope == "all" || scope.isEmpty()) {
-        return std::nullopt;
-    }
-    QSet<QString> ids;
-    for (const TaskSampleBinding& sample : service_->binding().samples) {
-        const std::string split = normalized_split(sample.split);
-        const QString effective = QString::fromStdString(split == "unassigned" ? "test" : split);
-        if (effective == scope) {
-            ids.insert(QString::fromStdString(sample.sample_id));
-        }
-    }
-    return ids;
-}
-
 void ResultsWorkspace::set_performance_value(const QString& key, const QString& text) {
     for (const PerformanceCard& card : performance_cards_) {
         if (card.key == key && card.value) {
@@ -787,60 +772,84 @@ void ResultsWorkspace::refresh_performance() {
     if (!service_ || !result_set) {
         return;
     }
-    const QString task = QString::fromStdString(service_->task().task);
-    const std::optional<QSet<QString>> scope = performance_scope_samples();
-    const QSet<QString>* filter = scope.has_value() ? &*scope : nullptr;
-    std::size_t result_count = 0;
+    const QString split = performance_scope_->currentData().toString();
+    std::vector<const ResultReference*> selected;
+    selected.reserve(rows_.size());
+    std::size_t supervised_count = 0;
     std::size_t timed_count = 0;
     double total_time_ms = 0.0;
-    for (const ResultReference& reference : result_set->samples) {
-        if (filter && !filter->contains(QString::fromStdString(reference.source_sample_id))) {
+    for (const RowData& row : rows_) {
+        if (!row.included || (split != "all" && split != row.split)) {
             continue;
         }
-        ++result_count;
+        const ResultReference& reference = result_set->samples.at(row.result_index);
+        selected.push_back(&reference);
+        supervised_count += std::visit([](const auto& value) -> bool {
+            using Result = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
+                return value.target_class.has_value();
+            } else if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
+                return value.metrics.available;
+            } else {
+                return value.evaluation.has_value();
+            }
+        }, reference.result);
         if (reference.inference_time_ms) {
             total_time_ms += *reference.inference_time_ms;
             ++timed_count;
         }
     }
-    set_performance_value("result_count", QString::number(static_cast<qulonglong>(result_count)));
+    set_performance_value("result_count", QString::number(static_cast<qulonglong>(selected.size())));
+    set_performance_value("supervised_count", QString::number(static_cast<qulonglong>(supervised_count)));
     if (timed_count > 0) {
         set_performance_value("mean_time_ms", QString::number(total_time_ms / timed_count, 'f', 2));
     }
-    if (task == "cls") {
-        const auto metrics = service_->classification_metrics(*result_set, filter);
-        if (!metrics.available) {
+    std::optional<jocelin::inference::InferenceMetric> filtered;
+    if (selected.size() != result_set->samples.size()) {
+        filtered = service_->metrics(*result_set, selected);
+    }
+    const auto& result = filtered ? *filtered : service_->full_metrics(*result_set);
+    const auto show_prf = [this](const jocelin::metric::PRF& prf) {
+        set_performance_value("precision", metric_text(prf.precision));
+        set_performance_value("recall", metric_text(prf.recall));
+        set_performance_value("f1", metric_text(prf.f1));
+    };
+    if (const auto* cls = std::get_if<jocelin::metric::cls::ClsScopeMetrics>(&result)) {
+        if (cls->available) {
+            set_performance_value("accuracy", metric_text(true, cls->accuracy));
+            show_prf({cls->precision, cls->recall, cls->f1});
+        }
+    } else if (const auto* sg = std::get_if<jocelin::metric::sg::SgMetrics>(&result)) {
+        set_performance_value("foreground_ratio", metric_text(sg->prediction.foreground_ratio()));
+        set_performance_value("mean_confidence", metric_text(sg->prediction.mean_confidence()));
+        const auto* model = service_->find_model(QString::fromStdString(result_set->model_id));
+        QStringList ious;
+        if (model && model->classes.size() == sg->per_class_iou.size()) {
+            for (size_t i = 0; i < model->classes.size(); ++i) {
+                ious.append(QString::fromStdString(model->classes[i].name) + "  " + metric_text(sg->per_class_iou[i]));
+            }
+        }
+        for (const auto& card : performance_cards_) {
+            if (card.key == "mean_iou" && card.value) {
+                card.value->setToolTip(ious.join(QChar('\n')));
+            }
+        }
+        if (sg->available) {
+            set_performance_value("mean_iou", metric_text(true, sg->mean_iou));
+            show_prf({sg->precision, sg->recall, sg->f1});
+        }
+    } else {
+        const auto& od = std::get<jocelin::metric::od::OdScopeMetrics>(result);
+        if (!od.available()) {
             return;
         }
-        set_performance_value("accuracy", metric_text(true, metrics.accuracy));
-        set_performance_value("precision", metric_text(true, metrics.precision));
-        set_performance_value("recall", metric_text(true, metrics.recall));
-        set_performance_value("f1", metric_text(true, metrics.f1));
-    } else if (task == "sg") {
-        const auto metrics = service_->segmentation_metrics(*result_set, filter);
-        if (!metrics.available) {
-            return;
-        }
-        set_performance_value("mean_iou", metric_text(true, metrics.mean_iou));
-        set_performance_value("precision", metric_text(true, metrics.precision));
-        set_performance_value("recall", metric_text(true, metrics.recall));
-        set_performance_value("f1", metric_text(true, metrics.f1));
-    } else if (task == "od") {
-        const auto metrics = service_->detection_metrics(*result_set, filter);
-        if (!metrics.available()) {
-            return;
-        }
-        const auto overall = metrics.overall();
+        const auto overall = od.overall();
+        show_prf(jocelin::metric::compute_prf({overall.tp, overall.fp, overall.fn}));
         set_performance_value("true_positives", QString::number(static_cast<qulonglong>(overall.tp)));
         set_performance_value("false_positives", QString::number(static_cast<qulonglong>(overall.fp)));
         set_performance_value("false_negatives", QString::number(static_cast<qulonglong>(overall.fn)));
-        set_performance_value("precision", metric_text(overall.precision()));
-        set_performance_value("recall", metric_text(overall.recall()));
-        set_performance_value("f1", metric_text(overall.f1()));
         set_performance_value("mean_matched_iou", metric_text(overall.mean_matched_iou()));
-        set_performance_value(
-            "false_positives_per_negative_image",
-            metric_text(metrics.false_positives_per_negative_image()));
+        set_performance_value("false_positives_per_negative_image", metric_text(od.false_positives_per_negative_image()));
     }
 }
 
@@ -917,7 +926,8 @@ void ResultsWorkspace::refresh_table() {
     const bool filter_less_equal = metric_condition_->currentIndex() == 1;
     const double filter_threshold = metric_value_->value();
     int order = 0;
-    for (const ResultReference& reference : result_set->samples) {
+    for (size_t index = 0; index < result_set->samples.size(); ++index) {
+        const ResultReference& reference = result_set->samples[index];
         const QString sample_id = QString::fromStdString(reference.source_sample_id);
         const TaskSampleBinding* sample = samples_by_id.value(sample_id, nullptr);
         const int source_index = sample_indices.value(sample_id, -1);
@@ -947,6 +957,12 @@ void ResultsWorkspace::refresh_table() {
                 .arg(sample_name, image_path, split_name, annotation_label(*sample));
         }
         RowData row;
+        row.result_index = index;
+        row.included = sample && sample->selected;
+        if (sample) {
+            // Keep the same split convention as SampleFilter.
+            row.split = QString::fromStdString(sample->split == "unassigned" ? "test" : sample->split);
+        }
         row.sample_id = sample_id;
         row.image_path = image_path;
         row.openable = sample && !sample->image_paths.empty();
@@ -1020,7 +1036,8 @@ void ResultsWorkspace::refresh_table() {
             add_number(available ? std::optional<double>(value->metrics.f1) : std::nullopt,
                        available ? QString::number(value->metrics.f1, 'f', 4) : QString{});
             add_count(static_cast<std::size_t>(value->predicted_area));
-            add_number(value->mean_confidence, QString::number(value->mean_confidence, 'f', 4));
+            const auto confidence = value->metrics.prediction.mean_confidence();
+            add_number(confidence, metric_text(confidence));
             add_time(reference.inference_time_ms);
         } else if (task == "od") {
             const auto* value = std::get_if<jocelin::result::od::OdResult>(&reference.result);
@@ -1038,10 +1055,7 @@ void ResultsWorkspace::refresh_table() {
             std::optional<double> f1;
             std::optional<double> matched_iou;
             if (value->evaluation.has_value() && !value->evaluation->per_class.empty()) {
-                const auto scope = jocelin::metric::od::aggregate(
-                    {*value->evaluation},
-                    static_cast<int>(value->evaluation->per_class.size()));
-                const auto overall = scope.overall();
+                const auto overall = value->evaluation->overall();
                 tp = overall.tp;
                 fp = overall.fp;
                 fn = overall.fn;
@@ -1073,6 +1087,7 @@ void ResultsWorkspace::refresh_table() {
         }
         rows_.push_back(std::move(row));
     }
+    refresh_performance();
     sort_rows();
     int selected_row = rows_.empty() ? -1 : 0;
     table_->setUpdatesEnabled(false);
@@ -1176,7 +1191,6 @@ void ResultsWorkspace::refresh() {
         return;
     }
     sample_filter_->refresh_classes();
-    refresh_performance();
     refresh_table();
 }
 

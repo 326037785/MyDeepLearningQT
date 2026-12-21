@@ -56,7 +56,7 @@ public:
                      const QStringList& class_names,
                      const QVector<int>& class_labels,
                      const std::vector<AnnotationClass>& class_metadata = {});
-    void set_inference_result(const InferenceResultSet* result,
+    void set_inference_result(std::function<const InferenceResultSet*()> current_result,
                               const QStringList& model_classes = {},
                               const jocelin::metric::cls::ClsScopeMetrics* aggregate = nullptr);
     void refresh_inference_result();
@@ -89,7 +89,7 @@ private:
     QStringList class_names_;
     std::vector<AnnotationClass> class_metadata_;
     QVector<int> class_labels_;
-    std::vector<ResultReference> inference_results_;
+    std::function<const InferenceResultSet*()> current_result_;
     QVector<ResultPresentationItem> result_items_;
     QPointer<QMenu> result_popup_;
     QStringList prediction_class_names_;

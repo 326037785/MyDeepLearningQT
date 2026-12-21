@@ -451,9 +451,8 @@ void DetectionAnnotationWidget::refresh_prediction() {
                     if (!detection->evaluation.has_value() || detection->evaluation->per_class.empty()) {
                         evaluation_details_->setText(tr("Evaluation unavailable for this image."));
                     } else {
-                        const auto scope = jocelin::metric::od::aggregate(
-                            {*detection->evaluation},
-                            static_cast<int>(detection->evaluation->per_class.size()));
+                        jocelin::metric::od::OdScopeMetrics scope;
+                        scope.update(*detection->evaluation);
                         const auto overall = scope.overall();
                         evaluation_details_->setText(
                             tr("TP: %1   FP: %2   FN: %3\nPrecision: %4\nRecall: %5\nF1: %6\nMean matched IoU: %7\nFP / negative image: %8")
