@@ -939,29 +939,17 @@ void TaskWorkspace::domain_changed() {
     results_->refresh();
 }
 
-void TaskWorkspace::set_runtime_busy(bool busy) {
-    runtime_busy_ = busy;
-    bool training_busy = false;
-    if (busy && service_) {
-        const std::string& model_id = service_->task().runtime.training_model_id;
-        const auto model = std::find_if(
-            service_->models().begin(), service_->models().end(),
-            [&model_id](const jocelin::model::ModelEntry& value) { return value.id == model_id; });
-        training_busy = model != service_->models().end() &&
-            model->training_status == jocelin::model::ModelTrainingStatus::Running;
-    }
-    const bool inference_busy =
-        busy && service_ &&
-        service_->task().runtime.inference_status == "running";
-    training_->set_busy(training_busy);
-    inference_->set_busy(inference_busy);
+void TaskWorkspace::set_activity(TaskActivity activity) {
+    runtime_busy_ = activity.kind != TaskActivity::Kind::Idle;
+    const bool owner = node_id_ == activity.node_id;
+    training_->set_busy(owner && activity.kind == TaskActivity::Kind::Training);
+    inference_->set_busy(owner && activity.kind == TaskActivity::Kind::Inference);
     refresh_step_availability();
 }
 
 void TaskWorkspace::training_started() {
     activate_step(Step::Training);
     training_->begin();
-    set_runtime_busy(true);
     if (changed) changed();
 }
 
@@ -979,7 +967,6 @@ void TaskWorkspace::finish_training(
     bool stopped,
     bool failed)
 {
-    set_runtime_busy(false);
     training_->finish(stopped, failed);
     results_->refresh();
     if (changed) changed();
@@ -988,7 +975,6 @@ void TaskWorkspace::finish_training(
 void TaskWorkspace::inference_started() {
     activate_step(Step::Inference);
     inference_->begin();
-    set_runtime_busy(true);
     if (changed) changed();
 }
 
@@ -1000,7 +986,6 @@ void TaskWorkspace::update_inference_progress(
 
 void TaskWorkspace::finish_inference(bool failed)
 {
-    set_runtime_busy(false);
     inference_->finish(failed);
     results_->refresh();
     if (!failed) {

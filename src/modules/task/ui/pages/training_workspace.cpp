@@ -1334,7 +1334,6 @@ void TrainingWorkspace::set_paused(bool paused) {
 void TrainingWorkspace::finish(bool stopped, bool failed) {
     set_runtime_state(state_, failed ? QStringLiteral("error") :
         stopped ? QStringLiteral("stopped") : QStringLiteral("completed"));
-    set_busy(false);
     refresh();
 }
 

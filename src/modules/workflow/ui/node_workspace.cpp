@@ -344,7 +344,7 @@ QWidget* NodeWorkspace::task_page() {
     task_workspace_->filters = filters_[filter_key_];
     task_workspace_->bind(
         graph_, node_id_);
-    task_workspace_->set_runtime_busy(runtime_busy_);
+    task_workspace_->set_activity(activity_);
     return task_workspace_;
 }
 
@@ -352,10 +352,11 @@ void NodeWorkspace::refresh_models() {
     if (task_workspace_) task_workspace_->refresh_models();
 }
 
-void NodeWorkspace::set_runtime_busy(bool busy) {
-    runtime_busy_ = busy;
-    if (task_workspace_)
-        task_workspace_->set_runtime_busy(busy);
+void NodeWorkspace::set_activity(TaskActivity activity) {
+    activity_ = activity;
+    if (task_workspace_) {
+        task_workspace_->set_activity(activity);
+    }
 }
 
 void NodeWorkspace::training_started(int node_id) {

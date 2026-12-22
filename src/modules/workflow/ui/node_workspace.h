@@ -1,5 +1,6 @@
 #pragma once
 
+#include "modules/execution/application/task_activity.h"
 #include "modules/task/ui/samples/sample_filter.h"
 
 #include "modules/task/application/model_weight_selection.h"
@@ -40,7 +41,7 @@ public:
     void clear_filters() { filters_.clear(); }
     bool confirm_annotation_transition();
     void show_inference();
-    void set_runtime_busy(bool busy);
+    void set_activity(TaskActivity activity);
     void training_started(int node_id);
     void update_training_progress(
         int node_id,
@@ -93,7 +94,7 @@ private:
     QVBoxLayout* content_ = nullptr;
     QWidget* page_ = nullptr;
     TaskWorkspace* task_workspace_ = nullptr;
-    bool runtime_busy_ = false;
+    TaskActivity activity_;
 };
 
 } // namespace studio

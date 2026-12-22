@@ -1052,7 +1052,6 @@ void InferenceWorkspace::update_progress(
 }
 
 void InferenceWorkspace::finish(bool failed) {
-    set_busy(false);
     set_runtime_state(state_, failed ? QStringLiteral("error") : QStringLiteral("completed"));
     current_image_->setText(failed ? tr("Inference failed. See Activity Log for details.")
                                    : tr("Completed · review in Annotation or Results"));

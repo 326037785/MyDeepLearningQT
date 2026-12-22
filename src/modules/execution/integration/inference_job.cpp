@@ -1,10 +1,12 @@
 #include "modules/execution/integration/inference_job.h"
 #include <QtConcurrent/QtConcurrentRun>
 #include <QElapsedTimer>
+#include <QThreadPool>
 #include <runtime/device_service.h>
 
 #include <algorithm>
-#include <iterator>
+#include <exception>
+#include <memory>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -51,6 +53,30 @@ void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::
                     }
                 }, Qt::QueuedConnection);
             }
+            // One writer per job, independent of the global pool running inference.
+            // Pool destruction joins a pending write even if the next computation throws.
+            QThreadPool writer;
+            writer.setMaxThreadCount(1);
+            std::optional<QFuture<std::exception_ptr>> pending;
+            const auto drain = [&pending] {
+                if (!pending) { return; }
+                const std::exception_ptr failure = pending->result();
+                pending.reset();
+                if (failure) { std::rethrow_exception(failure); }
+            };
+            const auto submit = [&](jocelin::inference::ResultWrite write) {
+                drain();
+                // Qt 5 copies its runnable. Keep a single owner of the sample payload.
+                auto task = std::make_shared<jocelin::inference::ResultWrite>(std::move(write));
+                pending = QtConcurrent::run(&writer, [task, &report = outcome.report]() -> std::exception_ptr {
+                    try {
+                        (*task)(report);
+                        return {};
+                    } catch (...) {
+                        return std::current_exception();
+                    }
+                });
+            };
             const size_t batch_size = static_cast<size_t>(request.config.batch_size);
             for (size_t start = 0; start < total;) {
                 const size_t count = std::min(batch_size, total - start);
@@ -64,24 +90,14 @@ void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::
                 }
                 QElapsedTimer timer;
                 timer.start();
-                auto report = job.infer(batch);
+                job.infer_to(batch, submit);
+                if (end == total) { drain(); }
                 const double elapsed_ms = static_cast<double>(timer.nsecsElapsed()) / 1000000.0;
                 const double ms_per_image = count > 0
                     ? elapsed_ms / static_cast<double>(count) : 0.0;
                 for (size_t index = start; index < end; ++index) {
                     outcome.inference_times_ms[samples.image_paths[index]] = ms_per_image;
                 }
-                if (start == 0) {
-                    outcome.report = std::move(report);
-                } else {
-                    std::visit([&outcome](auto& value) {
-                        using Report = std::decay_t<decltype(value)>;
-                        auto& combined = std::get<Report>(outcome.report).samples;
-                        combined.insert(combined.end(), std::make_move_iterator(value.samples.begin()),
-                                        std::make_move_iterator(value.samples.end()));
-                    }, report);
-                }
-
                 const QString image = QString::fromStdString(samples.image_paths[end - 1]);
                 QMetaObject::invokeMethod(this, [this, end, total, image, ms_per_image] {
                     if (progress) {
@@ -94,7 +110,10 @@ void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::
             // report it hands to the Project.
             auto metrics = job.metric_result();
             legacy_domain = ErrorDomain::Studio;
-            std::visit([&metrics](auto& report) {
+            std::visit([&metrics, total](auto& report) {
+                if (report.samples.size() != total) {
+                    throw std::runtime_error("Incomplete inference report after result writes");
+                }
                 report.metrics = std::get<decltype(report.metrics)>(std::move(metrics));
             }, outcome.report);
             std::visit([&outcome](const auto& report) {

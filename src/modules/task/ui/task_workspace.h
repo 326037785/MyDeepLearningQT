@@ -1,5 +1,6 @@
 #pragma once
 
+#include "modules/execution/application/task_activity.h"
 #include "modules/task/ui/samples/sample_filter.h"
 
 #include "modules/task/application/model_weight_selection.h"
@@ -49,7 +50,7 @@ public:
     void refresh();
     void activate_step(Step step);
     Step active_step() const { return active_step_; }
-    void set_runtime_busy(bool busy);
+    void set_activity(TaskActivity activity);
     bool confirm_annotation_transition();
 
     void training_started();
