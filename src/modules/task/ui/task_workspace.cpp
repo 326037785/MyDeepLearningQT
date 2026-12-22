@@ -188,8 +188,8 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
     training_->pause_requested = [this] {
         if (pause_training_requested) pause_training_requested();
     };
-    training_->run_details_requested = [this](const QString& run_id) {
-        if (run_details_requested) run_details_requested(run_id);
+    training_->run_details_requested = [this](const QString& run_id, const QString& assets) {
+        if (run_details_requested) { run_details_requested(run_id, assets); }
     };
     training_->import_model_requested = [this] {
         if (import_model_requested) import_model_requested(node_id_);

@@ -315,8 +315,8 @@ QWidget* NodeWorkspace::task_page() {
     task_workspace_->status = [this](const QString& message) {
         if (status) status(message);
     };
-    task_workspace_->run_details_requested = [this](const QString& run_id) {
-        if (run_details_requested) run_details_requested(run_id);
+    task_workspace_->run_details_requested = [this](const QString& run_id, const QString& assets) {
+        if (run_details_requested) { run_details_requested(run_id, assets); }
     };
     task_workspace_->import_model_requested = [this](int node_id) {
         if (import_model_requested) import_model_requested(node_id);

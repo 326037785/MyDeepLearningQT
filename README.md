@@ -213,8 +213,9 @@ Diagnostics are written as UTF-8 session files under `logs/` beside the executab
 (`MyDeepLearningQT/Release/logs` in the current build). Activity logs follow the
 application directory and do not use AppData. View > Activity Log opens the
 file in a separate window; logs do not occupy a workspace Dock or training-page
-summary row. Training keeps its existing `runs/<run_id>/training.log`; the
-training page's View training log button opens that file. Progress, curves and
+summary row. View training log opens the selected model's `training.log` in its
+asset directory. After a resume it opens the latest numbered child run with a log.
+Older projects can still read `runs/<run_id>/training.log`. Progress, curves and
 business results remain in their workspaces.
 
 ## Default training weights

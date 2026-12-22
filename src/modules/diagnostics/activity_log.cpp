@@ -4,6 +4,7 @@
 #include <QDebug>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFileInfo>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
@@ -49,9 +50,37 @@ void ActivityLog::append_log(const QString& text) {
         qWarning().noquote() << "Cannot write activity log:" << file_.fileName() << file_.errorString();
 }
 void ActivityLog::show_log() { show_file(tr("Activity Log"), file_.fileName()); }
-void ActivityLog::show_run(const QString& root, const QString& run_id) {
-    if (run_id.isEmpty() || root.isEmpty()) { show_log(); return; }
-    show_file(tr("Training log %1").arg(run_id), QDir(root).filePath("runs/" + run_id + "/training.log"));
+void ActivityLog::show_run(const QString& root, const QString& run_id, const QString& assets) {
+    if (run_id.isEmpty() || (assets.isEmpty() && root.isEmpty())) {
+        show_log();
+        return;
+    }
+    QString selected = run_id;
+    QString path;
+    if (!assets.isEmpty()) {
+        const QDir directory(assets);
+        path = directory.filePath("training.log");
+        // Resume keeps the original model and creates a numbered child run.
+        int latest = -1;
+        for (const QString& name : directory.entryList({"*-train-*"}, QDir::Dirs | QDir::NoSymLinks)) {
+            const QString id = name.mid(name.lastIndexOf("-train-") + 1);
+            bool ok = false;
+            const int number = id.mid(6).toInt(&ok);
+            const QString candidate = directory.filePath(name + "/training.log");
+            if (ok && number > latest && QFileInfo(candidate).isFile()) {
+                latest = number;
+                selected = id;
+                path = candidate;
+            }
+        }
+    }
+    if (!root.isEmpty() && (path.isEmpty() || !QFileInfo(path).isFile())) {
+        const QString legacy = QDir(root).filePath("runs/" + run_id + "/training.log");
+        if (path.isEmpty() || QFileInfo(legacy).isFile()) {
+            path = legacy;
+        }
+    }
+    show_file(tr("Training log %1").arg(selected), path);
 }
 void ActivityLog::show_file(const QString& title, const QString& path) {
     QFile file(path);

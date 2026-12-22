@@ -67,7 +67,7 @@ public:
     std::function<void(int node_id, const QString&, const QString&, jocelin::config::WeightType)> convert_weight_requested;
     std::function<void()> stop_requested;
     std::function<void()> pause_requested;
-    std::function<void(const QString&)> run_details_requested;
+    std::function<void(const QString&, const QString&)> run_details_requested;
     std::function<void(int node_id)> import_model_requested;
     std::function<void(int node_id, const QString&)> export_model_requested;
     std::function<void(int node_id, const QStringList&)> delete_models_requested;

@@ -68,7 +68,7 @@ public:
     std::function<void(int node_id, const TrainingLaunchRequest&)> train_requested;
     std::function<void()> stop_training_requested;
     std::function<void()> pause_training_requested;
-    std::function<void(const QString&)> run_details_requested;
+    std::function<void(const QString&, const QString&)> run_details_requested;
     std::function<void(int node_id)> import_model_requested;
     std::function<void(int node_id, const QString&)> export_model_requested;
     std::function<void(int node_id, const QStringList&)> delete_models_requested;

@@ -269,7 +269,9 @@ WorkflowModule::WorkflowModule(ProjectManager& project, MainWindow& shell, Activ
     };
     node_workspace_->node_requested = [this](int id) { openNodeWorkspace(id); };
     node_workspace_->status = [this](const QString& text) { shell_.show_message(text, 6000); };
-    node_workspace_->run_details_requested = [this](const QString& id) { log_.show_run(project_.root_directory(), id); };
+    node_workspace_->run_details_requested = [this](const QString& id, const QString& assets) {
+        log_.show_run(project_.root_directory(), id, assets);
+    };
 }
 
 WorkflowModule::~WorkflowModule() { unbindWorkflowViews(); }

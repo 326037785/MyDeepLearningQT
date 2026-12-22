@@ -899,6 +899,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     });
     connect(run_details_, &QPushButton::clicked, this, [this] {
         QString run_id;
+        QString assets;
         const QString model_id = model_browser_ ? model_browser_->current_model_id() : QString{};
         if (!model_id.isEmpty()) {
             const auto found = std::find_if(
@@ -906,10 +907,12 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
                 [&model_id](const jocelin::model::ModelEntry& value) {
                     return QString::fromStdString(value.id) == model_id;
                 });
-            if (found != models_.end())
+            if (found != models_.end()) {
                 run_id = QString::fromStdString(found->training_run_id);
+                assets = QString::fromStdString(found->asset_directory);
+            }
         }
-        if (run_details_requested) run_details_requested(run_id);
+        if (run_details_requested) { run_details_requested(run_id, assets); }
     });
     update_advanced_presentation();
     update_training_content_height();
