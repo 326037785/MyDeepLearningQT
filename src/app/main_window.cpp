@@ -98,6 +98,9 @@ void MainWindow::buildUi() {
     statusBar()->addPermanentWidget(runtime_);
 
     log_ = new ActivityLog(this);
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+        log_->append_log("Application about to quit");
+    });
     log_->mount(*view_menu);
     project_ = std::make_unique<ProjectManager>();
     project_module_ = std::make_unique<ProjectModule>(*project_, *this);
@@ -238,5 +241,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     settings.setValue("shell/geometry", saveGeometry());
     settings.setValue("shell/docks", saveState());
     event->accept();
+    log_->append_log("Main window close accepted");
+    QCoreApplication::quit();
 }
 } // namespace studio
