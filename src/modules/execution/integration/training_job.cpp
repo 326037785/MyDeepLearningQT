@@ -85,6 +85,7 @@ TrainingOutcome TrainingJob::run(jocelin::training::TrainingRequest& request, in
                 temporary = std::make_unique<QTemporaryDir>();
                 if (!temporary->isValid()) { throw std::runtime_error("Cannot create annular training directory"); }
             }
+            const AnnularCache maps = make_annular_cache();
             for (auto& sample : request.samples.samples) {
                 const auto ring = rings.find(sample.sample_id);
                 if (ring == rings.end()) { continue; }
@@ -93,7 +94,7 @@ TrainingOutcome TrainingJob::run(jocelin::training::TrainingRequest& request, in
                     if (command_ == Command::Stop) { outcome.stopped = true; return outcome; }
                 }
                 prepare_annular_sample(sample, ring->second, temporary ? temporary->path() : QString{},
-                                        request.config.num_classes);
+                                        request.config.num_classes, maps);
             }
         }
         jocelin::training::Training job(request, post_log);

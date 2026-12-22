@@ -159,10 +159,10 @@ jocelin::inference::InferenceTarget inference_target(
 }
 
 void set_input_geometry(jocelin::inference::InferenceTarget& target,
-                        const TaskSampleBinding& sample, size_t index, bool segmentation) {
-    if (segmentation) {
+                        const TaskSampleBinding& sample, size_t index, const AnnularCache& maps) {
+    if (maps) {
         const jocelin::geo::Annulus ring = sample.image_annulus(index);
-        if (ring.valid()) { set_annular_mapping(target, ring); }
+        if (ring.valid()) { set_annular_mapping(target, ring, maps); }
     }
     const QRect roi = sample.image_roi(index);
     if (roi.isValid()) {
@@ -941,6 +941,7 @@ void TaskWorkspaceService::refresh_supervision(std::map<std::string, const TaskS
         }
     }
     const auto schema = training_classes();
+    const AnnularCache maps = task().task == "sg" ? make_annular_cache() : nullptr;
     for (auto& set : task().runtime.results) {
         const auto* model = task().model_list.find(set.model_id);
         if (!model) {
@@ -973,8 +974,7 @@ void TaskWorkspaceService::refresh_supervision(std::map<std::string, const TaskS
                 if (QFileInfo(QString::fromStdString(sample.image_paths[i])).absoluteFilePath() ==
                     QFileInfo(QString::fromStdString(path)).absoluteFilePath()) {
                     if (target.available) {
-                        set_input_geometry(target, sample, i,
-                            std::holds_alternative<jocelin::result::sg::SgResult>(entry.result));
+                        set_input_geometry(target, sample, i, maps);
                     }
                     break;
                 }
@@ -1625,6 +1625,7 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
     }
     const int num_classes = static_cast<int>(model.classes.size());
     std::vector<std::string> images;
+    const AnnularCache maps = task_type == jocelin::config::ToolType::Sg ? make_annular_cache() : nullptr;
     std::vector<jocelin::inference::InferenceTarget> targets;
     for (const auto& sample : binding().samples) {
         if (!sample.selected) continue;
@@ -1641,7 +1642,7 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
             if (include) {
                 images.push_back(image);
                 targets.push_back(target);
-                set_input_geometry(targets.back(), sample, i, task_type == jocelin::config::ToolType::Sg);
+                set_input_geometry(targets.back(), sample, i, maps);
             }
         }
     }

@@ -120,3 +120,7 @@ Disconnect 保留 snapshot 和 Annotation。重连必须先通过 sample/bucket 
 工具栏 Export 导出当前筛选结果，未筛选时导出全部列表样本，结果为空时禁用。右键 Export 只导出选中行。右键未选中行时仅选中该行，右键选中行时保留多选。Ctrl 单击切换选择，Shift 单击选择区间，列表获得焦点时 Ctrl+A 全选可见行。这些操作保持画布编辑对象，普通单击切换样本。筛选隐藏的行退出选择。
 
 两个入口共用导出窗口，显示样本数并选择 Native 或 LabelMe 和目标目录。格式限制见 [Annotation import and project storage](annotation-import-and-storage.md)。
+
+## 后续执行队列的标注权限约定
+
+训练或推理运行期间，标注页只允许浏览。禁止修改标注，包括绘制、删除、撤销、批量编辑及导入覆盖。队列与只读浏览的界面改造留到执行模块阶段实施。

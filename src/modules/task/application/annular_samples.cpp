@@ -50,11 +50,39 @@ void save_strip(const QString& path, const cv::Mat& strip) {
     }
 }
 
+} // namespace
+
+struct AnnularMaps {
+    Annulus ring{};
+    cv::Size size;
+    std::unique_ptr<AnnularMap> forward;
+    std::unique_ptr<AnnularMap> inverse;
+
+    const AnnularMap& get(const AnnularTransform& transform, cv::Size source, AnnularMap::Direction direction) {
+        const Annulus next = transform.ring();
+        if (size != source || ring.cx != next.cx || ring.cy != next.cy ||
+            ring.inner_radius != next.inner_radius || ring.outer_radius != next.outer_radius) {
+            forward.reset();
+            inverse.reset();
+            ring = next;
+            size = source;
+        }
+        auto& map = direction == AnnularMap::Direction::Unwrap ? forward : inverse;
+        if (!map) { map = std::make_unique<AnnularMap>(transform, source, direction); }
+        return *map;
+    }
+};
+
+AnnularCache make_annular_cache() {
+    return std::make_shared<AnnularMaps>();
+}
+
+namespace {
 // Build the forward map lazily. A cache hit without supervision needs no forward sampling.
 class Strip {
 public:
-    Strip(const cv::Mat& source, Annulus ring, bool save, const QString& directory = {})
-        : transform(ring), size(source.size()) {
+    Strip(const cv::Mat& source, Annulus ring, AnnularMaps& cache, bool save, const QString& directory = {})
+        : transform(ring), size(source.size()), maps(cache) {
         if (!ring.fits(size.width, size.height)) { throw std::runtime_error("Annular ROI outside image"); }
         if (save) {
             path = strip_path(source, ring, directory);
@@ -68,10 +96,7 @@ public:
     }
 
     const AnnularMap& map() {
-        if (!forward) {
-            forward = std::make_unique<AnnularMap>(transform, size, AnnularMap::Direction::Unwrap);
-        }
-        return *forward;
+        return maps.get(transform, size, AnnularMap::Direction::Unwrap);
     }
 
     AnnularTransform transform;
@@ -79,23 +104,19 @@ public:
     QString path;
     cv::Mat image;
 private:
-    std::unique_ptr<AnnularMap> forward;
+    AnnularMaps& maps;
 };
 
-cv::Mat outside_ring(const AnnularTransform& transform, const AnnularMap& inverse) {
-    const cv::Mat valid(transform.height(), transform.width(), CV_8U, cv::Scalar(255));
-    return inverse.mask(valid) == 0;
-}
 } // namespace
 
 void prepare_annular_sample(jocelin::meta::AiMetaData& sample, Annulus ring,
-                            const QString& temporary_directory, int classes) {
+                            const QString& temporary_directory, int classes, const AnnularCache& cache) {
     if (sample.image_paths.empty() || !sample.roi.empty()) {
         throw std::runtime_error("Invalid SG geometry for " + sample.sample_id);
     }
     const cv::Mat source = processor::read_image_file(sample.image_paths.front(), cv::IMREAD_COLOR);
     if (source.empty()) { throw std::runtime_error("Cannot read " + sample.image_paths.front()); }
-    Strip strip(source, ring, true, temporary_directory);
+    Strip strip(source, ring, *cache, true, temporary_directory);
     if (!sample.regions.empty()) {
         const auto labels = processor::regions_to_label_tensor(sample.regions, source.rows, source.cols);
         const auto ignored = labels.eq(-100);
@@ -122,19 +143,19 @@ void prepare_annular_sample(jocelin::meta::AiMetaData& sample, Annulus ring,
     sample.image_paths.front() = strip.path.toStdString();
 }
 
-void set_annular_mapping(jocelin::inference::InferenceTarget& target, Annulus ring) {
-    target.outside_domain = [ring](cv::Size size) {
+void set_annular_mapping(jocelin::inference::InferenceTarget& target, Annulus ring, const AnnularCache& cache) {
+    target.outside_domain = [ring, cache](cv::Size size) {
         const AnnularTransform transform(ring);
-        return outside_ring(transform, AnnularMap(transform, size, AnnularMap::Direction::Restore));
+        return cache->get(transform, size, AnnularMap::Direction::Restore).outside_mask();
     };
-    target.map_segmentation = [ring, save = annular_cache_enabled()](const cv::Mat& source,
+    target.map_segmentation = [ring, cache, save = annular_cache_enabled()](const cv::Mat& source,
                                                                     const cv::Mat& exclusion) {
-        Strip strip(source, ring, save);
+        Strip strip(source, ring, *cache, save);
         if (!exclusion.empty()) { strip.image.setTo(0, strip.map().mask(exclusion)); }
-        const AnnularMap inverse(strip.transform, source.size(), AnnularMap::Direction::Restore);
+        const AnnularMap inverse = cache->get(strip.transform, source.size(), AnnularMap::Direction::Restore);
         jocelin::inference::SegmentationMapping mapping;
         mapping.input = strip.image;
-        mapping.outside = outside_ring(strip.transform, inverse);
+        mapping.outside = inverse.outside_mask();
         mapping.restore = [inverse, size = strip.image.size()](const cv::Mat& plane, bool discrete) {
             cv::Mat aligned = plane;
             if (plane.size() != size) {
