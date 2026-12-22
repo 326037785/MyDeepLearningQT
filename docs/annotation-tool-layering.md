@@ -15,6 +15,8 @@
 | [`classification_annotation.*`](../src/modules/task/ui/annotation/cls/classification_annotation.h) | CL 预览、选择类别并请求赋值；目前没有像素绘制工具。 | CL 不需要为了共用框架而获得笔刷或 mask。 |
 | [`image_result_canvas.h/.cpp`](../src/modules/task/ui/results/image_result_canvas.h) | 推理和结果页显示输入图像及 prediction overlay，支持原有滚轮缩放与中键平移。 | 只读页面不再构造 `MaskCanvas` 或持有 mask 编辑历史。 |
 
+训练和推理期间，标注入口显示 [RuntimeReview](../src/modules/task/ui/pages/runtime_review.cpp)。它复用 SampleBrowser、ImageResultCanvas 和 ProjectModelBrowser，按当前样本读取原图坐标下的标注，不创建编辑工具或提交回调。常规编辑页在运行期间禁用，暂停不解除限制。
+
 ## 2. 固定的三层依赖方向
 
 1. **工具定义**：Qt 侧独立于任务地定义工具种类及交互参数，例如 Brush 的轨迹与宽度、Polygon 的顶点、Selection 的范围、Transform 的平移/缩放/旋转。定义不包含 `sg`、`cls`、`TaskNodeConfig`、`AnnotationClass`、`sample_id` 或标注两态。

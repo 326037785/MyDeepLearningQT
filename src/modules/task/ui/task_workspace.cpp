@@ -13,6 +13,7 @@
 #include "modules/task/ui/pages/dataset_selection_view.h"
 #include "modules/task/ui/pages/dataset_split_view.h"
 #include "modules/task/ui/pages/training_workspace.h"
+#include "modules/task/ui/pages/runtime_review.h"
 #include "modules/task/ui/pages/inference_workspace.h"
 #include "modules/task/ui/pages/results_workspace.h"
 #include "modules/task/ui/samples/sample_browser.h"
@@ -86,16 +87,16 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
 
     auto* identity_row = new QHBoxLayout;
     identity_row->setSpacing(ThemeTokens::Space1);
-    auto* back = new QToolButton(header);
-    back->setObjectName("taskWorkspaceBackButton");
-    IconProvider::configure(back, "previous", tr("Back to Workflow"), 16);
+    back_ = new QToolButton(header);
+    back_->setObjectName("taskWorkspaceBackButton");
+    IconProvider::configure(back_, "previous", tr("Back to Workflow"), 16);
     identity_ = new QLabel(tr("Task"), header);
     identity_->setObjectName("taskWorkspaceIdentity");
     identity_->setProperty("workspaceTitle", true);
     context_ = new QLabel(header);
     context_->setObjectName("taskWorkspaceContext");
     context_->setProperty("workspacePath", true);
-    identity_row->addWidget(back);
+    identity_row->addWidget(back_);
     identity_row->addWidget(identity_);
     identity_row->addWidget(context_, 1);
     header_layout->addLayout(identity_row);
@@ -143,7 +144,7 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
     };
     root->addWidget(pages_, 1);
 
-    connect(back, &QToolButton::clicked, this, [this] {
+    connect(back_, &QToolButton::clicked, this, [this] {
         if (back_requested && confirm_annotation_transition()) {
             back_requested();
         }
@@ -545,6 +546,7 @@ void TaskWorkspace::bind(
 {
     results_->set_active(false);
     inference_->set_active(false);
+    discard_review();
     graph_ = graph;
     node_id_ = node_id;
     segmentation_->canvas()->clear();
@@ -604,6 +606,7 @@ void TaskWorkspace::refresh_models() {
 }
 
 void TaskWorkspace::clear() {
+    discard_review();
     reset_thumbnails(this);
     detection_annotation_->set_service(nullptr);
     segmentation_class_editor_->set_service(nullptr);
@@ -807,10 +810,31 @@ void TaskWorkspace::refresh_step_availability() {
             (index == static_cast<int>(Step::Inference) && bound) ||
             (index == static_cast<int>(Step::Results) && bound) ||
             has_samples;
-        button->setEnabled(enabled && (!runtime_busy_ || index == static_cast<int>(active_step_)));
+        const bool available = !runtime_busy_ || index == static_cast<int>(active_step_) ||
+            index == static_cast<int>(Step::Annotation);
+        button->setEnabled(enabled && available);
         button->setToolTip(enabled ? QString{} :
             !bound ? tr("Connect one Dataset node to this Task first.")
                    : tr("Import at least one valid sample in the connected Dataset."));
+    }
+}
+
+void TaskWorkspace::highlight_step(int index) {
+    for (int item = 0; item < static_cast<int>(step_buttons_.size()); ++item) {
+        auto* button = step_buttons_[static_cast<size_t>(item)];
+        if (!button) { continue; }
+        button->setProperty("active", item == index);
+        button->setProperty("done", item < index);
+        button->style()->unpolish(button);
+        button->style()->polish(button);
+    }
+}
+
+void TaskWorkspace::discard_review() {
+    if (review_) {
+        pages_->removeWidget(review_);
+        review_->deleteLater();
+        review_ = nullptr;
     }
 }
 
@@ -819,6 +843,25 @@ void TaskWorkspace::activate_step(Step step) {
     if (index < 0 || index >= static_cast<int>(step_buttons_.size())) return;
     auto* selected_button = step_buttons_[static_cast<size_t>(index)];
     if (!selected_button || !selected_button->isEnabled()) return;
+    if (runtime_busy_) {
+        // Keep the execution page bound. Re-entering it through refresh() would
+        // overwrite the progress display and the pause/resume presentation.
+        if (step == Step::Annotation && service_) {
+            if (!review_) {
+                const QString sample = annotation_browser_ ? annotation_browser_->current_sample_id() : QString{};
+                review_ = new RuntimeReview(*service_, sample, pages_);
+                pages_->addWidget(review_);
+            }
+            pages_->setCurrentWidget(review_);
+            review_->refresh_models();
+        } else if (step == active_step_) {
+            pages_->setCurrentIndex(index);
+        } else {
+            return;
+        }
+        highlight_step(index);
+        return;
+    }
     if (step != Step::Annotation && !confirm_annotation_transition()) {
         return;
     }
@@ -837,14 +880,7 @@ void TaskWorkspace::activate_step(Step step) {
         inference_->refresh_samples();
     }
     pages_->setCurrentIndex(index);
-    for (int item = 0; item < static_cast<int>(step_buttons_.size()); ++item) {
-        auto* button = step_buttons_[static_cast<size_t>(item)];
-        if (!button) continue;
-        button->setProperty("active", item == index);
-        button->setProperty("done", item < index);
-        button->style()->unpolish(button);
-        button->style()->polish(button);
-    }
+    highlight_step(index);
     const bool rebind_annotation = step == Step::Annotation && annotation_binding_dirty_;
     if (rebind_annotation) {
         // The Data page may replace the complete Task binding through an
@@ -941,10 +977,22 @@ void TaskWorkspace::domain_changed() {
 
 void TaskWorkspace::set_activity(TaskActivity activity) {
     runtime_busy_ = activity.kind != TaskActivity::Kind::Idle;
+    back_->setEnabled(!runtime_busy_);
+    pages_->widget(static_cast<int>(Step::Annotation))->setEnabled(!runtime_busy_);
     const bool owner = node_id_ == activity.node_id;
     training_->set_busy(owner && activity.kind == TaskActivity::Kind::Training);
     inference_->set_busy(owner && activity.kind == TaskActivity::Kind::Inference);
     refresh_step_availability();
+    if (!runtime_busy_ && review_) {
+        if (pages_->currentWidget() == review_) {
+            const QString sample = review_->current_sample_id();
+            activate_step(Step::Annotation);
+            if (annotation_browser_ && !sample.isEmpty()) {
+                annotation_browser_->activate_sample_id(sample);
+            }
+        }
+        discard_review();
+    }
 }
 
 void TaskWorkspace::training_started() {
@@ -957,6 +1005,7 @@ void TaskWorkspace::update_training_progress(
     const TrainingProgress& progress)
 {
     training_->update_progress(progress);
+    if (review_) { review_->refresh_models(); }
 }
 
 void TaskWorkspace::set_training_paused(bool paused) {

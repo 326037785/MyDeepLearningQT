@@ -17,6 +17,7 @@ public:
     bool load(const QString& image_path, QString* error);
     void clear();
     void set_prediction_overlay(const QImage& image);
+    void set_annotation_boxes(QVector<ResultPresentationItem> items);
     void set_result_items(QVector<ResultPresentationItem> items, const QSize& source_size);
     bool has_prediction_overlay() const { return !prediction_overlay_.isNull() || !result_items_.isEmpty(); }
     void set_prediction_visible(bool visible);
@@ -38,6 +39,7 @@ private:
     QPointer<QMenu> result_popup_;
     ImageViewportTransform viewport_;
     bool prediction_visible_ = true;
+    bool annotation_boxes_ = false;
     double overlay_opacity_ = 0.42;
     ImagePanInteraction pan_;
 };

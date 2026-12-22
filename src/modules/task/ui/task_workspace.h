@@ -19,11 +19,13 @@ class QListWidget;
 class QPushButton;
 class QStackedWidget;
 class QTabWidget;
+class QToolButton;
 
 namespace studio {
 
 struct TrainingProgress;
 
+class RuntimeReview;
 class SampleBrowser;
 class ClassificationAnnotationWidget;
 class DetectionAnnotationWidget;
@@ -91,6 +93,8 @@ private:
     void refresh_annotation();
     void refresh_inference_result();
     void refresh_step_availability();
+    void highlight_step(int index);
+    void discard_review();
     void open_annotation_sample(const QString& sample_id, const QStringList& sample_ids);
     void domain_changed();
 
@@ -100,6 +104,8 @@ private:
     QLabel* identity_ = nullptr;
     QLabel* context_ = nullptr;
     QStackedWidget* pages_ = nullptr;
+    RuntimeReview* review_ = nullptr;
+    QToolButton* back_ = nullptr;
     DatasetSelectionView* data_ = nullptr;
     SegmentationAnnotationWidget* segmentation_ = nullptr;
     ClassificationAnnotationWidget* classification_ = nullptr;

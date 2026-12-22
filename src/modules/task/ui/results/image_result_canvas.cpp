@@ -79,7 +79,13 @@ void ImageResultCanvas::set_prediction_overlay(const QImage& image) {
     update();
 }
 
+void ImageResultCanvas::set_annotation_boxes(QVector<ResultPresentationItem> items) {
+    set_result_items(std::move(items), image_.size());
+    annotation_boxes_ = true;
+}
+
 void ImageResultCanvas::set_result_items(QVector<ResultPresentationItem> items, const QSize& source_size) {
+    annotation_boxes_ = false;
     if (result_popup_) {
         result_popup_->close();
     }
@@ -124,7 +130,7 @@ void ImageResultCanvas::paintEvent(QPaintEvent*) {
         to_viewport.translate(target.left(), target.top());
         to_viewport.scale(target.width() / image_.width(), target.height() / image_.height());
         for (const ResultPresentationItem& item : result_items_) {
-            paint_labeled_box(painter, to_viewport.mapRect(item.outline), clip, item.text, {}, item.color, true);
+            paint_labeled_box(painter, to_viewport.mapRect(item.outline), clip, item.text, {}, item.color, !annotation_boxes_);
         }
     }
 }
