@@ -46,6 +46,7 @@ public:
 
     bool load(const QString& image_path, const QString& mask_path, QString* error);
     QRectF image_target() const;
+    QPoint image_point(const QPoint& widget_point) const;
     const QImage& mask_image() const { return mask_; }
     const QImage& source_image() const { return image_; }
     QImage annotation_overlay() const { return overlay_visible_ ? overlay_ : QImage{}; }
@@ -122,7 +123,6 @@ protected:
 private:
     using TransformHandle = SelectionTransformInteraction::Handle;
 
-    QPoint image_point(const QPoint& widget_point) const;
     QPoint annotation_point(const QPoint& widget_point) const;
     QPointF image_position(const QPointF& widget_point) const;
     QPointF widget_position(const QPointF& image_point) const;

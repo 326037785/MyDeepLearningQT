@@ -2,6 +2,7 @@
 #include "modules/task/ui/annotation/shared/annotation_classes_panel.h"
 #include "modules/task/ui/annotation/od/canvas/detection_canvas.h"
 #include "modules/task/ui/annotation/shared/annotation_panels.h"
+#include "modules/task/ui/annotation/shared/annotation_image_info.h"
 #include "modules/task/ui/samples/annotation_samples.h"
 #include "modules/task/ui/annotation/od/detection_annotation.h"
 
@@ -149,6 +150,9 @@ DetectionAnnotationWidget::DetectionAnnotationWidget(QTabWidget* inspector, QWid
 
     canvas_ = new DetectionCanvas(center);
     central->addWidget(canvas_, 1);
+    central->addWidget(new AnnotationImageInfo(canvas_,
+        [this] { return canvas_->image_size(); },
+        [this](const QPoint& point) { return canvas_->source_pixel(point); }));
     roi_editor = new RoiEditor(canvas_, [this] { return canvas_->image_rect(); }, tools, layers, modes);
     roi_editor->set_browser(browser());
     connect(roi_editor->tool, &QToolButton::toggled, this, [this, remove](bool editing) {

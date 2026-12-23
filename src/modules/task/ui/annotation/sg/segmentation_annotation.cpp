@@ -1,5 +1,6 @@
 #include "modules/task/ui/annotation/tools/roi_editor.h"
 #include "modules/task/ui/annotation/shared/annotation_panels.h"
+#include "modules/task/ui/annotation/shared/annotation_image_info.h"
 #include "modules/task/ui/samples/annotation_samples.h"
 #include "modules/task/ui/annotation/sg/segmentation_annotation.h"
 #include "modules/task/ui/annotation/shared/annotation_panel_toggle.h"
@@ -1632,6 +1633,9 @@ SegmentationAnnotationWidget::SegmentationAnnotationWidget(QWidget* parent, QTab
     canvas_->set_overlay_opacity(opacity_slider_->value() / 100.0);
     canvas_->set_tool(AnnotationTool::Pan);
     viewport_layout->addWidget(canvas_, 1);
+    viewport_layout->addWidget(new AnnotationImageInfo(canvas_,
+        [this] { return canvas_->source_image().size(); },
+        [this](const QPoint& point) { return canvas_->image_point(point); }));
     roi_editor->install_preview(viewport_layout, [this] { return canvas_->source_image(); },
         [this] { return canvas_->annotation_overlay(); },
         [this] { return opacity_slider_->value() / 100.0; });

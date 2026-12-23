@@ -1,5 +1,6 @@
 #include "modules/task/ui/annotation/tools/roi_editor.h"
 #include "modules/task/ui/annotation/shared/annotation_panels.h"
+#include "modules/task/ui/annotation/shared/annotation_image_info.h"
 #include "modules/task/ui/samples/annotation_samples.h"
 #include "modules/task/ui/annotation/cls/classification_annotation.h"
 #include "modules/task/ui/annotation/shared/annotation_panel_toggle.h"
@@ -33,6 +34,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <utility>
 
@@ -235,6 +237,19 @@ ClassificationAnnotationWidget::ClassificationAnnotationWidget(QWidget* parent, 
     preview_->setObjectName("classificationPreview");
     preview_->setToolTip(tr("Right-click to assign a class to the current image."));
     preview_layout->addWidget(preview_, 1);
+    preview_layout->addWidget(new AnnotationImageInfo(preview_,
+        [this] { return current_image_.size(); },
+        [this](const QPoint& point) -> QPoint {
+            const QRect target = QStyle::alignedRect(preview_->layoutDirection(), preview_->alignment(),
+                preview_->pixmap(Qt::ReturnByValue).size(), preview_->contentsRect());
+            if (target.isEmpty()) {
+                return {-1, -1};
+            }
+            return {static_cast<int>(std::floor((point.x() - target.x()) *
+                        static_cast<double>(current_image_.width()) / target.width())),
+                    static_cast<int>(std::floor((point.y() - target.y()) *
+                        static_cast<double>(current_image_.height()) / target.height()))};
+        }));
     roi_editor = new RoiEditor(preview_, [this] {
         return QRectF(QStyle::alignedRect(preview_->layoutDirection(), preview_->alignment(),
             preview_->pixmap(Qt::ReturnByValue).size(), preview_->contentsRect()));

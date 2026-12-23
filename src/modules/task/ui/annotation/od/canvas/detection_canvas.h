@@ -70,14 +70,13 @@ public:
 
     QRectF image_rect() const;
     QSize image_size() const { return image_.size(); }
+    QPoint source_pixel(const QPointF& point) const;
 
 private:
 
     QPointF to_source(const QPointF& point) const;
 
     QRectF to_widget(const QRectF& box) const;
-
-    QPoint source_pixel(const QPointF& point) const;
 
     using Handle = SelectionTransformInteraction::Handle;
     QRectF edited_rect() const;
