@@ -119,6 +119,11 @@ bool NodeWorkspace::has_current_node(NodeKind kind) const {
            graph_->node(node_id_).kind == kind;
 }
 
+const TaskNodeConfig* NodeWorkspace::current_task_config() const {
+    if (!has_current_node(NodeKind::TaskConfig)) { return nullptr; }
+    return std::get_if<TaskNodeConfig>(&graph_->node(node_id_).config);
+}
+
 void NodeWorkspace::rebuild() {
     if (task_workspace_) {
         filters_[filter_key_] = task_workspace_->filters;

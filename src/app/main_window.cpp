@@ -1,4 +1,6 @@
 #include "app/main_window.h"
+#include "modules/label_analysis/ui/sg_label_analysis_dialog.h"
+#include <QAction>
 #include "modules/diagnostics/activity_log.h"
 #include "modules/execution/application/execution_module.h"
 #include "modules/model_management/application/model_actions.h"
@@ -112,6 +114,23 @@ void MainWindow::buildUi() {
     library_dock_ = workflow_->library_dock();
     property_dock_ = workflow_->property_dock();
     auto& workspace = workflow_->node_workspace();
+    QMenu* plugins = menuBar()->addMenu(tr("Plugins"));
+    plugins->setObjectName("pluginsMenu");
+    QAction* analysis = plugins->addAction(tr("Label Analysis..."));
+    analysis->setObjectName("labelAnalysisAction");
+    const auto refresh_analysis = [this, &workspace, analysis] {
+        const TaskNodeConfig* task = workspace.current_task_config();
+        analysis->setEnabled(is_current_page(&workspace) && task && task->task == "sg");
+    };
+    connect(plugins, &QMenu::aboutToShow, this, refresh_analysis);
+    connect(pages_, &QStackedWidget::currentChanged, this, refresh_analysis);
+    connect(analysis, &QAction::triggered, this, [this, &workspace] {
+        const TaskNodeConfig* task = workspace.current_task_config();
+        if (!is_current_page(&workspace) || !task || task->task != "sg") { return; }
+        SgLabelAnalysisDialog dialog(task->dataset_binding, this);
+        dialog.exec();
+    });
+    refresh_analysis();
     models_ = std::make_unique<ModelActions>(*project_, this);
     execution_ = std::make_unique<ExecutionModule>(*project_, workspace, this);
 

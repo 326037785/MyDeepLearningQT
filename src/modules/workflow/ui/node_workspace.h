@@ -37,6 +37,7 @@ public:
         int node_id,
         const QString& dataset_directory);
     void refresh_models();
+    const TaskNodeConfig* current_task_config() const;
     void clear_node();
     QString workflow_id;
     void clear_filters() { filters_.clear(); }
