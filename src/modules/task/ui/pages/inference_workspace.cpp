@@ -870,7 +870,6 @@ void InferenceWorkspace::update_command_presentation() {
     if (!start_) {
         return;
     }
-    start_->setText(queue_enabled_ ? tr("Queue inference") : tr("Infer"));
     start_->setAccessibleName(tr("Infer"));
 
     const ModelWeightSelection checked = model_browser_->checked_weights();
