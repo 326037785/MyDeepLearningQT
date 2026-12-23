@@ -11,7 +11,7 @@
 #include <QTableWidget>
 #include <QHeaderView>
 #include <QVBoxLayout>
-#include <QSet>
+#include "modules/label_analysis/application/sg_analysis_filter.h"
 
 namespace studio {
 SgLabelAnalysisDialog::SgLabelAnalysisDialog(const TaskDatasetBinding& binding, QWidget* parent)
@@ -79,43 +79,33 @@ SgLabelAnalysisDialog::SgLabelAnalysisDialog(const TaskDatasetBinding& binding, 
         tabs->addTab(page, titles[i]);
     }
     root->addWidget(tabs, 1);
-    // Keep only annotation metadata for the filter; no image loading or feature extraction.
-    struct SampleMeta { int split; QSet<int> labels; };
-    std::vector<SampleMeta> samples;
-    for (const TaskSampleBinding& sample : binding.samples) {
-        if (sample.annotation_state != "annotated") { continue; }
-        SampleMeta meta;
-        meta.split = sample.split == "train" ? 0 : sample.split == "validation" ? 1 : 2;
-        for (const auto& region : sample.regions) {
-            for (const auto& run : region.vRun) {
-                if (run.label > 0) { meta.labels.insert(run.label); }
-            }
-        }
-        samples.push_back(std::move(meta));
-    }
-    const auto refresh = [samples = std::move(samples), scope, classes, count, all] {
-        QSet<int> selected;
+    const SgAnalysisIndex index(binding);
+    const auto refresh = [index, scope, classes, count, all] {
+        SgAnalysisFilter filter;
+        filter.scope = static_cast<SgAnalysisScope>(scope->currentIndex());
         for (int i = 0; i < classes->count(); ++i) {
             if (classes->item(i)->checkState() == Qt::Checked) {
-                selected.insert(classes->item(i)->data(Qt::UserRole).toInt());
+                filter.classes.insert(classes->item(i)->data(Qt::UserRole).toInt());
             }
         }
         all->blockSignals(true);
-        all->setChecked(classes->count() > 0 && selected.size() == classes->count());
+        all->setChecked(classes->count() > 0 && filter.classes.size() == static_cast<size_t>(classes->count()));
         all->blockSignals(false);
-        int totals[3] = {};
-        for (const SampleMeta& sample : samples) {
-            QSet<int> matching = sample.labels;
-            matching.intersect(selected);
-            if (!matching.isEmpty()) { ++totals[sample.split]; }
-        }
-        switch (scope->currentIndex()) {
-        case 0: count->setText(tr("%1 candidate samples").arg(totals[0] + totals[1])); break;
-        case 1: count->setText(tr("%1 candidate samples").arg(totals[0])); break;
-        case 2: count->setText(tr("%1 candidate samples").arg(totals[1])); break;
-        case 3: count->setText(tr("%1 candidate samples").arg(totals[2])); break;
-        case 4: count->setText(tr("Train: %1 | Val: %2").arg(totals[0]).arg(totals[1])); break;
-        default: count->setText(tr("Train + Val: %1 | Test: %2").arg(totals[0]+totals[1]).arg(totals[2])); break;
+        const SgAnalysisSelection selection = index.select(filter);
+        switch (filter.scope) {
+        case SgAnalysisScope::TrainVsVal:
+            count->setText(tr("Train: %1 | Val: %2")
+                .arg(static_cast<qulonglong>(selection.count(SgAnalysisGroup::Train)))
+                .arg(static_cast<qulonglong>(selection.count(SgAnalysisGroup::Val))));
+            break;
+        case SgAnalysisScope::TrainValVsTest:
+            count->setText(tr("Train + Val: %1 | Test: %2")
+                .arg(static_cast<qulonglong>(selection.count(SgAnalysisGroup::TrainVal)))
+                .arg(static_cast<qulonglong>(selection.count(SgAnalysisGroup::Test))));
+            break;
+        default:
+            count->setText(tr("%1 candidate samples").arg(static_cast<qulonglong>(selection.samples.size())));
+            break;
         }
     };
     connect(scope, QOverload<int>::of(&QComboBox::currentIndexChanged), this, refresh);
