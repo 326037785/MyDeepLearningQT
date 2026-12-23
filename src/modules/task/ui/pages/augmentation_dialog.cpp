@@ -6,12 +6,21 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QFrame>
 #include <QFutureWatcher>
+#include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPixmap>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QSplitter>
+#include <QStyle>
+#include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QVariantAnimation>
 #include <QVBoxLayout>
@@ -40,7 +49,6 @@ static QString title_from_id(const std::string& id) {
 class AugmentationCanvas final : public QWidget {
 public:
     QImage original, after;
-    QString name;
     QRect area;
     double split = 0.5;
 
@@ -80,7 +88,7 @@ public:
             painter.drawText(box, Qt::AlignCenter, text);
         };
         label(tr("Original"), false);
-        label(name, true);
+        label(tr("Augmented"), true);
     }
 
     void mousePressEvent(QMouseEvent* event) override { mouseMoveEvent(event); }
@@ -151,7 +159,6 @@ void AugmentationDialog::show_effect(double amount, int interval) {
 
 void AugmentationDialog::demonstrate() {
     animation_->stop();
-    canvas_->name = title_from_id(selected_);
     if (canvas_->original.isNull()) { return; }
     if (selected_ == "flip_horizontal" || selected_ == "flip_vertical") {
         show_effect(1);
@@ -173,21 +180,22 @@ void AugmentationDialog::demonstrate() {
 
 static QDoubleSpinBox* number_box(const jocelin::config::AugmentParameterDescriptor& param,
                                   double value) {
-    auto* box = new QDoubleSpinBox;
+    QDoubleSpinBox* box = new QDoubleSpinBox;
     box->setButtonSymbols(QAbstractSpinBox::NoButtons);
     box->setDecimals(param.decimals);
     box->setRange(param.minimum, param.maximum);
     box->setSingleStep(param.step);
-    box->setKeyboardTracking(false);
+    box->setKeyboardTracking(true);
     box->setValue(value);
     box->setAlignment(Qt::AlignRight);
+    box->setFixedWidth(68);
     if (param.id == "rotation_ranges" || param.id == "shear_degrees") { box->setSuffix("°"); }
     box->setObjectName(QString::fromStdString(param.id));
     return box;
 }
 
 static QSlider* slider_for(QDoubleSpinBox* box) {
-    auto* slider = new QSlider(Qt::Horizontal);
+    QSlider* slider = new QSlider(Qt::Horizontal);
     slider->setRange(0, qRound((box->maximum() - box->minimum()) / box->singleStep()));
     slider->setValue(qRound((box->value() - box->minimum()) / box->singleStep()));
     QObject::connect(slider, &QSlider::valueChanged, box, [box](int position) {
@@ -208,24 +216,31 @@ AugmentationDialog::AugmentationDialog(jocelin::config::ToolType task,
     setWindowFlag(Qt::WindowContextHelpButtonHint, false);
     resize(1040, 680);
     setMinimumSize(760, 480);
-    auto* root = new QVBoxLayout(this);
+    QVBoxLayout* root = new QVBoxLayout(this);
     root->setContentsMargins(16, 16, 16, 12);
     root->setSpacing(12);
-    auto* columns = new QHBoxLayout;
-    columns->setSpacing(16);
-    root->addLayout(columns, 1);
-    auto* left = new QWidget;
-    left->setFixedWidth(300);
+    QSplitter* columns = new QSplitter(Qt::Horizontal, this);
+    columns->setObjectName("augmentationColumns");
+    columns->setChildrenCollapsible(false);
+    columns->setHandleWidth(8);
+    root->addWidget(columns, 1);
+    QWidget* left = new QWidget;
+    left->setMinimumWidth(390);
     columns->addWidget(left);
-    auto* config = new QVBoxLayout(left);
+    QVBoxLayout* config = new QVBoxLayout(left);
     config->setContentsMargins(0, 0, 0, 0);
-    auto* heading = new QHBoxLayout;
+    config->setSpacing(12);
+    QFrame* probability_panel = new QFrame;
+    probability_panel->setObjectName("augmentationProbabilityPanel");
+    QHBoxLayout* heading = new QHBoxLayout(probability_panel);
+    heading->setContentsMargins(10, 8, 10, 8);
+    heading->setSpacing(10);
     heading->addWidget(new QLabel(tr("Probability")));
     probability_ = number_box(Catalog::probability_descriptor(), current.probability);
     probability_->setObjectName("augmentationProbability");
     heading->addWidget(slider_for(probability_), 1);
     heading->addWidget(probability_);
-    config->addLayout(heading);
+    config->addWidget(probability_panel);
     connect(probability_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
             [this](double value) { draft_.probability = float(value); });
     operations_ = new QTreeWidget;
@@ -236,38 +251,111 @@ AugmentationDialog::AugmentationDialog(jocelin::config::ToolType task,
     operations_->setItemsExpandable(false);
     operations_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     operations_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    config->addWidget(operations_);
+    operations_->viewport()->setObjectName("augmentationCatalogViewport");
+    config->addWidget(operations_, 1);
+
+    QIcon switch_icon;
+    for (int checked = 0; checked < 2; ++checked) {
+        QPixmap image(60, 36);
+        image.setDevicePixelRatio(2.0);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(checked ? "#008F78" : "#C8D3D3"));
+        painter.drawRoundedRect(QRectF(0, 1, 30, 16), 8, 8);
+        painter.setBrush(Qt::white);
+        painter.drawEllipse(QRectF(checked ? 15 : 3, 3, 12, 12));
+        painter.end();
+        switch_icon.addPixmap(image, QIcon::Normal, checked ? QIcon::On : QIcon::Off);
+    }
+
     QTreeWidgetItem* first = nullptr;
+    bool first_group = true;
     for (const std::string group : {"Geometry", "Color", "Noise"}) {
-        auto* header = new QTreeWidgetItem(operations_);
-        header->setText(0, group == "Geometry" ? tr("Geometry") :
-            group == "Color" ? tr("Light & Color") : tr("Blur & Noise"));
+        std::vector<const jocelin::config::AugmentDescriptor*> group_operators;
+        for (const jocelin::config::AugmentDescriptor& op : descriptors_) {
+            if (op.group == group) { group_operators.push_back(&op); }
+        }
+        if (group_operators.empty()) { continue; }
+
+        QTreeWidgetItem* header = new QTreeWidgetItem(operations_);
         header->setFlags(Qt::NoItemFlags);
-        QFont font = header->font(0);
-        font.setWeight(QFont::DemiBold);
-        header->setFont(0, font);
-        header->setForeground(0, QColor("#536675"));
-        header->setBackground(0, QColor("#F2F5F7"));
-        header->setSizeHint(0, QSize(0, 34));
-        for (const auto& op : descriptors_) {
-            if (op.group != group) { continue; }
-            auto* item = new QTreeWidgetItem(operations_);
+        header->setSizeHint(0, QSize(0, first_group ? 32 : 42));
+        QWidget* header_container = new QWidget;
+        header_container->setObjectName("augmentationGroupContainer");
+        QVBoxLayout* header_outer = new QVBoxLayout(header_container);
+        header_outer->setContentsMargins(0, first_group ? 0 : 10, 0, 0);
+        QFrame* group_header = new QFrame;
+        group_header->setObjectName("augmentationGroupHeader");
+        QHBoxLayout* header_layout = new QHBoxLayout(group_header);
+        header_layout->setContentsMargins(10, 0, 10, 0);
+        QLabel* group_title = new QLabel(group == "Geometry" ? tr("Geometry") :
+            group == "Color" ? tr("Light & Color") : tr("Blur & Noise"));
+        group_title->setObjectName("augmentationGroupTitle");
+        header_layout->addWidget(group_title);
+        header_outer->addWidget(group_header);
+        operations_->setItemWidget(header, 0, header_container);
+        first_group = false;
+
+        for (std::size_t index = 0; index < group_operators.size(); ++index) {
+            const jocelin::config::AugmentDescriptor& op = *group_operators[index];
+            QTreeWidgetItem* item = new QTreeWidgetItem(operations_);
             item->setText(0, title_from_id(op.id));
             item->setData(0, Qt::UserRole, QString::fromStdString(op.id));
+            item->setData(0, Qt::UserRole + 1, index + 1 == group_operators.size());
             item->setCheckState(0, Catalog::enabled(current, op.id) ? Qt::Checked : Qt::Unchecked);
-            item->setSizeHint(0, QSize(0, 31));
+            item->setSizeHint(0, QSize(0, 34));
+
+            QFrame* row = new QFrame;
+            row->setObjectName("augmentationOperatorRow");
+            row->setProperty("selected", false);
+            row->setProperty("groupEnd", index + 1 == group_operators.size());
+            QHBoxLayout* row_layout = new QHBoxLayout(row);
+            row_layout->setContentsMargins(10, 0, 5, 0);
+            row_layout->setSpacing(4);
+            QPushButton* name = new QPushButton(title_from_id(op.id));
+            name->setObjectName("augmentationOperatorName");
+            name->setCursor(Qt::PointingHandCursor);
+            row_layout->addWidget(name, 1);
+            QToolButton* enabled = new QToolButton;
+            enabled->setObjectName("augmentationOperatorSwitch");
+            enabled->setAccessibleName(tr("Enable %1").arg(title_from_id(op.id)));
+            enabled->setCursor(Qt::PointingHandCursor);
+            enabled->setCheckable(true);
+            enabled->setChecked(item->checkState(0) == Qt::Checked);
+            enabled->setIcon(switch_icon);
+            enabled->setIconSize(QSize(30, 18));
+            enabled->setFixedSize(38, 30);
+            row_layout->addWidget(enabled);
+            operations_->setItemWidget(item, 0, row);
+            connect(name, &QPushButton::clicked, this, [this, item] {
+                operations_->setCurrentItem(item);
+            });
+            connect(enabled, &QToolButton::toggled, this, [item](bool checked) {
+                item->setCheckState(0, checked ? Qt::Checked : Qt::Unchecked);
+            });
             if (!first || (item->checkState(0) == Qt::Checked && first->checkState(0) != Qt::Checked)) {
                 first = item;
             }
         }
     }
 
-    auto* right = new QVBoxLayout;
-    columns->addLayout(right, 1);
-    auto* bar = new QHBoxLayout;
-    bar->addWidget(new QLabel(tr("Preview")));
+    QWidget* right_panel = new QWidget;
+    right_panel->setMinimumWidth(280);
+    columns->addWidget(right_panel);
+    columns->setStretchFactor(0, 1);
+    columns->setStretchFactor(1, 1);
+    columns->setSizes({400, 600});
+    QVBoxLayout* right = new QVBoxLayout(right_panel);
+    right->setContentsMargins(0, 0, 0, 0);
+    right->setSpacing(10);
+    QHBoxLayout* bar = new QHBoxLayout;
+    QLabel* preview_title = new QLabel(tr("Preview"));
+    preview_title->setObjectName("augmentationPreviewTitle");
+    bar->addWidget(preview_title);
     bar->addStretch();
-    auto* source = new QComboBox;
+    QComboBox* source = new QComboBox;
     source->setObjectName("augmentationImageSource");
     source->addItem(tr("Built-in sample"), ":/studio/pcb.png");
     if (!sample.isEmpty()) { source->addItem(tr("Dataset sample"), sample); }
@@ -286,7 +374,7 @@ AugmentationDialog::AugmentationDialog(jocelin::config::ToolType task,
         const int interval = animation_->currentLoop();
         show_effect(progress, interval);
     });
-    auto* watcher = new QFutureWatcher<QImage>(this);
+    QFutureWatcher<QImage>* watcher = new QFutureWatcher<QImage>(this);
     const auto load = [source, watcher] {
         source->setEnabled(false);
         watcher->setFuture(load_preview_image(source->currentData().toString(), QSize(800, 800)));
@@ -308,8 +396,8 @@ AugmentationDialog::AugmentationDialog(jocelin::config::ToolType task,
     connect(source, qOverload<int>(&QComboBox::currentIndexChanged), this, load);
     load();
 
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Reset | QDialogButtonBox::Apply |
-                                         QDialogButtonBox::Cancel);
+    QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Reset | QDialogButtonBox::Apply |
+                                                     QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Apply)->setObjectName("augmentationApply");
     buttons->button(QDialogButtonBox::Apply)->setProperty("primary", true);
     connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this, [this] { apply(); });
@@ -319,8 +407,17 @@ AugmentationDialog::AugmentationDialog(jocelin::config::ToolType task,
         probability_->setValue(draft_.probability);
         const QSignalBlocker block(operations_);
         for (int i = 0; i < operations_->topLevelItemCount(); ++i) {
-            auto* item = operations_->topLevelItem(i);
-            if (item->data(0, Qt::UserRole).isValid()) { item->setCheckState(0, Qt::Unchecked); }
+            QTreeWidgetItem* item = operations_->topLevelItem(i);
+            const QString id = item->data(0, Qt::UserRole).toString();
+            if (id.isEmpty()) { continue; }
+            const bool checked = Catalog::enabled(draft_, id.toStdString());
+            item->setCheckState(0, checked ? Qt::Checked : Qt::Unchecked);
+            QWidget* row = operations_->itemWidget(item, 0);
+            QToolButton* enabled = row ? row->findChild<QToolButton*>("augmentationOperatorSwitch") : nullptr;
+            if (enabled) {
+                const QSignalBlocker switch_block(enabled);
+                enabled->setChecked(checked);
+            }
         }
         render_parameters(selected_);
     });
@@ -328,8 +425,14 @@ AugmentationDialog::AugmentationDialog(jocelin::config::ToolType task,
     connect(operations_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item) {
         const QString id = item->data(0, Qt::UserRole).toString();
         if (!id.isEmpty()) {
-            Catalog::set_enabled(draft_, id.toStdString(), item->checkState(0) == Qt::Checked);
-            operations_->setCurrentItem(item);
+            const bool checked = item->checkState(0) == Qt::Checked;
+            Catalog::set_enabled(draft_, id.toStdString(), checked);
+            QWidget* row = operations_->itemWidget(item, 0);
+            QToolButton* enabled = row ? row->findChild<QToolButton*>("augmentationOperatorSwitch") : nullptr;
+            if (enabled && enabled->isChecked() != checked) {
+                const QSignalBlocker switch_block(enabled);
+                enabled->setChecked(checked);
+            }
         }
     });
     connect(operations_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
@@ -348,27 +451,51 @@ void AugmentationDialog::render_parameters(const std::string& id) {
     selected_ = id;
     demonstrate();
     const auto op = std::find_if(descriptors_.begin(), descriptors_.end(),
-                                 [&](const auto& d) { return d.id == id; });
-    if (op == descriptors_.end() || op->parameters.empty()) { return; }
+                                 [&](const jocelin::config::AugmentDescriptor& descriptor) {
+                                     return descriptor.id == id;
+                                 });
     QTreeWidgetItem* owner = operations_->currentItem();
     if (owner && owner->parent()) { owner = owner->parent(); }
-    if (!owner || owner->data(0, Qt::UserRole).toString().toStdString() != id) { return; }
+    const bool valid_owner = owner && owner->data(0, Qt::UserRole).toString().toStdString() == id;
+    const bool has_parameters = op != descriptors_.end() && !op->parameters.empty();
+    for (int i = 0; i < operations_->topLevelItemCount(); ++i) {
+        QTreeWidgetItem* item = operations_->topLevelItem(i);
+        QFrame* row = qobject_cast<QFrame*>(operations_->itemWidget(item, 0));
+        if (!row || row->objectName() != "augmentationOperatorRow") { continue; }
+        const bool selected = valid_owner && item == owner;
+        row->setProperty("selected", selected);
+        row->setProperty("groupEnd", item->data(0, Qt::UserRole + 1).toBool() &&
+                                    !(selected && has_parameters));
+        row->style()->unpolish(row);
+        row->style()->polish(row);
+        row->update();
+    }
+    if (!valid_owner || !has_parameters) { return; }
+
     editor_ = new QTreeWidgetItem(owner);
     editor_->setFlags(Qt::ItemIsEnabled);
-    auto* editor = new QWidget;
-    auto* layout = new QVBoxLayout(editor);
-    layout->setContentsMargins(22, 6, 12, 10);
-    for (const auto& param : op->parameters) {
+    QFrame* editor = new QFrame;
+    editor->setObjectName("augmentationParameterEditor");
+    editor->setProperty("groupEnd", owner->data(0, Qt::UserRole + 1).toBool());
+    QVBoxLayout* layout = new QVBoxLayout(editor);
+    layout->setContentsMargins(10, 8, 10, 10);
+    layout->setSpacing(8);
+    for (const jocelin::config::AugmentParameterDescriptor& param : op->parameters) {
         if (param.id == "noise_mean") { continue; }
-        const auto value = Catalog::parameter_value(draft_, id, param.id);
+        const jocelin::config::AugmentParameterValue value = Catalog::parameter_value(draft_, id, param.id);
         if (const double* scalar = std::get_if<double>(&value)) {
-            auto* row = new QHBoxLayout;
-            auto* box = number_box(param, *scalar);
-            row->addWidget(new QLabel(title_from_id(param.id)));
-            row->addStretch();
+            QHBoxLayout* row = new QHBoxLayout;
+            row->setSpacing(4);
+            QLabel* label = new QLabel(title_from_id(param.id));
+            label->setObjectName("augmentationParameterLabel");
+            label->setMinimumWidth(105);
+            QDoubleSpinBox* box = number_box(param, *scalar);
+            QSlider* slider = slider_for(box);
+            slider->setMinimumWidth(72);
+            row->addWidget(label);
+            row->addWidget(slider, 1);
             row->addWidget(box);
             layout->addLayout(row);
-            layout->addWidget(slider_for(box));
             connect(box, qOverload<double>(&QDoubleSpinBox::valueChanged), editor,
                     [this, id, key = param.id](double number) {
                 animation_->stop();
@@ -377,19 +504,23 @@ void AugmentationDialog::render_parameters(const std::string& id) {
             });
             continue;
         }
-        const auto ranges = std::get<Intervals>(value);
-        layout->addWidget(new QLabel(title_from_id(param.id)));
+        const Intervals ranges = std::get<Intervals>(value);
         const double span = param.maximum - param.minimum;
         for (int i = 0; i < int(ranges.size()); ++i) {
-            auto* low = number_box(param, ranges[i].low);
-            auto* high = number_box(param, ranges[i].high);
-            auto* row = new QHBoxLayout;
+            QDoubleSpinBox* low = number_box(param, ranges[i].low);
+            QDoubleSpinBox* high = number_box(param, ranges[i].high);
+            QHBoxLayout* row = new QHBoxLayout;
+            row->setSpacing(4);
+            QLabel* label = new QLabel(i == 0 ? title_from_id(param.id) : QString());
+            label->setObjectName("augmentationParameterLabel");
+            label->setFixedWidth(105);
+            row->addWidget(label);
             row->addWidget(low);
-            row->addStretch();
+            RangeSlider* slider = new RangeSlider(editor, qRound(span / param.step));
+            slider->setObjectName("augmentationRangeSlider");
+            slider->setMinimumWidth(72);
+            row->addWidget(slider, 1);
             row->addWidget(high);
-            layout->addLayout(row);
-            auto* slider = new RangeSlider(editor, qRound(span / param.step));
-            layout->addWidget(slider);
             const auto sync = [=] {
                 slider->setRangeValues((low->value() - param.minimum) / span,
                                        (high->value() - param.minimum) / span);
@@ -402,36 +533,48 @@ void AugmentationDialog::render_parameters(const std::string& id) {
             for (QDoubleSpinBox* box : {low, high}) {
                 connect(box, qOverload<double>(&QDoubleSpinBox::valueChanged), editor, [=] {
                     animation_->stop();
-                    if (low->value() > high->value()) {
-                        QSignalBlocker guard(box);
-                        box->setValue(box == low ? high->value() : low->value());
-                    }
+                    // Let an in-progress entry pass through a temporarily reversed range.
+                    if (low->value() > high->value()) { return; }
                     sync();
-                    auto next = std::get<Intervals>(Catalog::parameter_value(draft_, id, param.id));
+                    Intervals next = std::get<Intervals>(Catalog::parameter_value(draft_, id, param.id));
                     next[i] = {low->value(), high->value()};
                     Catalog::set_parameter_value(draft_, id, param.id, next, true);
                     show_effect(box == low ? 0 : 1, i);
                 });
-            }
-            if (ranges.size() > 1) {
-                auto* remove = new QPushButton("−");
-                remove->setFixedWidth(26);
-                row->addWidget(remove);
-                connect(remove, &QPushButton::clicked, editor, [this, id, key = param.id, ranges, i]() mutable {
-                    auto next = ranges;
-                    next.erase(next.begin() + i);
-                    Catalog::set_parameter_value(draft_, id, key, next);
-                    render_parameters(id);
+                connect(box, &QDoubleSpinBox::editingFinished, editor, [=] {
+                    if (low->value() > high->value()) {
+                        box->setValue(box == low ? high->value() : low->value());
+                    }
                 });
             }
+            if (ranges.size() > 1) {
+                QPushButton* remove = new QPushButton("−");
+                remove->setObjectName("augmentationRemoveRange");
+                remove->setAccessibleName(tr("Remove range %1").arg(i + 1));
+                remove->setFixedWidth(26);
+                row->addWidget(remove);
+                connect(remove, &QPushButton::clicked, this, [this, id, key = param.id, i] {
+                    Intervals next = std::get<Intervals>(Catalog::parameter_value(draft_, id, key));
+                    if (next.size() <= 1 || i >= int(next.size())) { return; }
+                    next.erase(next.begin() + i);
+                    Catalog::set_parameter_value(draft_, id, key, next);
+                    QTimer::singleShot(0, this, [this, id] {
+                        if (selected_ == id) { render_parameters(id); }
+                    });
+                });
+            }
+            layout->addLayout(row);
         }
-        auto* add = new QPushButton(tr("+ Add range"));
-        layout->addWidget(add);
-        connect(add, &QPushButton::clicked, editor, [this, id, key = param.id, ranges] {
-            auto next = ranges;
+        QPushButton* add = new QPushButton(tr("+ Add range"));
+        add->setObjectName("augmentationAddRange");
+        layout->addWidget(add, 0, Qt::AlignRight);
+        connect(add, &QPushButton::clicked, this, [this, id, key = param.id] {
+            Intervals next = std::get<Intervals>(Catalog::parameter_value(draft_, id, key));
             next.push_back(next.back());
             Catalog::set_parameter_value(draft_, id, key, next);
-            render_parameters(id);
+            QTimer::singleShot(0, this, [this, id] {
+                if (selected_ == id) { render_parameters(id); }
+            });
         });
     }
     editor_->setSizeHint(0, QSize(0, layout->sizeHint().height()));
