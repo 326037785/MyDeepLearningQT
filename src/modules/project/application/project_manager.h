@@ -71,7 +71,7 @@ public:
     void discard_inference_directory(int node_id, const QString& model_id, const QString& weight_id, const QString& staging) const;
     void commit_inference_result(int node_id, const QString& model_id, const QString& weight_id,
                                 jocelin::inference::InferenceReport report, const QString& staging,
-                                std::map<std::string, double> inference_times_ms = {});
+                                std::map<std::string, double> inference_times_ms = {}, bool stopped = false);
 
     TrainingRunStore& training_runs() { return training_runs_; }
     const ProjectMetadata& metadata() const { return metadata_; }

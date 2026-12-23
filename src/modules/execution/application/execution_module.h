@@ -5,6 +5,9 @@
 #include <QCoreApplication>
 #include <functional>
 #include <optional>
+#include <deque>
+#include <runtime/device_service.h>
+#include "modules/task/application/task_launch_requests.h"
 namespace studio {
 class ExecutionModule final : public QObject {
     Q_DECLARE_TR_FUNCTIONS(studio::ExecutionModule)
@@ -25,6 +28,34 @@ public:
     std::function<void(const QString&, const char*)> runtime_status;
     std::function<void()> changed;
 private:
+    struct TrainPlan {
+        TrainingLaunchRequest launch;
+        TrainingSettings settings;
+        std::string scale;
+        int index;
+        jocelin::runtime::ComputeDevice device;
+        std::string source_weight_id;
+    };
+    struct InferPlan {
+        InferenceLaunchRequest launch;
+        jocelin::config::AiConfig config;
+        int batch;
+        PatchRepairMode repair;
+        bool all_images;
+        std::vector<std::string> images;
+    };
+    struct Pending {
+        QueueRow row;
+        std::variant<TrainPlan, InferPlan> plan;
+    };
+    std::deque<Pending> pending_;
+    QueueRow current_;
+    bool dispatching_ = false;
+    void dispatch(int node_id);
+    void publish_queue();
+    void control(quint64 id, QueueAction action);
+    void launch_training(int node_id, const TrainingLaunchRequest& launch, TrainPlan* plan);
+    void launch_inference(int node_id, const InferenceLaunchRequest& launch, InferPlan* plan);
     quint64 begin(int node_id, ExecutionOperation operation);
     bool owns_execution() const;
     bool accepts(quint64 id) const;

@@ -1,11 +1,13 @@
 #pragma once
 
 #include <common/model/model_list.h>
+#include <common/config/runtime_route.h>
 #include <QJsonValue>
 #include <QStringList>
 
 namespace studio::ModelWeightAssets {
 
+bool inference_weight_available(const jocelin::model::ModelWeight& weight, const jocelin::config::Device& device);
 QStringList files(jocelin::config::WeightType format, const QString& primary);
 QStringList files(const jocelin::model::ModelWeight& weight);
 QStringList missing(const jocelin::model::ModelWeight& weight);

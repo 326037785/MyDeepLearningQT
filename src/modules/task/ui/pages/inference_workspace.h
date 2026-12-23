@@ -47,7 +47,8 @@ public:
     void refresh_samples();
     void invalidate_source_images();
     void request_start();
-    void set_busy(bool busy);
+    void set_busy(bool busy, bool queue_enabled);
+    void show_execution_state(const QString& state);
     void begin(const QString& model_id, const QString& weight_id);
     const InferencePreviewIndex& previews() const { return previews_; }
     void publish_preview(const QString& key, InferencePreview preview);
@@ -106,6 +107,7 @@ private:
     QProgressBar* progress_ = nullptr;
     bool rebuilding_ = false;
     bool busy_ = false;
+    bool queue_enabled_ = false;
     bool cpu_only_weight_ = false;
     std::vector<jocelin::runtime::ComputeDevice> available_devices_;
 };

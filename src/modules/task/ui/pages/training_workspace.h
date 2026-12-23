@@ -38,9 +38,10 @@ public:
     void refresh();
     void request_start();
     void set_busy(bool busy);
-    void begin();
+    void set_queue_enabled(bool enabled);
+    void begin(int epochs);
     void update_progress(const TrainingProgress& progress);
-    void set_paused(bool paused);
+    void show_execution_state(const QString& state);
     void finish(bool stopped, bool failed);
     std::function<void(const TrainingLaunchRequest&)> start_requested;
     std::function<void()> stop_requested;

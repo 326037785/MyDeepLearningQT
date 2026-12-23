@@ -53,12 +53,19 @@ QDialog#trainingAugmentationDialog QSlider::sub-page:horizontal { background: #0
 QDialog#trainingAugmentationDialog QSlider::handle:horizontal { background: white; border: 2px solid #008F78; width: 10px; margin: -5px 0; border-radius: 7px; }
 QDialog#trainingAugmentationDialog QDoubleSpinBox { min-width: 52px; padding: 4px 6px; }
 
-QWidget#trainingModelsPanel QLabel[eyebrow=true] { color: #3B5561; letter-spacing: 0; font-size: 12px; }
-QWidget#trainingResourceMonitor QLabel { padding: 2px 0; color: #425765; }
+QWidget#trainingModelsPanel QLabel[eyebrow=true], QWidget#inferenceModelsPanel QLabel[eyebrow=true] { color: #3B5561; letter-spacing: 0; font-size: 12px; }
+QWidget#trainingResourceMonitor QLabel, QWidget#inferenceResourceMonitor QLabel { padding: 2px 0; color: #425765; }
 QWidget#embeddedTrainingMonitor QLabel[runtimeMetric=true] { font-size: 14px; padding: 4px 2px; color: #243E49; }
 QPushButton#trainingStartButton { text-align: center; min-height: 22px; }
 QDialog#trainingAugmentationDialog QDialogButtonBox QPushButton { min-width: 64px; min-height: 19px; text-align: center; }
 QFrame#embeddedTrainingMonitor { background: #F3F6F8; border: none; }
 QWidget#embeddedLossChart { font-size: 12px; }
 QWidget#trainingSettingsPanel QLabel[configFieldLabel=true], QFrame#trainingAdvancedPanel QLabel { font-size: 12px; color: #506777; }
-QFrame#trainingResourceMonitor { background: #F6F9FA; border: 1px solid #DFE7EB; border-radius: 5px; }
+QFrame#trainingModelsPanel, QFrame#inferenceModelsPanel { background: #EAF0F2; border: none; }
+QFrame#executionModelCard, QFrame#trainingResourceMonitor, QFrame#inferenceResourceMonitor,
+QFrame#jobQueue { background: white; border: 1px solid #D7E1E5; border-radius: 5px; }
+QToolButton#queueToggle { border: none; background: transparent; color: #253F4A; padding: 4px; }
+QTableWidget#jobTable { border: none; background: white; }
+QTableWidget#jobTable QHeaderView::section { background: #F3F6F8; border: none; padding: 4px; color: #536775; }
+QTableWidget#jobTable QProgressBar { background: #E5ECEF; border: none; border-radius: 2px; }
+QTableWidget#jobTable QProgressBar::chunk { background: #159B81; border-radius: 2px; }

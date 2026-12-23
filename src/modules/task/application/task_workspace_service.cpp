@@ -1313,9 +1313,9 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     const jocelin::config::Device& device,
     jocelin::config::WeightSource weight_source,
     const jocelin::model::ModelEntry* resume_model,
-    const std::vector<jocelin::model::ModelClass>* current_classes) const
+    const std::vector<jocelin::model::ModelClass>* current_classes, const TaskNodeConfig* settings) const
 {
-    const auto& config = task();
+    const auto& config = settings ? *settings : task();
     const auto tool_type = jocelin::config::tool_type_from_string(config.task);
     const bool detection = tool_type == jocelin::config::ToolType::Od;
     const auto model_scale = jocelin::config::model_scale_from_string(config.model_scale);
@@ -1592,9 +1592,9 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
     const jocelin::config::Device& device,
     const jocelin::model::ModelEntry& model,
     const jocelin::model::ModelWeight& weight, const std::string& output_directory,
-    const QSet<QString>& image_paths) const
+    const QSet<QString>& image_paths, const TaskNodeConfig* settings) const
 {
-    const auto& config = task();
+    const auto& config = settings ? *settings : task();
     const jocelin::config::ToolType task_type = jocelin::config::tool_type_from_string(config.task);
     const bool detection = task_type == jocelin::config::ToolType::Od;
     const auto& output = output_directory.empty() ? config.inference_output_directory : output_directory;
@@ -1769,7 +1769,7 @@ void TaskWorkspaceService::record_inference_result(
     const std::string& model_id,
     const std::string& weight_id,
     const std::string& output_directory,
-    const std::map<std::string, double>& inference_times_ms)
+    const std::map<std::string, double>& inference_times_ms, bool stopped)
 {
     auto& runtime = task().runtime;
 
@@ -1811,7 +1811,7 @@ void TaskWorkspaceService::record_inference_result(
     });
     QSet<QString> updated;
     std::visit([&](auto& batch) {
-        set.full_metrics = std::move(batch.metrics);
+        if (!stopped) { set.full_metrics = std::move(batch.metrics); }
         const size_t prior = existing == runtime.results.end() ? 0 : existing->samples.size();
         set.samples.reserve(std::max(prior, batch.samples.size()));
         for (auto& record : batch.samples) {
@@ -1853,7 +1853,7 @@ void TaskWorkspaceService::record_inference_result(
         runtime.results.erase(existing);
     }
     runtime.results.push_back(std::move(set));
-    runtime.inference_status = "completed";
+    runtime.inference_status = stopped ? "stopped" : "completed";
 }
 
 } // namespace studio

@@ -22,7 +22,25 @@ InferenceJob::InferenceJob(QObject* parent) : QObject(parent) {
 }
 
 InferenceJob::~InferenceJob() {
+    request_stop();
     watcher_.waitForFinished();
+}
+
+void InferenceJob::request_pause() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (command_ == Command::Run) { command_ = Command::Pause; }
+}
+
+void InferenceJob::request_resume() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (command_ == Command::Pause) { command_ = Command::Run; }
+    wake_.notify_one();
+}
+
+void InferenceJob::request_stop() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    command_ = Command::Stop;
+    wake_.notify_one();
 }
 
 void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::inference::InferenceBatch samples) {
@@ -98,7 +116,26 @@ void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::
                 });
             };
             const size_t batch_size = static_cast<size_t>(request.config.batch_size);
-            for (size_t start = 0; start < total;) {
+            size_t start = 0;
+            while (start < total) {
+                if (start > 0) {
+                    std::unique_lock<std::mutex> lock(mutex_);
+                    if (command_ != Command::Run) {
+                        lock.unlock();
+                        drain();
+                        lock.lock();
+                        if (command_ == Command::Pause) {
+                            QMetaObject::invokeMethod(this, [this] {
+                                if (paused) { paused(); }
+                            }, Qt::QueuedConnection);
+                            wake_.wait(lock, [this] { return command_ != Command::Pause; });
+                        }
+                        if (command_ == Command::Stop) {
+                            outcome.stopped = true;
+                            break;
+                        }
+                    }
+                }
                 const size_t count = std::min(batch_size, total - start);
                 const size_t end = start + count;
                 jocelin::inference::InferenceBatch batch;
@@ -128,12 +165,19 @@ void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::
             }
             // Core returns the metrics of the whole job separately; this job keeps them on the
             // report it hands to the Project.
+            const size_t written = std::visit([](const auto& report) {
+                return report.samples.size();
+            }, outcome.report);
+            if (written != start) {
+                throw std::runtime_error("Incomplete inference report after result writes");
+            }
+            if (outcome.stopped) {
+                outcome.summary = QObject::tr("Inference stopped after %1 of %2 images.").arg(start).arg(total);
+                return outcome;
+            }
             auto metrics = job.metric_result();
             legacy_domain = ErrorDomain::Studio;
-            std::visit([&metrics, total](auto& report) {
-                if (report.samples.size() != total) {
-                    throw std::runtime_error("Incomplete inference report after result writes");
-                }
+            std::visit([&metrics](auto& report) {
                 report.metrics = std::get<decltype(report.metrics)>(std::move(metrics));
             }, outcome.report);
             std::visit([&outcome](const auto& report) {

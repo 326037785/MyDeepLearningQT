@@ -634,7 +634,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     start_ = new QPushButton(tr("Start training"), settings);
     start_->setObjectName("trainingStartButton");
     start_->setProperty("primary", true);
-    inspector_layout->addWidget(start_);
+    settings_layout->addWidget(start_);
     settings_layout->addStretch();
 
     auto* monitor = new QFrame(split);
@@ -713,10 +713,15 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     models_panel->setObjectName("trainingModelsPanel");
     models_panel->setProperty("sectionPanel", true);
     models_panel->setMinimumWidth(260);
-    auto* models_layout = new QVBoxLayout(models_panel);
-    models_layout->setContentsMargins(ThemeTokens::Space2, ThemeTokens::Space2,
-                                      ThemeTokens::Space2, ThemeTokens::Space2);
+    auto* sidebar = new QVBoxLayout(models_panel);
+    sidebar->setContentsMargins(8, 8, 8, 8);
+    sidebar->setSpacing(8);
+    auto* card = new QFrame(models_panel);
+    card->setObjectName("executionModelCard");
+    auto* models_layout = new QVBoxLayout(card);
+    models_layout->setContentsMargins(8, 6, 8, 6);
     models_layout->setSpacing(ThemeTokens::Space1);
+    sidebar->addWidget(card, 1);
     model_browser_ = new ProjectModelBrowser(models_panel);
     model_browser_->setObjectName("trainingProjectModelBrowser");
     model_browser_->set_model_check_selection(true);
@@ -763,7 +768,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     models_layout->addWidget(source_status_);
     ResourceMonitorWidget* resources = new ResourceMonitorWidget(models_panel);
     resources->setObjectName("trainingResourceMonitor");
-    models_layout->addWidget(resources);
+    sidebar->addWidget(resources);
 
     split->addWidget(inspector);
     split->addWidget(monitor);
@@ -878,8 +883,6 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
         }
     });
     connect(pause_, &QPushButton::clicked, this, [this] {
-        pause_->setEnabled(false);
-        set_runtime_state(state_, QStringLiteral("pausing"));
         if (pause_requested) {
             pause_requested();
         }
@@ -1009,7 +1012,7 @@ void TrainingWorkspace::populate_model_options() {
     int index = model_index_->findData(current);
     if (index < 0 && model_index_->count() > 0) index = 0;
     model_index_->setCurrentIndex(index);
-    model_index_->setEnabled(!training_busy_ && model_index_->count() > 1);
+    model_index_->setEnabled(model_index_->count() > 1);
 }
 
 void TrainingWorkspace::populate_models() {
@@ -1059,9 +1062,8 @@ void TrainingWorkspace::update_model_compatibility() {
         return;
     }
     const jocelin::model::ModelEntry* active = controlled_model();
-    const bool paused = active && active->training_status == jocelin::model::ModelTrainingStatus::Paused;
-    const bool can_start = !training_busy_ && !paused;
-    model_browser_->setEnabled(!training_busy_);
+    const bool paused = !training_busy_ && active && active->training_status == jocelin::model::ModelTrainingStatus::Paused;
+    const bool can_start = !paused;
 
     if (service_) {
         for (const auto& model : models_) {
@@ -1256,23 +1258,26 @@ void TrainingWorkspace::request_start() {
     start_requested(request);
 }
 
+void TrainingWorkspace::set_queue_enabled(bool enabled) {
+    model_browser_->set_management_actions_enabled(!enabled);
+    start_->setText(enabled ? tr("Queue training") : tr("Start training"));
+}
+
 void TrainingWorkspace::set_busy(bool busy) {
     training_busy_ = busy;
     const jocelin::model::ModelEntry* model = controlled_model();
     const bool paused = model && model->training_status == jocelin::model::ModelTrainingStatus::Paused;
-    const bool settings_locked = busy || paused;
-    start_->setEnabled(!settings_locked);
-    start_->setVisible(!busy);
-    stop_->setEnabled(busy);
+    // The active job owns its configuration. Editors now prepare the next request.
+    const bool settings_locked = !busy && paused;
     stop_->setVisible(busy);
     const QString status = state_->property("runtimeState").toString();
-    const bool can_pause = busy && status != "pausing" && status != "paused";
+    stop_->setEnabled(busy && status != "stopping");
+    const bool can_pause = busy && status == "running";
     const bool can_resume = busy ? status == "paused" : model && !ModelWeightAssets::training_resume_path(*model).isEmpty();
     pause_->setEnabled(can_pause);
     pause_->setVisible(busy && status != "paused");
     resume_->setVisible(can_resume);
     resume_->setEnabled(can_resume);
-    model_browser_->setEnabled(!busy);
     model_index_->setEnabled(!settings_locked && model_index_->count() > 1);
     for (auto* widget : {
             static_cast<QWidget*>(model_scale_),
@@ -1292,12 +1297,10 @@ void TrainingWorkspace::set_busy(bool busy) {
             static_cast<QWidget*>(advanced_panel_)}) {
         widget->setEnabled(!settings_locked);
     }
-    if (!busy) {
-        update_model_compatibility();
-    }
+    update_model_compatibility();
 }
 
-void TrainingWorkspace::begin() {
+void TrainingWorkspace::begin(int epochs) {
     const jocelin::model::ModelEntry* model = controlled_model();
     if (model) {
         set_models(service_->models());
@@ -1305,8 +1308,8 @@ void TrainingWorkspace::begin() {
     }
     const int completed_epochs = model ? model->completed_epochs : 0;
     chart_->reset(model, completed_epochs);
-    progress_->setValue(qBound(0, completed_epochs * 100 / epochs_->value(), 100));
-    epoch_->setText(reading(tr("Epoch"), QStringLiteral("%1 / %2").arg(completed_epochs).arg(epochs_->value())));
+    progress_->setValue(qBound(0, completed_epochs * 100 / std::max(1, epochs), 100));
+    epoch_->setText(reading(tr("Epoch"), QStringLiteral("%1 / %2").arg(completed_epochs).arg(epochs)));
     loss_->setText(reading(tr("Train loss")));
     validation_loss_->setText(reading(tr("Val loss")));
     metric_->setText(reading(tr("Metric")));
@@ -1326,9 +1329,10 @@ void TrainingWorkspace::update_progress(const TrainingProgress& value) {
     chart_->add_point(value);
 }
 
-void TrainingWorkspace::set_paused(bool paused) {
-    set_runtime_state(state_, paused ? QStringLiteral("paused") : QStringLiteral("running"));
-    set_busy(training_busy_);
+void TrainingWorkspace::show_execution_state(const QString& state) {
+    if (!training_busy_ || state_->property("runtimeState").toString() == state) { return; }
+    set_runtime_state(state_, state);
+    set_busy(true);
 }
 
 void TrainingWorkspace::finish(bool stopped, bool failed) {

@@ -3,6 +3,7 @@
 #include "modules/task/ui/annotation/shared/annotation_class_dialog.h"
 #include "modules/task/ui/annotation/shared/annotation_panels.h"
 #include "modules/task/ui/task_workspace.h"
+#include "modules/task/ui/job_queue_panel.h"
 
 #include "modules/task/ui/annotation/cls/classification_annotation.h"
 #include "modules/task/ui/annotation/od/detection_annotation.h"
@@ -144,6 +145,15 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
         open_annotation_sample(sample_id, sample_ids);
     };
     root->addWidget(pages_, 1);
+    queue_ = new JobQueuePanel(this);
+    queue_->action = [this](quint64 id, QueueAction action) {
+        if (queue_action) { queue_action(id, action); }
+    };
+    root->addWidget(queue_);
+    queue_->hide();
+    connect(pages_, &QStackedWidget::currentChanged, this, [this](int index) {
+        queue_->setVisible(index == static_cast<int>(Step::Training) || index == static_cast<int>(Step::Inference));
+    });
 
     connect(back_, &QToolButton::clicked, this, [this] {
         if (back_requested && confirm_annotation_transition()) {
@@ -811,7 +821,8 @@ void TaskWorkspace::refresh_step_availability() {
             (index == static_cast<int>(Step::Inference) && bound) ||
             (index == static_cast<int>(Step::Results) && bound) ||
             has_samples;
-        const bool available = !runtime_busy_ || index == static_cast<int>(active_step_) ||
+        const bool available = !runtime_busy_ || index == static_cast<int>(Step::Training) ||
+            index == static_cast<int>(Step::Inference) ||
             index == static_cast<int>(Step::Annotation);
         button->setEnabled(enabled && available);
         button->setToolTip(enabled ? QString{} :
@@ -854,13 +865,17 @@ void TaskWorkspace::activate_step(Step step) {
                 review_ = new RuntimeReview(*service_, sample, previews, pages_);
                 pages_->addWidget(review_);
             }
-            if (active_step_ == Step::Inference) { inference_->set_active(false); }
+            inference_->set_active(false);
             pages_->setCurrentWidget(review_);
             review_->refresh_models();
             review_->refresh_prediction();
-        } else if (step == active_step_) {
+        } else if (step == Step::Training || step == Step::Inference) {
+            if (step == Step::Inference && inference_dirty_) {
+                inference_dirty_ = false;
+                inference_->refresh_samples();
+            }
             pages_->setCurrentIndex(index);
-            if (step == Step::Inference) { inference_->set_active(true); }
+            inference_->set_active(step == Step::Inference);
         } else {
             return;
         }
@@ -980,13 +995,32 @@ void TaskWorkspace::domain_changed() {
     results_->refresh();
 }
 
+void TaskWorkspace::update_queue(const std::vector<QueueRow>& rows) {
+    queue_->display(rows);
+    if (rows.empty() || rows.front().state == QueueState::Pending) { return; }
+    QString state;
+    switch (rows.front().state) {
+    case QueueState::Running: state = "running"; break;
+    case QueueState::Pausing: state = "pausing"; break;
+    case QueueState::Paused: state = "paused"; break;
+    case QueueState::Stopping: state = "stopping"; break;
+    case QueueState::Pending: return;
+    }
+    if (rows.front().training) { training_->show_execution_state(state); }
+    else { inference_->show_execution_state(state); }
+}
+
 void TaskWorkspace::set_activity(TaskActivity activity) {
     runtime_busy_ = activity.kind != TaskActivity::Kind::Idle;
     back_->setEnabled(!runtime_busy_);
     pages_->widget(static_cast<int>(Step::Annotation))->setEnabled(!runtime_busy_);
     const bool owner = node_id_ == activity.node_id;
     training_->set_busy(owner && activity.kind == TaskActivity::Kind::Training);
-    inference_->set_busy(owner && activity.kind == TaskActivity::Kind::Inference);
+    training_->set_queue_enabled(runtime_busy_);
+    inference_->set_busy(owner && activity.kind == TaskActivity::Kind::Inference, runtime_busy_);
+    if (!runtime_busy_ && (pages_->currentWidget() == training_ || pages_->currentWidget() == inference_)) {
+        active_step_ = pages_->currentWidget() == training_ ? Step::Training : Step::Inference;
+    }
     refresh_step_availability();
     if (!runtime_busy_ && review_) {
         if (pages_->currentWidget() == review_) {
@@ -1000,9 +1034,9 @@ void TaskWorkspace::set_activity(TaskActivity activity) {
     }
 }
 
-void TaskWorkspace::training_started() {
+void TaskWorkspace::training_started(int epochs) {
     activate_step(Step::Training);
-    training_->begin();
+    training_->begin(epochs);
     if (changed) changed();
 }
 
@@ -1011,10 +1045,6 @@ void TaskWorkspace::update_training_progress(
 {
     training_->update_progress(progress);
     if (review_) { review_->refresh_models(); }
-}
-
-void TaskWorkspace::set_training_paused(bool paused) {
-    training_->set_paused(paused);
 }
 
 void TaskWorkspace::finish_training(

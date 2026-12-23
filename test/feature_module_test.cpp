@@ -50,6 +50,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTableWidget>
 #include <QTreeWidget>
 #include <QWidget>
 #include <iostream>
@@ -645,10 +646,16 @@ int main(int argc, char** argv) try {
                     const QDir assets(QString::fromStdString(active->asset_directory));
                     const size_t rows = service.models().size();
                     execution.start_training(node);
-                    pause_verified = execution.is_running() && service.models().size() == rows &&
+                    QTableWidget* queue = workspace.findChild<QTableWidget*>("jobTable");
+                    const bool queued = queue && queue->rowCount() == 2;
+                    if (queued) {
+                        workspace.queue_action(queue->item(1, 0)->data(Qt::UserRole).toULongLong(),
+                                               studio::QueueAction::Cancel);
+                    }
+                    pause_verified = queued && queue->rowCount() == 1 && execution.is_running() && service.models().size() == rows &&
                         paused_epoch > 0 && paused_epoch < 50 &&
                         resume && resume->isEnabled() && stop && stop->isEnabled() &&
-                        epochs && !epochs->isEnabled() && interval && !interval->isEnabled() &&
+                        epochs && epochs->isEnabled() && interval && interval->isEnabled() &&
                         phase && phase->property("runtimeState").toString() == "paused" &&
                         progress && progress->value() == paused_epoch &&
                         assets.exists("best.pt") == (scenario != 6) &&

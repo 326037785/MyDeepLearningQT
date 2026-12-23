@@ -133,13 +133,15 @@ public:
         const jocelin::config::Device& device,
         jocelin::config::WeightSource weight_source = {},
         const jocelin::model::ModelEntry* resume_model = nullptr,
-        const std::vector<jocelin::model::ModelClass>* current_classes = nullptr) const;
+        const std::vector<jocelin::model::ModelClass>* current_classes = nullptr,
+        const TaskNodeConfig* settings = nullptr) const;
     InferenceInputs build_inference_request(
         const jocelin::config::Device& device,
         const jocelin::model::ModelEntry& model,
         const jocelin::model::ModelWeight& weight,
         const std::string& output_directory = {},
-        const QSet<QString>& image_paths = {}) const;
+        const QSet<QString>& image_paths = {},
+        const TaskNodeConfig* settings = nullptr) const;
 
     void record_training_started(const std::string& model_id);
     void record_inference_started();
@@ -148,7 +150,7 @@ public:
         const std::string& model_id,
         const std::string& weight_id,
         const std::string& output_directory,
-        const std::map<std::string, double>& inference_times_ms = {});
+        const std::map<std::string, double>& inference_times_ms = {}, bool stopped = false);
 
 private:
     void refresh_supervision(std::map<std::string, const TaskSampleBinding*> samples = {});

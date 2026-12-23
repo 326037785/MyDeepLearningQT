@@ -506,6 +506,14 @@ void ProjectModelBrowser::set_model_check_eligible(const QString& id, bool eligi
 
 void ProjectModelBrowser::set_management_actions_enabled(bool enabled) {
     management_actions_enabled_ = enabled;
+    if (model_check_selection_) {
+        for (QCheckBox* check : findChildren<QCheckBox*>("projectModelWeightDeleteCheckBox")) {
+            check->setVisible(enabled);
+        }
+    }
+    for (QToolButton* button : findChildren<QToolButton*>("projectModelConvertButton")) {
+        button->setVisible(enabled);
+    }
     import_button_->setVisible(enabled);
     import_->setEnabled(enabled);
     delete_button_->setVisible(enabled);
@@ -616,7 +624,8 @@ void ProjectModelBrowser::set_weight_cell(
     if (!branches.isEmpty()) {
         item->setToolTip(column, branches.join(QStringLiteral("\n")));
     }
-    if (weights.empty() || (!weight_branch_selection_changed && !management_actions_enabled_)) {
+    const bool show_checks = management_actions_enabled_ || branch_check_selection_ || model_check_selection_;
+    if (weights.empty() || (!weight_branch_selection_changed && !show_checks)) {
         item->setText(column, precisions.isEmpty() ? QStringLiteral("—") : precisions.join(QStringLiteral(" / ")));
         if (weights.empty()) { item->setForeground(column, QColor("#96A8B2")); }
         return;
@@ -624,7 +633,7 @@ void ProjectModelBrowser::set_weight_cell(
     item->setData(column, Qt::UserRole, QString::fromStdString(weights.front()->id));
     QComboBox* branch = nullptr;
     // An index widget and the underlying item both paint into the same cell.
-    if (weights.size() == 1 && !management_actions_enabled_) {
+    if (weights.size() == 1 && !show_checks) {
         item->setText(column, precisions.front());
         return;
     }
@@ -644,7 +653,7 @@ void ProjectModelBrowser::set_weight_cell(
         branch->setMinimumContentsLength(5);
         branch->setToolTip(branches.join(QStringLiteral("\n")));
     }
-    if (management_actions_enabled_) {
+    if (show_checks) {
         QWidget* cell = new QWidget(table_);
         cell->setObjectName("modelWeightCell");
         cell->setToolTip(item->toolTip(column));
@@ -656,6 +665,7 @@ void ProjectModelBrowser::set_weight_cell(
         target->setObjectName("projectModelWeightDeleteCheckBox");
         target->setToolTip(tr("Select Weight %1 for deletion").arg(QString::fromStdString(weights.front()->id)));
         target->setEnabled(model.training_status != jocelin::model::ModelTrainingStatus::Running);
+        target->setVisible(management_actions_enabled_ || branch_check_selection_);
         cell_layout->addWidget(target);
         if (branch) {
             cell_layout->addWidget(branch);
@@ -671,6 +681,7 @@ void ProjectModelBrowser::set_weight_cell(
             IconProvider::configure(convert, "convert",
                 QCoreApplication::translate("studio::WeightConversionPopup", "Convert weight"), 15);
             convert->setEnabled(model.training_status != jocelin::model::ModelTrainingStatus::Running);
+            convert->setVisible(management_actions_enabled_);
             cell_layout->addWidget(convert);
             const QString model_id = QString::fromStdString(model.id);
             connect(convert, &QToolButton::clicked, this, [this, item, column, branch, convert, model_id] {
@@ -832,7 +843,7 @@ void ProjectModelBrowser::update_detail() {
     delete_->setText(all_models_selected_ ? tr("Clear all models…") : tr("Delete checked Weights…"));
     delete_->setToolTip(all_models_selected_ ? tr("Clear all models…")
         : tr("Delete %1 checked Weight branch(es)").arg(selected_count));
-    clear_->setEnabled(!models_.empty());
+    clear_->setEnabled(management_actions_enabled_ && !models_.empty());
     if (!model) {
         model_name_->setText(tr("No model selected"));
         weights_->setToolTip({});

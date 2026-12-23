@@ -25,6 +25,7 @@
 #include <QJsonObject>
 #include <QMessageBox>
 #include <QSettings>
+#include <QScopedValueRollback>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
@@ -96,6 +97,7 @@ ExecutionModule::ExecutionModule(ProjectManager& project, NodeWorkspace& workspa
                                                  jocelin::config::WeightType target) {
         start_weight_conversion(id, model, weight, target);
     };
+    workspace_.queue_action = [this](quint64 id, QueueAction action) { control(id, action); };
     workspace_.stop_requested = [this] { stop(); };
     workspace_.pause_requested = [this] { pause(); };
 }
@@ -122,8 +124,13 @@ void ExecutionModule::activate() {
         return;
     }
     workspace_.setEnabled(true);
+    const bool training = std::holds_alternative<TrainingExecution>(active_->operation);
+    const auto* model = TaskWorkspaceService(graph(), active_->node_id).find_model(active_->model_id);
+    current_ = {active_->id, model ? QString::fromStdString(model->name) : active_->model_id,
+                training, QueueState::Running};
+    publish_queue();
     if (std::holds_alternative<TrainingExecution>(active_->operation)) {
-        workspace_.training_started(active_->node_id);
+        workspace_.training_started(active_->node_id, std::get<TrainingExecution>(active_->operation).epochs);
         workspace_.set_activity({TaskActivity::Kind::Training, active_->node_id});
     } else {
         const auto& inference = std::get<InferenceExecution>(active_->operation);
@@ -151,15 +158,21 @@ void ExecutionModule::finalize(quint64 id, const std::function<bool()>& commit) 
         show_log();
     }
     std::visit([](const auto& operation) { operation.job->deleteLater(); }, active_->operation);
+    const int node_id = active_->node_id;
+    if (!owns_execution()) { pending_.clear(); }
     active_.reset();
+    current_ = {};
+    publish_queue();
+    if (running && !conversion) { workspace_.set_activity({}); }
+    if (dispatching_) { return; }
+    if (!pending_.empty()) {
+        dispatch(node_id);
+        if (active_) { return; }
+        success = false;
+    }
     if (running) {
-        if (!conversion) {
-            workspace_.set_activity({});
-        }
         editing_changed(true);
-        if (!success) {
-            runtime_status(tr("Error"), "error");
-        }
+        if (!success) { runtime_status(tr("Error"), "error"); }
         changed();
     }
 }
@@ -184,7 +197,9 @@ void ExecutionModule::bind_training(TrainingJob& job, quint64 id) {
     };
     job.paused = [this, id] {
         if (!accepts(id)) { return; }
-        workspace_.set_training_paused(active_->node_id, true);
+        if (current_.state == QueueState::Stopping) { return; }
+        current_.state = QueueState::Paused;
+        publish_queue();
         const QString text = tr("Training paused");
         training_log(text);
         message(text);
@@ -195,6 +210,12 @@ void ExecutionModule::bind_training(TrainingJob& job, quint64 id) {
 }
 
 void ExecutionModule::bind_inference(InferenceJob& job, quint64 id) {
+    job.paused = [this, id] {
+        if (accepts(id) && current_.state == QueueState::Pausing) {
+            current_.state = QueueState::Paused;
+            publish_queue();
+        }
+    };
     job.warning = [this, id](const QString& message) {
         if (!accepts(id)) { return; }
         log(message);
@@ -218,21 +239,81 @@ void ExecutionModule::bind_inference(InferenceJob& job, quint64 id) {
 }
 
 WorkflowGraph& ExecutionModule::graph() { return project_.active_workflow().document.graph; }
-bool ExecutionModule::is_running() const { return active_.has_value(); }
+bool ExecutionModule::is_running() const { return active_.has_value() || !pending_.empty() || dispatching_; }
+
+void ExecutionModule::publish_queue() {
+    std::vector<QueueRow> rows;
+    if (current_.id) { rows.push_back(current_); }
+    for (const Pending& item : pending_) { rows.push_back(item.row); }
+    workspace_.update_queue(rows);
+}
+
+void ExecutionModule::dispatch(int node_id) {
+    QScopedValueRollback<bool> guard(dispatching_, true);
+    // A rejected launch finalizes synchronously. Skip it without recursive dispatch.
+    while (!active_ && !pending_.empty()) {
+        Pending next = std::move(pending_.front());
+        pending_.pop_front();
+        publish_queue();
+        if (auto* plan = std::get_if<TrainPlan>(&next.plan)) {
+            launch_training(node_id, plan->launch, plan);
+        } else {
+            auto& inference = std::get<InferPlan>(next.plan);
+            launch_inference(node_id, inference.launch, &inference);
+        }
+    }
+}
+
+void ExecutionModule::control(quint64 id, QueueAction action) {
+    if (action == QueueAction::Cancel || action == QueueAction::MoveUp) {
+        const auto it = std::find_if(pending_.begin(), pending_.end(),
+            [id](const Pending& item) { return item.row.id == id; });
+        if (it == pending_.end()) { return; }
+        if (action == QueueAction::Cancel) { pending_.erase(it); }
+        else if (it != pending_.begin()) { std::iter_swap(it, it - 1); }
+        publish_queue();
+        return;
+    }
+    if (!accepts(id) || !current_.controllable || current_.state == QueueState::Stopping) { return; }
+    TrainingJob* training = running_training();
+    auto* inference = std::get_if<InferenceExecution>(&active_->operation);
+    if (!training && !inference) { return; }
+    if (action == QueueAction::Stop) {
+        current_.state = QueueState::Stopping;
+        if (training) { training->request_stop(); }
+        else { inference->job->request_stop(); }
+    } else if (action == QueueAction::Pause && current_.state == QueueState::Running) {
+        current_.state = QueueState::Pausing;
+        if (training) { training->request_pause(); }
+        else { inference->job->request_pause(); }
+    } else if (action == QueueAction::Resume && current_.state == QueueState::Paused) {
+        if (training) {
+            if (!training->request_resume()) { return; }
+            training_log(tr("Training resumed"));
+            message(tr("Training resumed"));
+        } else {
+            inference->job->request_resume();
+        }
+        current_.state = QueueState::Running;
+    }
+    publish_queue();
+}
 void ExecutionModule::start_training(int node_id) {
     TrainingLaunchRequest request;
     request.mode = "new";
     start_training(node_id, request);
 }
 void ExecutionModule::stop() {
-    if (TrainingJob* job = running_training()) { job->request_stop(); }
+    control(current_.id, QueueAction::Stop);
 }
 void ExecutionModule::pause() {
-    if (TrainingJob* job = running_training()) { job->request_pause(); }
+    control(current_.id, QueueAction::Pause);
 }
 void ExecutionModule::message(const QString& text, int timeout) { status(text, timeout); }
 
 void ExecutionModule::training_progress(const TrainingProgress& progress) {
+    current_.percent = progress.total_epochs > 0 ? progress.epoch * 100 / progress.total_epochs : 0;
+    publish_queue();
     if (auto* model = TaskWorkspaceService(graph(), active_->node_id).find_model(active_->model_id)) {
         model->completed_epochs = progress.epoch;
         model->training_loss = progress.result.loss;
@@ -382,9 +463,9 @@ bool ExecutionModule::training_completed(const TrainingOutcome& result) {
                 graph(), active_->node_id);
             const auto& task = run_service.task();
             run["task"] = QString::fromStdString(task.task);
-            run["capacity"] = QString::fromStdString(task.model_scale);
-            run["model_index"] = task.model_index;
-            run["requested_epochs"] = result.total_epochs > 0 ? result.total_epochs : task.training.epochs;
+            run["capacity"] = training.capacity;
+            run["model_index"] = training.model_index;
+            run["requested_epochs"] = result.total_epochs > 0 ? result.total_epochs : training.epochs;
         }
         try {
             ProjectStorage::write_atomic(QDir(training.run_directory).filePath("run.json"),
@@ -425,6 +506,11 @@ bool ExecutionModule::training_completed(const TrainingOutcome& result) {
 
 void ExecutionModule::inference_progress(
     size_t done, size_t total, const QString& image, double ms_per_image) {
+    const int percent = total ? static_cast<int>(done * 100 / total) : 0;
+    if (current_.percent != percent) {
+        current_.percent = percent;
+        publish_queue();
+    }
     workspace_.update_inference_progress(
         active_->node_id, done, total, image, ms_per_image);
     QString display_name = tr("Task image");
@@ -456,7 +542,7 @@ bool ExecutionModule::inference_completed(InferenceOutcome outcome) {
         try {
             project_.commit_inference_result(active_->node_id, active_->model_id,
                 inference.weight_id, std::move(outcome.report), inference.staging,
-                std::move(outcome.inference_times_ms));
+                std::move(outcome.inference_times_ms), outcome.stopped);
         } catch (const std::exception& failure) {
             error = describe_error(failure, ErrorDomain::Studio);
         }
@@ -473,7 +559,7 @@ bool ExecutionModule::inference_completed(InferenceOutcome outcome) {
     workspace_.finish_inference(active_->node_id, error.has_value());
     if (!error) {
         log(outcome.summary);
-        message(tr("Inference completed"));
+        message(outcome.stopped ? outcome.summary : tr("Inference completed"));
     }
     else {
         log(tr("Inference failed: %1").arg(error->log_text()));
@@ -634,17 +720,38 @@ bool ExecutionModule::weight_conversion_completed(const ConversionOutcome& outco
 void ExecutionModule::start_training(
     int node_id, const TrainingLaunchRequest& launch)
 {
-    if (is_running()) {
-        TrainingJob* job = running_training();
-        if (job && launch.mode == "resume" && node_id == active_->node_id &&
-            launch.model_id == active_->model_id && job->request_resume()) {
-            workspace_.set_training_paused(node_id, false);
-            const QString text = tr("Training resumed");
-            training_log(text);
-            message(text);
-        }
+    if (!is_running()) {
+        launch_training(node_id, launch, nullptr);
         return;
     }
+    if (!active_ || !accepts(active_->id) || active_->node_id != node_id || !current_.id) { return; }
+    if (running_training() && launch.mode == "resume" && launch.model_id == active_->model_id) {
+        control(active_->id, QueueAction::Resume);
+        return;
+    }
+    TaskWorkspaceService service(graph(), node_id);
+    const auto& task = service.task();
+    TrainPlan plan{launch, task.training, task.model_scale, task.model_index, {}, {}};
+    const auto* source = service.find_model(launch.model_id);
+    if (source && (launch.mode == "inherit" || launch.mode == "transfer")) {
+        const auto* weight = jocelin::model::find_training_weight(*source);
+        if (weight) { plan.source_weight_id = weight->id; }
+    }
+    const QString source_name = source ? QString::fromStdString(source->name) : launch.model_id;
+    // The device dialog runs a nested event loop. The last job may finish while it is open.
+    if (!select_compute_device(dialog_parent_, &plan.device)) { return; }
+    if (!is_running()) {
+        launch_training(node_id, plan.launch, &plan);
+        return;
+    }
+    if (!active_ || !accepts(active_->id) || active_->node_id != node_id || !current_.id) { return; }
+    const quint64 id = ++next_id_;
+    const QString name = launch.model_id.isEmpty() ? tr("New model #%1").arg(id) : source_name;
+    pending_.push_back({{id, name, true}, std::move(plan)});
+    publish_queue();
+}
+
+void ExecutionModule::launch_training(int node_id, const TrainingLaunchRequest& launch, TrainPlan* plan) {
     auto* job = new TrainingJob(this);
     const quint64 execution_id = begin(node_id, TrainingExecution{job});
     auto& training = std::get<TrainingExecution>(active_->operation);
@@ -659,7 +766,14 @@ void ExecutionModule::start_training(
             throw std::runtime_error("training must start from a Task Config node");
         TaskWorkspaceService service(graph(), node_id);
         service.synchronize();
-        auto& task = service.task();
+        TaskNodeConfig snapshot;
+        if (plan) {
+            snapshot.task = service.task().task;
+            snapshot.training = std::move(plan->settings);
+            snapshot.model_scale = plan->scale;
+            snapshot.model_index = plan->index;
+        }
+        auto& task = plan ? snapshot : service.task();
         const auto tool_type = jocelin::config::tool_type_from_string(task.task);
         const auto model_scale = jocelin::config::model_scale_from_string(task.model_scale);
         if (!supports_model_spec(task.task, task.model_scale, task.model_index)) {
@@ -669,7 +783,7 @@ void ExecutionModule::start_training(
             launch.mode != "transfer" && launch.mode != "resume")
             throw std::runtime_error("unsupported training model source mode");
         const ProjectModel* current_training =
-            service.find_model(QString::fromStdString(task.runtime.training_model_id));
+            service.find_model(QString::fromStdString(service.task().runtime.training_model_id));
         if (launch.mode != "resume" && current_training &&
             current_training->training_status == jocelin::model::ModelTrainingStatus::Paused) {
             throw std::runtime_error("training is paused; resume the current run before starting another training");
@@ -691,6 +805,9 @@ void ExecutionModule::start_training(
                     "selected Task model is not completed, imported or stopped");
             }
             parent_training_weight = jocelin::model::find_training_weight(*parent);
+            if (plan && parent_training_weight && plan->source_weight_id != parent_training_weight->id) {
+                throw std::runtime_error("queued training source weight has changed");
+            }
             if (!parent_training_weight ||
                 !QFileInfo::exists(QString::fromStdString(parent_training_weight->path)))
                 throw std::runtime_error(
@@ -746,7 +863,12 @@ void ExecutionModule::start_training(
             }
         }
         jocelin::runtime::ComputeDevice device;
-        if (!select_compute_device(dialog_parent_, &device)) {
+        if (plan) {
+            device = plan->device;
+            if (!jocelin::runtime::device_is_available(device.device)) {
+                throw std::runtime_error("queued training device is unavailable");
+            }
+        } else if (!select_compute_device(dialog_parent_, &device)) {
             finalize(execution_id, [] { return true; });
             return;
         }
@@ -778,7 +900,7 @@ void ExecutionModule::start_training(
         }
 
         training.run_directory = run_directory;
-        previous_model_id = task.runtime.training_model_id;
+        previous_model_id = service.task().runtime.training_model_id;
         jocelin::config::WeightSource weight_source;
         if (launch.mode == "inherit") {
             weight_source.mode = jocelin::config::WeightMode::Inheritance;
@@ -797,7 +919,7 @@ void ExecutionModule::start_training(
         }
         const auto job_classes = service.training_classes();
         auto request = service.build_training_request(
-            device.device, std::move(weight_source), resume_model, &job_classes);
+            device.device, std::move(weight_source), resume_model, &job_classes, &task);
         // Snapshot before save_project replaces the graph backing service.
         TrainingRings rings;
         if (tool_type == jocelin::config::ToolType::Sg) {
@@ -864,6 +986,9 @@ void ExecutionModule::start_training(
             created_model_row = true;
         }
         service.record_training_started(active_->model_id.toStdString());
+        training.capacity = QString::fromStdString(task.model_scale);
+        training.model_index = task.model_index;
+        training.epochs = launch.mode == "resume" ? resume_metadata.num_epochs : request.config.num_epochs;
         training.source_mode = launch.mode;
         training.parent_model_id = parent_model_id;
         training.source_weight_id = parent_weight_id;
@@ -885,8 +1010,7 @@ void ExecutionModule::start_training(
                      launch.mode);
         log(start_message);
         append_training_log(start_message);
-        const int total_epochs = request.weight_source.mode == jocelin::config::WeightMode::Resume
-            ? resume_metadata.num_epochs : request.config.num_epochs;
+        const int total_epochs = training.epochs;
         // Record what Core receives before the first epoch, so a run that is
         // paused and later resumed from disk keeps its patch geometry.
         training.by_patch = request.config.by_patch;
@@ -947,7 +1071,7 @@ void ExecutionModule::start_training(
         if (log) {
             log(tr("Cannot start training") + ": " + failure.log_text());
         }
-        QMessageBox::critical(dialog_parent_, tr("Cannot start training"), failure.diagnostic);
+        if (!dispatching_) { QMessageBox::critical(dialog_parent_, tr("Cannot start training"), failure.diagnostic); }
     }
 }
 
@@ -955,7 +1079,23 @@ void ExecutionModule::start_inference(
     int node_id,
     const InferenceLaunchRequest& launch)
 {
-    if (is_running()) { return; }
+    if (is_running()) {
+        if (!active_ || !accepts(active_->id) || active_->node_id != node_id || !current_.id) { return; }
+        TaskWorkspaceService service(graph(), node_id);
+        const auto& task = service.task();
+        const auto* model = service.find_model(launch.model_id);
+        const QString name = model ? QString::fromStdString(model->name) : launch.model_id;
+        pending_.push_back({{++next_id_, name, false},
+            InferPlan{launch, task.inference_config, task.inference_batch_size, task.patch_repair,
+                      task.inference_use_all_images,
+                      launch.image_paths.isEmpty() ? task.inference_images : std::vector<std::string>{}}});
+        publish_queue();
+        return;
+    }
+    launch_inference(node_id, launch, nullptr);
+}
+
+void ExecutionModule::launch_inference(int node_id, const InferenceLaunchRequest& launch, InferPlan* plan) {
     auto* job = new InferenceJob(this);
     const quint64 execution_id = begin(node_id, InferenceExecution{job});
     auto& inference = std::get<InferenceExecution>(active_->operation);
@@ -985,6 +1125,10 @@ void ExecutionModule::start_inference(
             *model, launch.weight_id.toStdString());
         if (!inference_weight)
             throw std::runtime_error("selected inference weight no longer exists");
+        if (plan && (!jocelin::runtime::device_is_available(launch.device) ||
+                     !ModelWeightAssets::inference_weight_available(*inference_weight, launch.device))) {
+            throw std::runtime_error("queued inference weight or device is unavailable");
+        }
         inference.previous_status = task.runtime.inference_status;
         active_->model_id = model_id;
         inference.weight_id = launch.weight_id;
@@ -995,11 +1139,23 @@ void ExecutionModule::start_inference(
         if (!QDir().mkpath(batch)) {
             throw std::runtime_error("cannot create inference batch directory");
         }
+        TaskNodeConfig snapshot;
+        if (plan) {
+            snapshot.task = task.task;
+            snapshot.inference_config = std::move(plan->config);
+            snapshot.inference_batch_size = plan->batch;
+            snapshot.patch_repair = plan->repair;
+            snapshot.inference_use_all_images = plan->all_images;
+            snapshot.inference_images = std::move(plan->images);
+        }
         auto request = service.build_inference_request(
-            launch.device, *model, *inference_weight, batch.toStdString(), launch.image_paths);
+            launch.device, *model, *inference_weight, batch.toStdString(), launch.image_paths,
+            plan ? &snapshot : nullptr);
         const QString model_name = QString::fromStdString(model->name);
         service.record_inference_started();
         activate();
+        current_.controllable = request.samples.image_paths.size() > 1;
+        publish_queue();
         log(
             tr("Inference started with %1 on %2")
                 .arg(model_name, QString::fromStdString(launch.device.id)));
@@ -1020,7 +1176,7 @@ void ExecutionModule::start_inference(
         if (log) {
             log(tr("Cannot start inference") + ": " + failure.log_text());
         }
-        QMessageBox::critical(dialog_parent_, tr("Cannot start inference"), failure.diagnostic);
+        if (!dispatching_) { QMessageBox::critical(dialog_parent_, tr("Cannot start inference"), failure.diagnostic); }
     }
 }
 

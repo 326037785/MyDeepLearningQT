@@ -1,4 +1,5 @@
 #include "modules/task/integration/storage/model_weight_assets.h"
+#include <runtime/inference_route.h>
 
 #include <infer_network/ov/common/openvino_runtime.h>
 #include <QDir>
@@ -8,6 +9,15 @@
 #include <stdexcept>
 
 namespace studio::ModelWeightAssets {
+
+bool inference_weight_available(const jocelin::model::ModelWeight& weight, const jocelin::config::Device& device) {
+    if (!ModelWeightAssets::missing(weight).isEmpty() || !jocelin::model::weight_supports_device(weight, device.type)) {
+        return false;
+    }
+    const auto capabilities = jocelin::runtime::available_runtime_capabilities();
+    return jocelin::runtime::runtime_is_available(weight.format, capabilities) &&
+        jocelin::runtime::runtime_supports_device(weight.format, device.type, capabilities);
+}
 
 using jocelin::config::WeightType;
 

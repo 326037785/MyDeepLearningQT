@@ -26,6 +26,7 @@ namespace studio {
 struct TrainingProgress;
 struct InferencePreview;
 
+class JobQueuePanel;
 class RuntimeReview;
 class SampleBrowser;
 class ClassificationAnnotationWidget;
@@ -54,11 +55,12 @@ public:
     void activate_step(Step step);
     Step active_step() const { return active_step_; }
     void set_activity(TaskActivity activity);
+    void update_queue(const std::vector<QueueRow>& rows);
+    std::function<void(quint64, QueueAction)> queue_action;
     bool confirm_annotation_transition();
 
-    void training_started();
+    void training_started(int epochs);
     void update_training_progress(const TrainingProgress& progress);
-    void set_training_paused(bool paused);
     void finish_training(bool stopped,
                          bool failed);
     void inference_started(const QString& model_id, const QString& weight_id);
@@ -105,6 +107,7 @@ private:
     std::unique_ptr<TaskWorkspaceService> service_;
     QLabel* identity_ = nullptr;
     QLabel* context_ = nullptr;
+    JobQueuePanel* queue_ = nullptr;
     QStackedWidget* pages_ = nullptr;
     RuntimeReview* review_ = nullptr;
     QToolButton* back_ = nullptr;

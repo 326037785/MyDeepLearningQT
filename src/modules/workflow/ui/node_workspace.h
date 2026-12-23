@@ -43,11 +43,12 @@ public:
     bool confirm_annotation_transition();
     void show_inference();
     void set_activity(TaskActivity activity);
-    void training_started(int node_id);
+    void update_queue(const std::vector<QueueRow>& rows);
+    std::function<void(quint64, QueueAction)> queue_action;
+    void training_started(int node_id, int epochs);
     void update_training_progress(
         int node_id,
         const TrainingProgress& progress);
-    void set_training_paused(int node_id, bool paused);
     void finish_training(
         int node_id,
         bool stopped,

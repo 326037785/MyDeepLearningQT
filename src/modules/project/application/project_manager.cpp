@@ -649,7 +649,7 @@ void ProjectManager::discard_inference_directory(int node_id, const QString& mod
 
 void ProjectManager::commit_inference_result(int node_id, const QString& model_id, const QString& weight_id,
                                             jocelin::inference::InferenceReport report, const QString& staging,
-                                            std::map<std::string, double> inference_times_ms) {
+                                            std::map<std::string, double> inference_times_ms, bool stopped) {
     if (!has_storage()) throw std::runtime_error("inference commit requires a stored Node");
     const auto final = QDir(root_directory_).filePath("nodes/" + active_workflow().id + "/" +
         inference_result_directory(node_id, model_id.toStdString(), weight_id.toStdString()));
@@ -708,7 +708,7 @@ void ProjectManager::commit_inference_result(int node_id, const QString& model_i
         relocate_artifacts(*sg);
     }
     service.record_inference_result(std::move(report), model_id.toStdString(), weight_id.toStdString(),
-        final.toStdString(), std::move(inference_times_ms));
+        final.toStdString(), std::move(inference_times_ms), stopped);
     service.task().inference_output_directory = final.toStdString();
     validate_inference_results(candidate, active_workflow().id, root_directory_);
     // Publishing swaps the whole branch. Stage retained artifacts before the swap.

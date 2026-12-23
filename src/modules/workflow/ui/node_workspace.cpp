@@ -297,6 +297,9 @@ QWidget* NodeWorkspace::task_page() {
             if (training_launch_requested)
                 training_launch_requested(node_id, request);
         };
+    task_workspace_->queue_action = [this](quint64 id, QueueAction action) {
+        if (queue_action) { queue_action(id, action); }
+    };
     task_workspace_->stop_training_requested = [this] {
         if (stop_requested) stop_requested();
     };
@@ -353,6 +356,10 @@ void NodeWorkspace::refresh_models() {
     if (task_workspace_) task_workspace_->refresh_models();
 }
 
+void NodeWorkspace::update_queue(const std::vector<QueueRow>& rows) {
+    if (task_workspace_) { task_workspace_->update_queue(rows); }
+}
+
 void NodeWorkspace::set_activity(TaskActivity activity) {
     activity_ = activity;
     if (task_workspace_) {
@@ -360,9 +367,9 @@ void NodeWorkspace::set_activity(TaskActivity activity) {
     }
 }
 
-void NodeWorkspace::training_started(int node_id) {
+void NodeWorkspace::training_started(int node_id, int epochs) {
     if (node_id == node_id_ && task_workspace_)
-        task_workspace_->training_started();
+        task_workspace_->training_started(epochs);
 }
 
 void NodeWorkspace::update_training_progress(
@@ -371,12 +378,6 @@ void NodeWorkspace::update_training_progress(
 {
     if (node_id == node_id_ && task_workspace_) {
         task_workspace_->update_training_progress(progress);
-    }
-}
-
-void NodeWorkspace::set_training_paused(int node_id, bool paused) {
-    if (node_id == node_id_ && task_workspace_) {
-        task_workspace_->set_training_paused(paused);
     }
 }
 

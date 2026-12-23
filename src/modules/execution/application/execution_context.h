@@ -12,6 +12,9 @@ namespace studio {
 // retires them after their last callback, without reusing the callback target.
 struct TrainingExecution {
     TrainingJob* job;
+    QString capacity;
+    int model_index = 0;
+    int epochs = 0;
     QString source_mode;
     QString parent_model_id;
     QString source_weight_id;

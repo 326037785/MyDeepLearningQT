@@ -236,10 +236,15 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     auto* models = new QFrame(split);
     models->setObjectName("inferenceModelsPanel");
     models->setMinimumWidth(260);
-    auto* models_layout = new QVBoxLayout(models);
-    models_layout->setContentsMargins(ThemeTokens::Space2, ThemeTokens::Space2,
-                                      ThemeTokens::Space2, ThemeTokens::Space2);
+    auto* sidebar = new QVBoxLayout(models);
+    sidebar->setContentsMargins(8, 8, 8, 8);
+    sidebar->setSpacing(8);
+    auto* card = new QFrame(models);
+    card->setObjectName("executionModelCard");
+    auto* models_layout = new QVBoxLayout(card);
+    models_layout->setContentsMargins(8, 6, 8, 6);
     models_layout->setSpacing(ThemeTokens::Space1);
+    sidebar->addWidget(card, 1);
     filter_panel_ = new InferenceFilterPanel(models);
     filter_panel_->applied = [this] {
         if (changed) {
@@ -279,7 +284,7 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     model_browser_->set_management_multi_selection(true);
     model_browser_->set_detail_visible(false);
     model_browser_->convert_weight_requested = [this](const QString& model_id, const QString& weight_id, QWidget* anchor) {
-        if (!service_ || busy_) {
+        if (!service_ || queue_enabled_) {
             return;
         }
         const jocelin::model::ModelEntry* model = service_->find_model(model_id);
@@ -333,7 +338,7 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     models_layout->addWidget(model_browser_, 3);
     ResourceMonitorWidget* resources = new ResourceMonitorWidget(models);
     resources->setObjectName("inferenceResourceMonitor");
-    models_layout->addWidget(resources, 1);
+    sidebar->addWidget(resources);
 
     split->addWidget(samples);
     split->addWidget(viewport);
@@ -410,11 +415,6 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     connect(sample_search_, &QLineEdit::textChanged, this, [this] { sample_filter_->changed(); });
     connect(images_, &QListWidget::itemSelectionChanged, this, [this] {
         update_command_presentation();
-    });
-    connect(images_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
-        if (busy_ && images_->currentItem() != item) {
-            images_->setCurrentItem(item, QItemSelectionModel::NoUpdate);
-        }
     });
     connect(images_, &QListWidget::currentRowChanged, this, [this](int) {
         refresh_canvas();
@@ -764,27 +764,15 @@ const jocelin::model::ModelWeight* InferenceWorkspace::selected_weight(const Mod
     return model ? jocelin::model::find_weight(*model, checked.front().second.toStdString()) : nullptr;
 }
 
-namespace {
-
-bool inference_weight_available(const jocelin::model::ModelWeight& weight, const jocelin::config::Device& device) {
-    if (!ModelWeightAssets::missing(weight).isEmpty() || !jocelin::model::weight_supports_device(weight, device.type)) {
-        return false;
-    }
-    const auto capabilities = jocelin::runtime::available_runtime_capabilities();
-    return jocelin::runtime::runtime_is_available(weight.format, capabilities) &&
-        jocelin::runtime::runtime_supports_device(weight.format, device.type, capabilities);
-}
-
-} // namespace
-
 void InferenceWorkspace::refresh_canvas() {
     if (!active_ && service_) {
         canvas_dirty_ = true;
         return;
     }
     canvas_dirty_ = false;
-    if (service_ && !busy_)
+    if (service_ && !busy_ && service_->task().runtime.inference_status != "stopped") {
         set_runtime_state(state_, service_->selected_inference_result() ? QStringLiteral("completed") : QStringLiteral("idle"));
+    }
     if (!canvas_stack_ || !segmentation_canvas_ || !classification_canvas_) return;
     if (!service_ || !images_ || !images_->currentItem()) {
         canvas_key_.clear();
@@ -844,10 +832,10 @@ void InferenceWorkspace::publish_preview(const QString& key, InferencePreview pr
 
 void InferenceWorkspace::update_command_presentation() {
     if (device_type_) {
-        device_type_->setEnabled(!busy_ && device_type_->count() > 0);
+        device_type_->setEnabled(device_type_->count() > 0);
     }
     if (device_) {
-        device_->setEnabled(!busy_ && device_->count() > 0);
+        device_->setEnabled(device_->count() > 0);
     }
     const int selected = images_ ? images_->selectedItems().size() : 0;
     int total = 0;
@@ -882,7 +870,7 @@ void InferenceWorkspace::update_command_presentation() {
     if (!start_) {
         return;
     }
-    start_->setText(tr("Infer"));
+    start_->setText(queue_enabled_ ? tr("Queue inference") : tr("Infer"));
     start_->setAccessibleName(tr("Infer"));
 
     const ModelWeightSelection checked = model_browser_->checked_weights();
@@ -921,7 +909,7 @@ void InferenceWorkspace::update_command_presentation() {
     batch_label_->setVisible(show_batch_size);
     batch_size_->setVisible(show_batch_size);
     const bool class_space_matches = checked_model && service_->inference_class_space_matches(*checked_model);
-    const bool available = compute && weight && class_space_matches && inference_weight_available(*weight, compute->device);
+    const bool available = compute && weight && class_space_matches && ModelWeightAssets::inference_weight_available(*weight, compute->device);
     QString checked_label;
     if (checked_model) {
         checked_label = tr("%1 · %2").arg(QString::fromStdString(checked_model->name), checked.front().second);
@@ -950,17 +938,17 @@ void InferenceWorkspace::update_command_presentation() {
                      weight_type_label(weight->format),
                      QString::fromStdString(compute->display_name)));
     }
-    start_->setEnabled(!busy_ && total > 0 && available);
+    start_->setEnabled(total > 0 && available);
 }
 
 void InferenceWorkspace::request_start() {
-    if (busy_ || !images_ || !start_ || !start_->isEnabled() || !model_browser_) {
+    if (!images_ || !start_ || !start_->isEnabled() || !model_browser_) {
         return;
     }
     const ModelWeightSelection checked = model_browser_->checked_weights();
     const jocelin::runtime::ComputeDevice* compute = selected_device();
     const jocelin::model::ModelWeight* weight = selected_weight(checked);
-    if (!compute || !weight || !inference_weight_available(*weight, compute->device)) {
+    if (!compute || !weight || !ModelWeightAssets::inference_weight_available(*weight, compute->device)) {
         return;
     }
     InferenceLaunchRequest request;
@@ -985,19 +973,17 @@ void InferenceWorkspace::request_start() {
     }
 }
 
-void InferenceWorkspace::set_busy(bool busy) {
+void InferenceWorkspace::set_busy(bool busy, bool queue_enabled) {
     busy_ = busy;
+    queue_enabled_ = queue_enabled;
+    model_browser_->set_management_actions_enabled(!queue_enabled);
     update_command_presentation();
-    filter_panel_->setEnabled(!busy);
-    repair_mode_->setEnabled(!busy);
-    model_browser_->setEnabled(!busy);
-    // While running, a click moves the current row without changing the submitted selection.
-    images_->setSelectionMode(busy ? QAbstractItemView::NoSelection : QAbstractItemView::ExtendedSelection);
-    sample_filter_->setEnabled(!busy);
-    sample_search_->setEnabled(!busy);
-    device_type_->setEnabled(!busy_ && device_type_->count() > 0);
-    device_->setEnabled(!busy_ && device_->count() > 0);
-    batch_size_->setEnabled(!busy);
+}
+
+void InferenceWorkspace::show_execution_state(const QString& state) {
+    if (busy_ && state_->property("runtimeState").toString() != state) {
+        set_runtime_state(state_, state);
+    }
 }
 
 void InferenceWorkspace::begin(const QString& model_id, const QString& weight_id) {
@@ -1014,7 +1000,6 @@ void InferenceWorkspace::begin(const QString& model_id, const QString& weight_id
 void InferenceWorkspace::update_progress(
     size_t done, size_t total, const QString& image, double ms_per_image)
 {
-    set_runtime_state(state_, QStringLiteral("running"));
     progress_->setValue(total > 0
         ? qBound(0, static_cast<int>(done * 100 / total), 100) : 0);
     QString display_name = tr("Task image");
@@ -1042,13 +1027,13 @@ void InferenceWorkspace::update_progress(
 
 void InferenceWorkspace::finish(bool failed) {
     previews_ = {};
-    set_runtime_state(state_, failed ? QStringLiteral("error") : QStringLiteral("completed"));
-    current_image_->setText(failed ? tr("Inference failed. See Activity Log for details.")
-                                   : tr("Completed · review in Annotation or Results"));
-    if (!failed) {
-        progress_->setValue(100);
-    }
+    const bool stopped = !failed && service_ && service_->task().runtime.inference_status == "stopped";
     refresh();
+    set_runtime_state(state_, failed ? QStringLiteral("error") :
+        stopped ? QStringLiteral("stopped") : QStringLiteral("completed"));
+    current_image_->setText(failed ? tr("Inference failed. See Activity Log for details.") :
+        stopped ? tr("Stopped · completed images retained") : tr("Completed · review in Annotation or Results"));
+    if (!failed && !stopped) { progress_->setValue(100); }
 }
 
 } // namespace studio
