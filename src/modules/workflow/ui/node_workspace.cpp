@@ -1,5 +1,6 @@
 #include "modules/task/ui/samples/thumbnail_loader.h"
 #include "modules/workflow/ui/node_workspace.h"
+#include "modules/task/application/inference_preview.h"
 
 #include "modules/workflow/ui/dataset/dataset_import_dialog.h"
 #include "modules/task/application/task_dataset_binding.h"
@@ -389,9 +390,16 @@ void NodeWorkspace::finish_training(
     }
 }
 
-void NodeWorkspace::inference_started(int node_id) {
-    if (node_id == node_id_ && task_workspace_)
-        task_workspace_->inference_started();
+void NodeWorkspace::inference_started(int node_id, const QString& model_id, const QString& weight_id) {
+    if (node_id == node_id_ && task_workspace_) {
+        task_workspace_->inference_started(model_id, weight_id);
+    }
+}
+
+void NodeWorkspace::inference_preview(int node_id, InferencePreview preview) {
+    if (node_id == node_id_ && task_workspace_) {
+        task_workspace_->inference_preview(std::move(preview));
+    }
 }
 
 void NodeWorkspace::update_inference_progress(

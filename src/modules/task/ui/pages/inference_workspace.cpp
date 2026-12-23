@@ -1,6 +1,5 @@
 #include "modules/task/ui/samples/thumbnail_loader.h"
 #include "modules/task/ui/samples/sample_rows.h"
-#include "modules/task/presentation/results/detection_result_presentation.h"
 #include "modules/task/ui/pages/inference_workspace.h"
 
 #include "common/ui/ui_metrics.h"
@@ -10,7 +9,6 @@
 #include "modules/task/application/task_dataset_binding.h"
 #include "modules/task/application/task_workspace_service.h"
 #include "modules/task/integration/storage/model_weight_assets.h"
-#include "modules/task/presentation/result_presentation.h"
 #include "modules/task/presentation/sample_presentation.h"
 #include "modules/task/ui/annotation/cls/classification_annotation.h"
 #include "modules/task/ui/results/image_result_canvas.h"
@@ -412,6 +410,11 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     connect(sample_search_, &QLineEdit::textChanged, this, [this] { sample_filter_->changed(); });
     connect(images_, &QListWidget::itemSelectionChanged, this, [this] {
         update_command_presentation();
+    });
+    connect(images_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        if (busy_ && images_->currentItem() != item) {
+            images_->setCurrentItem(item, QItemSelectionModel::NoUpdate);
+        }
     });
     connect(images_, &QListWidget::currentRowChanged, this, [this](int) {
         refresh_canvas();
@@ -818,43 +821,24 @@ void InferenceWorkspace::refresh_canvas() {
         canvas_key_ = key;
     }
     if (classification) {
-        classification_canvas_->set_heatmap({});
         classification_canvas_->set_heatmap_visible(overlay_layer_->isChecked());
-    } else {
-        segmentation_canvas_->set_prediction_overlay({});
-        segmentation_canvas_->set_result_items({}, {});
     }
 
-    const ResultReference* match = nullptr;
-    const auto* selected_result = service_->selected_inference_result();
-    const auto* sample = task_sample_for_path(service_->binding(), image_path);
-    if (selected_result && sample) {
-        for (const auto& result : selected_result->samples) {
-            if (result.source_sample_id != sample->sample_id) continue;
-            if (std::visit([&](const auto& value) {
-                    return QFileInfo(QString::fromStdString(value.image_path)).absoluteFilePath() == QFileInfo(image_path).absoluteFilePath();
-                }, result.result)) {
-                match = &result; break;
-            }
-        }
-    }
-    if (!match) return;
-
+    PreviewLayers layers = previews_.lookup(*service_, image_path,
+        images_->currentItem()->data(Qt::UserRole + 2).toString());
     if (classification) {
-        classification_canvas_->set_heatmap(
-            QImage(QString::fromStdString(std::get<jocelin::result::cls::ClsResult>(match->result).heatmap_path)));
+        classification_canvas_->set_heatmap(layers.overlay);
     } else {
-        const jocelin::model::ModelEntry* model = service_->find_model(service_->selected_model_id());
-        const std::vector<jocelin::model::ModelClass> model_classes = model
-            ? model->classes : std::vector<jocelin::model::ModelClass>{};
-        if (const auto* sg = std::get_if<jocelin::result::sg::SgResult>(&match->result)) {
-            segmentation_canvas_->set_prediction_overlay(
-                prediction_overlay_from_result(*sg, model_classes, service_->binding().classes));
-        } else if (const auto* od = std::get_if<jocelin::result::od::OdResult>(&match->result)) {
-            segmentation_canvas_->set_result_items(
-                present_detections(*od, model_classes, service_->binding().classes),
-                {od->source_size.width, od->source_size.height});
-        }
+        segmentation_canvas_->set_prediction_overlay(layers.overlay);
+        segmentation_canvas_->set_result_items(std::move(layers.boxes), layers.source_size);
+    }
+}
+
+void InferenceWorkspace::publish_preview(const QString& key, InferencePreview preview) {
+    previews_.completed[key] = std::move(preview);
+    if (images_->currentItem() &&
+        QFileInfo(images_->currentItem()->data(Qt::UserRole).toString()).absoluteFilePath() == key) {
+        refresh_canvas();
     }
 }
 
@@ -1007,7 +991,8 @@ void InferenceWorkspace::set_busy(bool busy) {
     filter_panel_->setEnabled(!busy);
     repair_mode_->setEnabled(!busy);
     model_browser_->setEnabled(!busy);
-    images_->setEnabled(!busy);
+    // While running, a click moves the current row without changing the submitted selection.
+    images_->setSelectionMode(busy ? QAbstractItemView::NoSelection : QAbstractItemView::ExtendedSelection);
     sample_filter_->setEnabled(!busy);
     sample_search_->setEnabled(!busy);
     device_type_->setEnabled(!busy_ && device_type_->count() > 0);
@@ -1015,7 +1000,11 @@ void InferenceWorkspace::set_busy(bool busy) {
     batch_size_->setEnabled(!busy);
 }
 
-void InferenceWorkspace::begin() {
+void InferenceWorkspace::begin(const QString& model_id, const QString& weight_id) {
+    previews_ = {};
+    previews_.model_id = model_id;
+    previews_.weight_id = weight_id;
+    refresh_canvas();
     progress_->setValue(0);
     current_image_->setText(tr("Waiting for first sample"));
     current_image_->setToolTip({});
@@ -1052,6 +1041,7 @@ void InferenceWorkspace::update_progress(
 }
 
 void InferenceWorkspace::finish(bool failed) {
+    previews_ = {};
     set_runtime_state(state_, failed ? QStringLiteral("error") : QStringLiteral("completed"));
     current_image_->setText(failed ? tr("Inference failed. See Activity Log for details.")
                                    : tr("Completed · review in Annotation or Results"));

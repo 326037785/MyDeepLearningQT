@@ -24,6 +24,7 @@ class QToolButton;
 namespace studio {
 
 struct TrainingProgress;
+struct InferencePreview;
 
 class RuntimeReview;
 class SampleBrowser;
@@ -60,7 +61,8 @@ public:
     void set_training_paused(bool paused);
     void finish_training(bool stopped,
                          bool failed);
-    void inference_started();
+    void inference_started(const QString& model_id, const QString& weight_id);
+    void inference_preview(InferencePreview preview);
     void update_inference_progress(size_t done, size_t total, const QString& image, double ms_per_image);
     void finish_inference(bool failed);
 

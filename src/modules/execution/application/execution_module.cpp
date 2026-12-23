@@ -126,7 +126,8 @@ void ExecutionModule::activate() {
         workspace_.training_started(active_->node_id);
         workspace_.set_activity({TaskActivity::Kind::Training, active_->node_id});
     } else {
-        workspace_.inference_started(active_->node_id);
+        const auto& inference = std::get<InferenceExecution>(active_->operation);
+        workspace_.inference_started(active_->node_id, active_->model_id, inference.weight_id);
         workspace_.set_activity({TaskActivity::Kind::Inference, active_->node_id});
     }
 }
@@ -205,6 +206,11 @@ void ExecutionModule::bind_inference(InferenceJob& job, quint64 id) {
     };
     job.progress = [this, id](size_t done, size_t total, const QString& image, double ms_per_image) {
         if (accepts(id)) { inference_progress(done, total, image, ms_per_image); }
+    };
+    job.preview_ready = [this, id](InferencePreview preview) {
+        if (accepts(id)) {
+            workspace_.inference_preview(active_->node_id, std::move(preview));
+        }
     };
     job.completed = [this, id](InferenceOutcome outcome) {
         finalize(id, [&] { return inference_completed(std::move(outcome)); });

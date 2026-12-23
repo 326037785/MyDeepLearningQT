@@ -25,6 +25,7 @@
 #include <QColorDialog>
 #include <QEvent>
 #include <QFrame>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
@@ -849,13 +850,17 @@ void TaskWorkspace::activate_step(Step step) {
         if (step == Step::Annotation && service_) {
             if (!review_) {
                 const QString sample = annotation_browser_ ? annotation_browser_->current_sample_id() : QString{};
-                review_ = new RuntimeReview(*service_, sample, pages_);
+                const auto* previews = active_step_ == Step::Inference ? &inference_->previews() : nullptr;
+                review_ = new RuntimeReview(*service_, sample, previews, pages_);
                 pages_->addWidget(review_);
             }
+            if (active_step_ == Step::Inference) { inference_->set_active(false); }
             pages_->setCurrentWidget(review_);
             review_->refresh_models();
+            review_->refresh_prediction();
         } else if (step == active_step_) {
             pages_->setCurrentIndex(index);
+            if (step == Step::Inference) { inference_->set_active(true); }
         } else {
             return;
         }
@@ -1021,10 +1026,16 @@ void TaskWorkspace::finish_training(
     if (changed) changed();
 }
 
-void TaskWorkspace::inference_started() {
+void TaskWorkspace::inference_started(const QString& model_id, const QString& weight_id) {
     activate_step(Step::Inference);
-    inference_->begin();
+    inference_->begin(model_id, weight_id);
     if (changed) changed();
+}
+
+void TaskWorkspace::inference_preview(InferencePreview preview) {
+    const QString key = QFileInfo(preview.image_path).absoluteFilePath();
+    inference_->publish_preview(key, std::move(preview));
+    if (review_) { review_->refresh_prediction(key); }
 }
 
 void TaskWorkspace::update_inference_progress(

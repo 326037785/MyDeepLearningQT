@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/diagnostics/exception.h"
+#include "modules/task/application/inference_preview.h"
 
 #include <inference/inference_service.h>
 
@@ -31,6 +32,7 @@ public:
     bool is_running() const { return watcher_.isRunning(); }
     std::function<void(const QString&)> warning;
     std::function<void(size_t, size_t, const QString&, double)> progress;
+    std::function<void(InferencePreview)> preview_ready;
     std::function<void(InferenceOutcome)> completed;
 
 private:

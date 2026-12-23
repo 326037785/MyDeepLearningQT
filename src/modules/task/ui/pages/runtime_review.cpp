@@ -9,6 +9,8 @@
 #include "modules/task/ui/samples/sample_browser.h"
 #include "modules/task/presentation/sample_presentation.h"
 
+#include "modules/task/presentation/inference_preview_index.h"
+#include <QFileInfo>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -22,8 +24,9 @@
 
 namespace studio {
 
-RuntimeReview::RuntimeReview(TaskWorkspaceService& service, const QString& sample_id, QWidget* parent)
-    : QSplitter(Qt::Horizontal, parent), service_(service) {
+RuntimeReview::RuntimeReview(TaskWorkspaceService& service, const QString& sample_id,
+                             const InferencePreviewIndex* previews, QWidget* parent)
+    : QSplitter(Qt::Horizontal, parent), service_(service), previews_(previews) {
     setObjectName("runtimeReview");
     setChildrenCollapsible(false);
     auto* tabs = new QTabWidget(this);
@@ -63,7 +66,18 @@ RuntimeReview::RuntimeReview(TaskWorkspaceService& service, const QString& sampl
     label_->setTextFormat(Qt::RichText);
     label_->setWordWrap(true);
     layout->addWidget(label_);
-    connect(overlay, &QCheckBox::toggled, canvas_, &ImageResultCanvas::set_prediction_visible);
+    prediction_ = new QLabel(view);
+    prediction_->setTextFormat(Qt::PlainText);
+    layout->addWidget(prediction_);
+    prediction_->setVisible(previews_ != nullptr);
+    if (previews_) {
+        auto* toggle = new QCheckBox(tr("Inference"), view);
+        toggle->setChecked(true);
+        bar->addWidget(toggle);
+        connect(toggle, &QCheckBox::toggled, canvas_, &ImageResultCanvas::set_prediction_visible);
+        connect(toggle, &QCheckBox::toggled, prediction_, &QWidget::setVisible);
+    }
+    connect(overlay, &QCheckBox::toggled, canvas_, &ImageResultCanvas::set_annotation_visible);
     connect(overlay, &QCheckBox::toggled, label_, &QWidget::setVisible);
     connect(images_, qOverload<int>(&QComboBox::currentIndexChanged), this, &RuntimeReview::show_image);
     addWidget(tabs);
@@ -118,6 +132,8 @@ void RuntimeReview::select_sample(int index) {
 }
 
 void RuntimeReview::show_image(int image_index) {
+    image_path_.clear();
+    prediction_->clear();
     canvas_->clear();
     caption_->clear();
     caption_->setToolTip({});
@@ -135,6 +151,8 @@ void RuntimeReview::show_image(int image_index) {
     }
     caption_->setText(samples_->currentItem()->text().section('\n', 0, 0));
     caption_->setToolTip(path);
+    image_path_ = QFileInfo(path).absoluteFilePath();
+    refresh_prediction(image_path_);
     const auto& task = service_.task().task;
     try {
         if (task == "sg" && !sample.regions.empty()) {
@@ -161,7 +179,7 @@ void RuntimeReview::show_image(int image_index) {
                     .arg(color.name(), QString::fromStdString(schema.name).toHtmlEscaped()));
             }
             mask.setColorTable(palette);
-            canvas_->set_prediction_overlay(mask);
+            canvas_->set_annotation_overlay(mask);
             label_->setText(names.join(QStringLiteral(" · ")));
         } else if (task == "od") {
             const auto classes = service_.training_classes();
@@ -177,6 +195,20 @@ void RuntimeReview::show_image(int image_index) {
     } catch (const std::exception& failure) {
         caption_->setText(QString::fromUtf8(failure.what()));
     }
+}
+
+void RuntimeReview::refresh_prediction(const QString& key) {
+    if (!previews_ || image_path_.isEmpty()) { return; }
+    if (!key.isEmpty()) {
+        if (key != image_path_) { return; }
+        prediction_dirty_ = true;
+    }
+    if (!prediction_dirty_ || isHidden()) { return; }
+    prediction_dirty_ = false;
+    PreviewLayers layers = previews_->lookup(service_, image_path_, current_sample_id());
+    canvas_->set_prediction_overlay(layers.overlay);
+    canvas_->set_result_items(std::move(layers.boxes), layers.source_size);
+    prediction_->setText(layers.prediction.isEmpty() ? QString{} : tr("Prediction: %1").arg(layers.prediction));
 }
 
 } // namespace studio

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "modules/task/ui/samples/sample_filter.h"
+#include "modules/task/presentation/inference_preview_index.h"
 
 #include "modules/task/application/model_weight_selection.h"
 #include "modules/task/application/task_launch_requests.h"
@@ -47,7 +48,9 @@ public:
     void invalidate_source_images();
     void request_start();
     void set_busy(bool busy);
-    void begin();
+    void begin(const QString& model_id, const QString& weight_id);
+    const InferencePreviewIndex& previews() const { return previews_; }
+    void publish_preview(const QString& key, InferencePreview preview);
     void update_progress(size_t done, size_t total, const QString& image, double ms_per_image);
     void finish(bool failed);
     std::function<void(const InferenceLaunchRequest&)> start_requested;
@@ -62,6 +65,7 @@ public:
 
 private:
     void update_sample_rows(bool restore_scope);
+    InferencePreviewIndex previews_;
     QString canvas_key_;
     bool active_ = true;
     bool canvas_dirty_ = true;

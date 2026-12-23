@@ -20,6 +20,7 @@ class QVBoxLayout;
 namespace studio {
 
 struct TrainingProgress;
+struct InferencePreview;
 
 class TaskWorkspace;
 struct TrainingLaunchRequest;
@@ -51,7 +52,8 @@ public:
         int node_id,
         bool stopped,
         bool failed);
-    void inference_started(int node_id);
+    void inference_started(int node_id, const QString& model_id, const QString& weight_id);
+    void inference_preview(int node_id, InferencePreview preview);
     void update_inference_progress(
         int node_id,
         size_t done,

@@ -57,6 +57,8 @@ bool ImageResultCanvas::load(const QString& image_path, QString* error) {
         return false;
     }
     image_ = image.convertToFormat(QImage::Format_RGB888);
+    annotation_overlay_ = {};
+    annotation_boxes_.clear();
     prediction_overlay_ = {};
     set_result_items({}, {});
     viewport_.reset();
@@ -67,6 +69,8 @@ bool ImageResultCanvas::load(const QString& image_path, QString* error) {
 
 void ImageResultCanvas::clear() {
     image_ = {};
+    annotation_overlay_ = {};
+    annotation_boxes_.clear();
     prediction_overlay_ = {};
     set_result_items({}, {});
     viewport_.reset();
@@ -80,12 +84,11 @@ void ImageResultCanvas::set_prediction_overlay(const QImage& image) {
 }
 
 void ImageResultCanvas::set_annotation_boxes(QVector<ResultPresentationItem> items) {
-    set_result_items(std::move(items), image_.size());
-    annotation_boxes_ = true;
+    annotation_boxes_ = std::move(items);
+    update();
 }
 
 void ImageResultCanvas::set_result_items(QVector<ResultPresentationItem> items, const QSize& source_size) {
-    annotation_boxes_ = false;
     if (result_popup_) {
         result_popup_->close();
     }
@@ -117,11 +120,16 @@ void ImageResultCanvas::paintEvent(QPaintEvent*) {
     const QRectF target = image_rect();
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     painter.drawImage(target, image_);
+    if (annotation_visible_ && !annotation_overlay_.isNull()) {
+        painter.setOpacity(overlay_opacity_);
+        painter.drawImage(target, annotation_overlay_);
+    }
     if (prediction_visible_ && !prediction_overlay_.isNull()) {
         painter.setOpacity(overlay_opacity_);
         painter.drawImage(target, prediction_overlay_);
     }
-    if (prediction_visible_ && !result_items_.isEmpty()) {
+    if ((annotation_visible_ && !annotation_boxes_.isEmpty()) ||
+        (prediction_visible_ && !result_items_.isEmpty())) {
         painter.setOpacity(1.0);
         painter.setRenderHint(QPainter::Antialiasing);
         const QRectF clip = target.intersected(rect());
@@ -129,24 +137,30 @@ void ImageResultCanvas::paintEvent(QPaintEvent*) {
         QTransform to_viewport;
         to_viewport.translate(target.left(), target.top());
         to_viewport.scale(target.width() / image_.width(), target.height() / image_.height());
-        for (const ResultPresentationItem& item : result_items_) {
-            paint_labeled_box(painter, to_viewport.mapRect(item.outline), clip, item.text, {}, item.color, !annotation_boxes_);
-        }
+        const auto draw = [&](const QVector<ResultPresentationItem>& items, bool prediction) {
+            for (const ResultPresentationItem& item : items) {
+                paint_labeled_box(painter, to_viewport.mapRect(item.outline), clip, item.text, {}, item.color, prediction);
+            }
+        };
+        if (annotation_visible_) { draw(annotation_boxes_, false); }
+        if (prediction_visible_) { draw(result_items_, true); }
     }
 }
 
 void ImageResultCanvas::mouseDoubleClickEvent(QMouseEvent* event) {
     const QRectF target = image_rect();
-    if (event->button() == Qt::LeftButton && prediction_visible_ && !result_items_.isEmpty() &&
-        !target.isEmpty() && target.contains(event->localPos())) {
+    if (event->button() == Qt::LeftButton && !target.isEmpty() && target.contains(event->localPos())) {
         const QPointF point = event->localPos() - target.topLeft();
         const QPointF source(point.x() * image_.width() / target.width(), point.y() * image_.height() / target.height());
-        const int index = result_item_at(result_items_, source);
-        if (index >= 0) {
-            if (result_popup_) {
-                result_popup_->close();
-            }
-            result_popup_ = show_result_properties(this, event->globalPos(), result_items_[index]);
+        const auto inspect = [&](const QVector<ResultPresentationItem>& items) {
+            const int index = result_item_at(items, source);
+            if (index < 0) { return false; }
+            if (result_popup_) { result_popup_->close(); }
+            result_popup_ = show_result_properties(this, event->globalPos(), items[index]);
+            return true;
+        };
+        if ((prediction_visible_ && inspect(result_items_)) ||
+            (annotation_visible_ && inspect(annotation_boxes_))) {
             event->accept();
             return;
         }
