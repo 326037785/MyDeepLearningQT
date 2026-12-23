@@ -34,7 +34,7 @@ private:
     AugmentationCanvas* canvas_ = nullptr;
     QVariantAnimation* animation_ = nullptr;
     std::string selected_;
-    void show_effect(double amount, int interval = 0);
+    void show_effect(double amount);
     void demonstrate();
 };
 

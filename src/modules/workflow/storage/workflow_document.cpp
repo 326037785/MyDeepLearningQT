@@ -191,16 +191,16 @@ std::vector<jocelin::geo::Interval> intervals_from_json(
     const QString& context)
 {
     std::vector<jocelin::geo::Interval> result;
-    int index = 0;
-    for (const auto& value : required_array(object, field, context)) {
+    const QJsonArray values = required_array(object, field, context);
+    if (!values.isEmpty()) {
+        const QJsonValue value = values.at(0);
         const QString interval_context = QString("%1 field '%2' entry %3")
-            .arg(context, QString::fromLatin1(field)).arg(index++);
-        if (!value.isObject()) invalid_document(interval_context, "must be an object");
-        const auto interval = value.toObject();
+            .arg(context, QString::fromLatin1(field)).arg(0);
+        if (!value.isObject()) { invalid_document(interval_context, "must be an object"); }
+        const QJsonObject interval = value.toObject();
         require_exact_fields(interval, {"low", "high"}, interval_context);
-        result.push_back({
-            required_number(interval, "low", interval_context),
-            required_number(interval, "high", interval_context)});
+        result.push_back({required_number(interval, "low", interval_context),
+                          required_number(interval, "high", interval_context)});
     }
     return result;
 }

@@ -19,7 +19,6 @@
 #include <QSlider>
 #include <QSplitter>
 #include <QStyle>
-#include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVariantAnimation>
@@ -101,7 +100,7 @@ public:
 };
 
 // A continuous illustration of the configured interval, independent of training draws.
-void AugmentationDialog::show_effect(double amount, int interval) {
+void AugmentationDialog::show_effect(double amount) {
     if (canvas_->original.isNull() || selected_.empty()) { return; }
     const QImage& original = canvas_->original;
     const cv::Mat src(original.height(), original.width(), CV_8UC3,
@@ -109,7 +108,7 @@ void AugmentationDialog::show_effect(double amount, int interval) {
     const auto& a = draft_;
     const auto& id = selected_;
     const auto range = [&](const Intervals& ranges) {
-        const auto& r = ranges.at(qBound(0, interval, int(ranges.size()) - 1));
+        const jocelin::geo::Interval& r = ranges.front();
         return r.low + amount * (r.high - r.low);
     };
     cv::Mat out;
@@ -160,20 +159,19 @@ void AugmentationDialog::show_effect(double amount, int interval) {
 void AugmentationDialog::demonstrate() {
     animation_->stop();
     if (canvas_->original.isNull()) { return; }
+    for (const jocelin::config::AugmentDescriptor& op : descriptors_) {
+        if (op.id != selected_) { continue; }
+        for (const jocelin::config::AugmentParameterDescriptor& param : op.parameters) {
+            if (param.kind != jocelin::config::AugmentParameterKind::IntervalVector) { continue; }
+            const jocelin::config::AugmentParameterValue value =
+                Catalog::parameter_value(draft_, op.id, param.id);
+            if (std::get<Intervals>(value).empty()) { return; }
+        }
+        break;
+    }
     if (selected_ == "flip_horizontal" || selected_ == "flip_vertical") {
         show_effect(1);
     } else {
-        int loops = 1;
-        for (const auto& op : descriptors_) {
-            if (op.id == selected_ && !op.parameters.empty()) {
-                const auto value = Catalog::parameter_value(draft_, selected_, op.parameters.front().id);
-                if (const auto* ranges = std::get_if<Intervals>(&value)) {
-                    loops = int(ranges->size());
-                }
-                break;
-            }
-        }
-        animation_->setLoopCount(loops);
         animation_->start();
     }
 }
@@ -211,6 +209,16 @@ static QSlider* slider_for(QDoubleSpinBox* box) {
 AugmentationDialog::AugmentationDialog(jocelin::config::ToolType task,
     const jocelin::config::Augment& current, QWidget* parent, const QString& sample)
     : QDialog(parent), task_(task), draft_(current), descriptors_(Catalog::describe(task)) {
+    for (const jocelin::config::AugmentDescriptor& op : descriptors_) {
+        for (const jocelin::config::AugmentParameterDescriptor& param : op.parameters) {
+            if (param.kind != jocelin::config::AugmentParameterKind::IntervalVector) { continue; }
+            Intervals ranges = std::get<Intervals>(Catalog::parameter_value(draft_, op.id, param.id));
+            if (ranges.size() > 1) {
+                ranges.resize(1);
+                Catalog::set_parameter_value(draft_, op.id, param.id, ranges);
+            }
+        }
+    }
     setObjectName("trainingAugmentationDialog");
     setWindowTitle(tr("Data Augmentation"));
     setWindowFlag(Qt::WindowContextHelpButtonHint, false);
@@ -305,6 +313,7 @@ AugmentationDialog::AugmentationDialog(jocelin::config::ToolType task,
             item->setData(0, Qt::UserRole, QString::fromStdString(op.id));
             item->setData(0, Qt::UserRole + 1, index + 1 == group_operators.size());
             item->setCheckState(0, Catalog::enabled(current, op.id) ? Qt::Checked : Qt::Unchecked);
+            item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
             item->setSizeHint(0, QSize(0, 34));
 
             QFrame* row = new QFrame;
@@ -370,9 +379,7 @@ AugmentationDialog::AugmentationDialog(jocelin::config::ToolType task,
     animation_->setStartValue(0.);
     animation_->setEndValue(1.);
     connect(animation_, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
-        const double progress = value.toDouble();
-        const int interval = animation_->currentLoop();
-        show_effect(progress, interval);
+        show_effect(value.toDouble());
     });
     QFutureWatcher<QImage>* watcher = new QFutureWatcher<QImage>(this);
     const auto load = [source, watcher] {
@@ -504,78 +511,49 @@ void AugmentationDialog::render_parameters(const std::string& id) {
             });
             continue;
         }
-        const Intervals ranges = std::get<Intervals>(value);
+        const Intervals& ranges = std::get<Intervals>(value);
+        if (ranges.empty()) { continue; }
         const double span = param.maximum - param.minimum;
-        for (int i = 0; i < int(ranges.size()); ++i) {
-            QDoubleSpinBox* low = number_box(param, ranges[i].low);
-            QDoubleSpinBox* high = number_box(param, ranges[i].high);
-            QHBoxLayout* row = new QHBoxLayout;
-            row->setSpacing(4);
-            QLabel* label = new QLabel(i == 0 ? title_from_id(param.id) : QString());
-            label->setObjectName("augmentationParameterLabel");
-            label->setFixedWidth(105);
-            row->addWidget(label);
-            row->addWidget(low);
-            RangeSlider* slider = new RangeSlider(editor, qRound(span / param.step));
-            slider->setObjectName("augmentationRangeSlider");
-            slider->setMinimumWidth(72);
-            row->addWidget(slider, 1);
-            row->addWidget(high);
-            const auto sync = [=] {
-                slider->setRangeValues((low->value() - param.minimum) / span,
-                                       (high->value() - param.minimum) / span);
-            };
-            sync();
-            slider->range_changed = [=] {
-                if (slider->lowActive()) { low->setValue(param.minimum + span * slider->low()); }
-                else { high->setValue(param.minimum + span * slider->high()); }
-            };
-            for (QDoubleSpinBox* box : {low, high}) {
-                connect(box, qOverload<double>(&QDoubleSpinBox::valueChanged), editor, [=] {
-                    animation_->stop();
-                    // Let an in-progress entry pass through a temporarily reversed range.
-                    if (low->value() > high->value()) { return; }
-                    sync();
-                    Intervals next = std::get<Intervals>(Catalog::parameter_value(draft_, id, param.id));
-                    next[i] = {low->value(), high->value()};
-                    Catalog::set_parameter_value(draft_, id, param.id, next, true);
-                    show_effect(box == low ? 0 : 1, i);
-                });
-                connect(box, &QDoubleSpinBox::editingFinished, editor, [=] {
-                    if (low->value() > high->value()) {
-                        box->setValue(box == low ? high->value() : low->value());
-                    }
-                });
-            }
-            if (ranges.size() > 1) {
-                QPushButton* remove = new QPushButton("−");
-                remove->setObjectName("augmentationRemoveRange");
-                remove->setAccessibleName(tr("Remove range %1").arg(i + 1));
-                remove->setFixedWidth(26);
-                row->addWidget(remove);
-                connect(remove, &QPushButton::clicked, this, [this, id, key = param.id, i] {
-                    Intervals next = std::get<Intervals>(Catalog::parameter_value(draft_, id, key));
-                    if (next.size() <= 1 || i >= int(next.size())) { return; }
-                    next.erase(next.begin() + i);
-                    Catalog::set_parameter_value(draft_, id, key, next);
-                    QTimer::singleShot(0, this, [this, id] {
-                        if (selected_ == id) { render_parameters(id); }
-                    });
-                });
-            }
-            layout->addLayout(row);
-        }
-        QPushButton* add = new QPushButton(tr("+ Add range"));
-        add->setObjectName("augmentationAddRange");
-        layout->addWidget(add, 0, Qt::AlignRight);
-        connect(add, &QPushButton::clicked, this, [this, id, key = param.id] {
-            Intervals next = std::get<Intervals>(Catalog::parameter_value(draft_, id, key));
-            next.push_back(next.back());
-            Catalog::set_parameter_value(draft_, id, key, next);
-            QTimer::singleShot(0, this, [this, id] {
-                if (selected_ == id) { render_parameters(id); }
+        QDoubleSpinBox* low = number_box(param, ranges.front().low);
+        QDoubleSpinBox* high = number_box(param, ranges.front().high);
+        QHBoxLayout* row = new QHBoxLayout;
+        row->setSpacing(4);
+        QLabel* label = new QLabel(title_from_id(param.id));
+        label->setObjectName("augmentationParameterLabel");
+        label->setFixedWidth(105);
+        row->addWidget(label);
+        row->addWidget(low);
+        RangeSlider* slider = new RangeSlider(editor, qRound(span / param.step));
+        slider->setObjectName("augmentationRangeSlider");
+        slider->setMinimumWidth(72);
+        row->addWidget(slider, 1);
+        row->addWidget(high);
+        const auto sync = [=] {
+            slider->setRangeValues((low->value() - param.minimum) / span,
+                                   (high->value() - param.minimum) / span);
+        };
+        sync();
+        slider->range_changed = [=] {
+            if (slider->lowActive()) { low->setValue(param.minimum + span * slider->low()); }
+            else { high->setValue(param.minimum + span * slider->high()); }
+        };
+        for (QDoubleSpinBox* box : {low, high}) {
+            connect(box, qOverload<double>(&QDoubleSpinBox::valueChanged), editor, [=] {
+                animation_->stop();
+                // Let an in-progress entry pass through a temporarily reversed range.
+                if (low->value() > high->value()) { return; }
+                sync();
+                const Intervals next{{low->value(), high->value()}};
+                Catalog::set_parameter_value(draft_, id, param.id, next, true);
+                show_effect(box == low ? 0 : 1);
             });
-        });
+            connect(box, &QDoubleSpinBox::editingFinished, editor, [=] {
+                if (low->value() > high->value()) {
+                    box->setValue(box == low ? high->value() : low->value());
+                }
+            });
+        }
+        layout->addLayout(row);
     }
     editor_->setSizeHint(0, QSize(0, layout->sizeHint().height()));
     operations_->setItemWidget(editor_, 0, editor);

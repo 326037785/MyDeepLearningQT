@@ -49,6 +49,7 @@ QSplitter#augmentationColumns::handle:hover { background: #C8DDD7; }
 QFrame#augmentationProbabilityPanel { background: #FFFFFF; border: 1px solid #DCE4E7; border-radius: 7px; }
 QTreeWidget#augmentationOperatorCatalog { border: 0; background: transparent; outline: none; }
 QTreeWidget#augmentationOperatorCatalog::item, QTreeWidget#augmentationOperatorCatalog::item:selected { background: transparent; border: 0; padding: 0; }
+QTreeWidget#augmentationOperatorCatalog::indicator { width: 0px; height: 0px; border: 0; padding: 0; margin: 0; background: transparent; }
 QWidget#augmentationCatalogViewport, QWidget#augmentationGroupContainer { background: transparent; }
 QFrame#augmentationGroupHeader { background: #F4F7F7; border: 1px solid #DCE4E7; border-top-left-radius: 7px; border-top-right-radius: 7px; }
 QLabel#augmentationGroupTitle { color: #425E61; font-weight: 600; }
@@ -63,9 +64,6 @@ QToolButton#augmentationOperatorSwitch { background: transparent; border: 1px so
 QToolButton#augmentationOperatorSwitch:hover, QToolButton#augmentationOperatorSwitch:focus { background: transparent; border-color: #70BFAE; }
 QFrame#augmentationParameterEditor { background: #F8FAF9; border-left: 1px solid #DCE4E7; border-right: 1px solid #DCE4E7; }
 QLabel#augmentationParameterLabel { color: #536B6A; }
-QPushButton#augmentationAddRange { background: transparent; border: 0; color: #087A5C; padding: 2px 0; }
-QPushButton#augmentationAddRange:hover { color: #005C4B; }
-QPushButton#augmentationRemoveRange { min-width: 0; background: #FFFFFF; border: 1px solid #DCE4E7; padding: 2px 0; text-align: center; }
 QWidget#augmentationRangeSlider, QDialog#trainingAugmentationDialog QSlider { background: transparent; }
 QLabel#augmentationPreviewTitle { color: #31575C; font-weight: 600; }
 QDialog#trainingAugmentationDialog QSlider::groove:horizontal { background: #DCE5E6; height: 4px; border-radius: 2px; }

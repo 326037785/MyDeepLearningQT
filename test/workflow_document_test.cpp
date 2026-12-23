@@ -206,11 +206,11 @@ int main(int argc, char** argv) {
         !decoded_task.training.augment.enable.translate ||
         !decoded_task.training.augment.enable.brightness ||
         !decoded_task.training.augment.enable.gamma ||
-        decoded_task.training.augment.gamma_ranges.size() != 2 ||
-        decoded_task.training.augment.gamma_ranges.back().low != 1.35 ||
+        decoded_task.training.augment.gamma_ranges.size() != 1 ||
+        decoded_task.training.augment.gamma_ranges.front().low != 0.4 ||
         decoded_task.training.augment.blur_sigma != 2.5f ||
-        decoded_task.training.augment.scale_ranges.size() != 2 ||
-        decoded_task.training.augment.scale_ranges[1].low != 1.5 ||
+        decoded_task.training.augment.scale_ranges.size() != 1 ||
+        decoded_task.training.augment.scale_ranges.front().low != 0.75 ||
         std::abs(decoded_task.training.augment.crop_ratio - 0.22f) > 1e-6f ||
         std::abs(decoded_task.training.augment.translate_ratio - 0.18f) > 1e-6f ||
         std::abs(decoded_task.training.augment.brightness_delta - 0.4f) > 1e-6f ||
@@ -687,7 +687,7 @@ int main(int argc, char** argv) {
     invalid_augment["nodes"] = invalid_nodes;
     const auto old_project = studio::parse_workflow(QJsonDocument(invalid_augment).toJson(), assets.path());
     const auto& old = std::get<studio::TaskNodeConfig>(old_project.graph.node(node_id).config).training.augment;
-    if (old.enable.gamma || !old.enable.brightness || old.blur_sigma != 1.5f || old.scale_ranges.size() != 2) {
+    if (old.enable.gamma || !old.enable.brightness || old.blur_sigma != 1.5f || old.scale_ranges.size() != 1) {
         return 78;
     }
     invalid_augmentation["brightness_delta"] = 1000.0;

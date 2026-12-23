@@ -69,14 +69,14 @@ void check_augmentation_preview() {
             auto* editor = tree->itemWidget(item->child(0), 0);
             require(editor && editor->isVisible(), "rotation controls did not expand");
             const auto boxes = editor->findChildren<QDoubleSpinBox*>("rotation_ranges");
-            require(boxes.size() == 4, "multi-interval editor lost an endpoint");
+            require(boxes.size() == 2, "single-interval editor lost an endpoint");
             boxes.back()->setValue(25);
             const QImage before = canvas->grab().toImage();
             boxes.back()->setValue(40);
-            require(canvas->grab().toImage() != before && dialog.value().rotation_ranges[1].high == 40 &&
-                    dialog.value().rotation_ranges[0].high == -10, "range preview did not follow its endpoint");
+            require(canvas->grab().toImage() != before && dialog.value().rotation_ranges.size() == 1 &&
+                    dialog.value().rotation_ranges.front().high == 40, "range preview did not follow its endpoint");
             QTest::mouseClick(canvas, Qt::LeftButton, {}, QPoint(canvas->width() / 4, canvas->height() / 2));
-            require(dialog.value().rotation_ranges[1].high == 40, "image comparison altered the draft");
+            require(dialog.value().rotation_ranges.front().high == 40, "image comparison altered the draft");
         }
     }
     dialog.reject();
