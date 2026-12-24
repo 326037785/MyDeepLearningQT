@@ -14,6 +14,8 @@ class QTableWidget;
 
 namespace studio {
 class SgFeatureHistogramPlot;
+class SgFeatureScatterPlot;
+class SgRegionGallery;
 class SgLabelAnalysisDialog final : public QDialog {
 public:
     explicit SgLabelAnalysisDialog(const TaskDatasetBinding& binding, QWidget* parent = nullptr);
@@ -30,6 +32,8 @@ private:
     void update_distribution();
     void update_outliers();
     void refresh_analysis_tabs();
+    void update_scatter();
+    void inspect_region(size_t index);
     QString class_label(int class_id) const;
 
     TaskDatasetBinding binding_;
@@ -50,6 +54,13 @@ private:
     QComboBox* outlier_feature_ = nullptr;
     QComboBox* outlier_class_ = nullptr;
     QComboBox* outlier_method_ = nullptr;
+    QComboBox* outlier_group_ = nullptr;
+    QComboBox* scatter_x_ = nullptr;
+    QComboBox* scatter_y_ = nullptr;
+    QLabel* scatter_hint_ = nullptr;
+    QLabel* distribution_summary_ = nullptr;
+    SgRegionGallery* gallery_ = nullptr;
+    SgFeatureScatterPlot* scatter_plot_ = nullptr;
     QSpinBox* distribution_bins_ = nullptr;
     QLabel* separation_hint_ = nullptr;
     QLabel* distribution_hint_ = nullptr;

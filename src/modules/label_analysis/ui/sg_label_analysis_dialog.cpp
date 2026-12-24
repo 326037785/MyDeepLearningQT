@@ -1,6 +1,9 @@
 #include "modules/label_analysis/ui/sg_label_analysis_dialog.h"
 #include "modules/label_analysis/application/sg_analysis_filter.h"
 #include "modules/label_analysis/ui/sg_feature_histogram_plot.h"
+#include "modules/label_analysis/ui/sg_analysis_views.h"
+#include "modules/label_analysis/ui/sg_analysis_help.h"
+#include <QToolButton>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
@@ -52,11 +55,12 @@ void put_cell(QTableWidget* table, int row, int column, const QString& value) {
 SgLabelAnalysisDialog::SgLabelAnalysisDialog(const TaskDatasetBinding& binding, QWidget* parent)
     : QDialog(parent), binding_(binding) {
     setWindowTitle(tr("Label Analysis - Semantic Segmentation"));
-    resize(1080, 650);
+    resize(1280, 820);
+    setMinimumSize(1024, 680);
     QHBoxLayout* root = new QHBoxLayout(this);
     QGroupBox* filter_box = new QGroupBox(tr("Dataset Filter"), this);
     filter_box->setProperty("sectionCard", true);
-    filter_box->setMinimumWidth(260);
+    filter_box->setFixedWidth(230);
     QVBoxLayout* left = new QVBoxLayout(filter_box);
     left->addWidget(new QLabel(tr("Annotated samples only"), filter_box));
 
@@ -79,11 +83,6 @@ SgLabelAnalysisDialog::SgLabelAnalysisDialog(const TaskDatasetBinding& binding, 
         item->setCheckState(Qt::Checked);
     }
     left->addWidget(classes, 1);
-    QComboBox* feature = new QComboBox(filter_box);
-    feature->addItem(tr("Handcrafted features"));
-    left->addWidget(new QLabel(tr("Feature source"), filter_box));
-    left->addWidget(feature);
-
     QLabel* count = new QLabel(filter_box);
     count->setWordWrap(true);
     left->addWidget(count);
@@ -100,12 +99,6 @@ SgLabelAnalysisDialog::SgLabelAnalysisDialog(const TaskDatasetBinding& binding, 
     root->addWidget(filter_box);
 
     QTabWidget* tabs = new QTabWidget(this);
-    const std::vector<SgFeatureChoice>& features = sg_feature_choices();
-    const auto populate_features = [&features](QComboBox* combo) {
-        for (const SgFeatureChoice& choice : features) {
-            combo->addItem(QString::fromLatin1(choice.name), static_cast<int>(choice.id));
-        }
-    };
     const auto create_table = [](QWidget* page, const QStringList& headers) {
         QTableWidget* table = new QTableWidget(0, headers.size(), page);
         table->setHorizontalHeaderLabels(headers);
@@ -114,18 +107,167 @@ SgLabelAnalysisDialog::SgLabelAnalysisDialog(const TaskDatasetBinding& binding, 
         table->setEditTriggers(QAbstractItemView::NoEditTriggers);
         table->setSelectionBehavior(QAbstractItemView::SelectRows);
         table->setAlternatingRowColors(true);
+        table->verticalHeader()->hide();
         return table;
     };
+    const auto add_help = [this](QHBoxLayout* row, int view) {
+        QPushButton* help = new QPushButton(tr("? Help"), this);
+        row->addWidget(help);
+        connect(help, &QPushButton::clicked, this, [this, view] { show_sg_analysis_help(this, view); });
+    };
+    const auto add_fold = [](QVBoxLayout* layout, const QString& title, QWidget* body) {
+        QToolButton* toggle = new QToolButton(body->parentWidget());
+        toggle->setText(title);
+        toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        toggle->setArrowType(Qt::RightArrow);
+        toggle->setCheckable(true);
+        body->hide();
+        layout->addWidget(toggle);
+        layout->addWidget(body);
+        QObject::connect(toggle, &QToolButton::toggled, body, [body, toggle](bool open) {
+            body->setVisible(open);
+            toggle->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+        });
+    };
+    const auto add_feature = [this](QVBoxLayout* layout, const QString& axis, QComboBox*& choice, int initial) {
+        QWidget* container = new QWidget(this);
+        QVBoxLayout* feature_layout = new QVBoxLayout(container);
+        feature_layout->setContentsMargins(0, 0, 0, 0);
+        QHBoxLayout* row = new QHBoxLayout();
+        row->addWidget(new QLabel(axis, container));
+        QComboBox* category = new QComboBox(container);
+        category->addItems({tr("Shape"), tr("Color"), tr("Texture")});
+        row->addWidget(category);
+        choice = new QComboBox(container);
+        QComboBox* metric = choice;
+        row->addWidget(metric, 1);
+        feature_layout->addLayout(row);
+        QLabel* explanation = new QLabel(container);
+        explanation->setWordWrap(true);
+        explanation->setMinimumHeight(36);
+        feature_layout->addWidget(explanation);
+        const auto populate = [metric](int group) {
+            const QSignalBlocker blocker(metric);
+            metric->clear();
+            for (const SgFeatureChoice& feature : sg_feature_choices()) {
+                const int id = static_cast<int>(feature.id);
+                const int family = id <= 4 ? 0 : (id == 7 || id >= 14 ? 2 : 1);
+                if (family == group) {
+                    metric->addItem(QString::fromLatin1(feature.name), id);
+                    metric->setItemData(metric->count()-1, sg_feature_explanation(id), Qt::ToolTipRole);
+                }
+            }
+        };
+        const int initial_group = initial <= 4 ? 0 : (initial == 7 || initial >= 14 ? 2 : 1);
+        category->setCurrentIndex(initial_group);
+        populate(initial_group);
+        metric->setCurrentIndex(metric->findData(initial));
+        explanation->setText(sg_feature_explanation(initial));
+        connect(metric, QOverload<int>::of(&QComboBox::currentIndexChanged), explanation, [metric, explanation] {
+            explanation->setText(sg_feature_explanation(metric->currentData().toInt()));
+        });
+        connect(category, QOverload<int>::of(&QComboBox::currentIndexChanged), metric, [populate, metric](int group) {
+            populate(group);
+            // Consumers receive one complete selection, never the transient empty combo.
+            metric->currentIndexChanged(metric->currentIndex());
+        });
+        layout->addWidget(container);
+    };
 
-    QWidget* statistics_page = new QWidget(tabs);
+    QWidget* outlier_page = new QWidget(tabs);
+    QVBoxLayout* outlier_layout = new QVBoxLayout(outlier_page);
+    QHBoxLayout* outlier_options = new QHBoxLayout();
+    outlier_options->addWidget(new QLabel(tr("Class"), outlier_page));
+    outlier_class_ = new QComboBox(outlier_page);
+    outlier_options->addWidget(outlier_class_, 1);
+    outlier_options->addWidget(new QLabel(tr("Review group"), outlier_page));
+    outlier_group_ = new QComboBox(outlier_page);
+    outlier_options->addWidget(outlier_group_, 1);
+    add_help(outlier_options, 0);
+    outlier_layout->addLayout(outlier_options);
+    add_feature(outlier_layout, tr("Inspect by"), outlier_feature_, 0);
+    QWidget* outlier_advanced = new QWidget(outlier_page);
+    QHBoxLayout* method_row = new QHBoxLayout(outlier_advanced);
+    method_row->addWidget(new QLabel(tr("Ranking method"), outlier_advanced));
+    outlier_method_ = new QComboBox(outlier_advanced);
+    outlier_method_->addItems({tr("IQR fence"), tr("MAD score"), tr("KNN distance")});
+    method_row->addWidget(outlier_method_);
+    QLabel* method_hint = new QLabel(tr("One feature, within one class and group. Scores are not error probabilities."), outlier_advanced);
+    method_hint->setWordWrap(true);
+    method_row->addWidget(method_hint, 1);
+    add_fold(outlier_layout, tr("Advanced"), outlier_advanced);
+    outlier_hint_ = new QLabel(tr("Select samples and click Analyze to inspect unusual regions."), outlier_page);
+    outlier_hint_->setWordWrap(true);
+    outlier_layout->addWidget(outlier_hint_);
+    gallery_ = new SgRegionGallery(outlier_page);
+    gallery_->inspect = [this](size_t index) { inspect_region(index); };
+    outlier_layout->addWidget(gallery_, 1);
+    outlier_table_ = create_table(outlier_page, {
+        tr("Group"), tr("Sample"), tr("Region"), tr("Class"),
+        tr("Feature value"), tr("Score"), tr("Bounds (x,y,w,h)")
+    });
+    outlier_table_->setMaximumHeight(180);
+    add_fold(outlier_layout, tr("Numerical details"), outlier_table_);
+    tabs->addTab(outlier_page, tr("Outlier detection"));
+
+    QWidget* distribution_page = new QWidget(tabs);
+    QVBoxLayout* distribution_layout = new QVBoxLayout(distribution_page);
+    QHBoxLayout* distribution_options = new QHBoxLayout();
+    distribution_options->addWidget(new QLabel(tr("Compare class"), distribution_page));
+    distribution_class_ = new QComboBox(distribution_page);
+    distribution_options->addWidget(distribution_class_, 1);
+    add_help(distribution_options, 1);
+    distribution_layout->addLayout(distribution_options);
+    add_feature(distribution_layout, tr("Compare by"), distribution_feature_, 0);
+    QWidget* distribution_advanced = new QWidget(distribution_page);
+    QHBoxLayout* bins_row = new QHBoxLayout(distribution_advanced);
+    bins_row->addWidget(new QLabel(tr("Shared histogram bins"), distribution_advanced));
+    distribution_bins_ = new QSpinBox(distribution_advanced);
+    distribution_bins_->setRange(4, 64);
+    distribution_bins_->setValue(16);
+    bins_row->addWidget(distribution_bins_);
+    bins_row->addWidget(new QLabel(tr("Same boundaries; each group totals 100%."), distribution_advanced), 1);
+    add_fold(distribution_layout, tr("Advanced"), distribution_advanced);
+    distribution_summary_ = new QLabel(tr("Choose a comparison scope to compare the same class across datasets."), distribution_page);
+    distribution_summary_->setWordWrap(true);
+    distribution_layout->addWidget(distribution_summary_);
+    distribution_plot_ = new SgFeatureHistogramPlot(distribution_page);
+    distribution_layout->addWidget(distribution_plot_, 1);
+    QWidget* distribution_details = new QWidget(distribution_page);
+    QVBoxLayout* details_layout = new QVBoxLayout(distribution_details);
+    details_layout->setContentsMargins(0, 0, 0, 0);
+    distribution_hint_ = new QLabel(distribution_details);
+    distribution_hint_->setWordWrap(true);
+    details_layout->addWidget(distribution_hint_);
+    distribution_table_ = create_table(distribution_details, {
+        tr("Group"), tr("Valid regions"), tr("Mean"), tr("Std"),
+        tr("Median"), tr("Q1"), tr("Q3"), tr("IQR")
+    });
+    distribution_table_->setMaximumHeight(130);
+    details_layout->addWidget(distribution_table_);
+    add_fold(distribution_layout, tr("Numerical details"), distribution_details);
+    tabs->addTab(distribution_page, tr("Distribution comparison"));
+
+    QWidget* class_page = new QWidget(tabs);
+    QVBoxLayout* class_layout = new QVBoxLayout(class_page);
+    QHBoxLayout* class_options = new QHBoxLayout();
+    class_options->addWidget(new QLabel(tr("Two-feature view · click a point to inspect its image"), class_page), 1);
+    add_help(class_options, 2);
+    class_layout->addLayout(class_options);
+    add_feature(class_layout, tr("X axis"), scatter_x_, 0);
+    add_feature(class_layout, tr("Y axis"), scatter_y_, 5);
+    scatter_hint_ = new QLabel(class_page);
+    scatter_hint_->setWordWrap(true);
+    class_layout->addWidget(scatter_hint_);
+    scatter_plot_ = new SgFeatureScatterPlot(class_page);
+    scatter_plot_->inspect = [this](size_t index) { inspect_region(index); };
+    class_layout->addWidget(scatter_plot_, 1);
+    QTabWidget* class_details = new QTabWidget(class_page);
+    class_details->setMaximumHeight(300);
+    QWidget* statistics_page = new QWidget(class_details);
     QVBoxLayout* statistics_layout = new QVBoxLayout(statistics_page);
-    QHBoxLayout* statistics_options = new QHBoxLayout();
-    statistics_options->addWidget(new QLabel(tr("Feature"), statistics_page));
-    stats_feature_ = new QComboBox(statistics_page);
-    populate_features(stats_feature_);
-    statistics_options->addWidget(stats_feature_, 1);
-    statistics_layout->addLayout(statistics_options);
-    summary_hint_ = new QLabel(tr("Click Analyze to extract features and inspect statistics."), statistics_page);
+    add_feature(statistics_layout, tr("Summary feature"), stats_feature_, 0);
+    summary_hint_ = new QLabel(statistics_page);
     summary_hint_->setWordWrap(true);
     statistics_layout->addWidget(summary_hint_);
     summary_table_ = create_table(statistics_page, {
@@ -134,18 +276,11 @@ SgLabelAnalysisDialog::SgLabelAnalysisDialog(const TaskDatasetBinding& binding, 
         tr("Feature valid"), tr("Mean"), tr("Std"), tr("Median"), tr("IQR")
     });
     statistics_layout->addWidget(summary_table_, 1);
-    tabs->addTab(statistics_page, tr("Class statistics"));
-
-    QWidget* separation_page = new QWidget(tabs);
+    class_details->addTab(statistics_page, tr("Class statistics"));
+    QWidget* separation_page = new QWidget(class_details);
     QVBoxLayout* separation_layout = new QVBoxLayout(separation_page);
-    QHBoxLayout* separation_options = new QHBoxLayout();
-    separation_options->addWidget(new QLabel(tr("Feature"), separation_page));
-    separation_feature_ = new QComboBox(separation_page);
-    populate_features(separation_feature_);
-    separation_feature_->setCurrentIndex(static_cast<int>(SgScalarFeature::GrayMean));
-    separation_options->addWidget(separation_feature_, 1);
-    separation_layout->addLayout(separation_options);
-    separation_hint_ = new QLabel(tr("Click Analyze to compare selected classes."), separation_page);
+    add_feature(separation_layout, tr("Separation feature"), separation_feature_, 5);
+    separation_hint_ = new QLabel(separation_page);
     separation_hint_->setWordWrap(true);
     separation_layout->addWidget(separation_hint_);
     separation_table_ = create_table(separation_page, {
@@ -153,61 +288,13 @@ SgLabelAnalysisDialog::SgLabelAnalysisDialog(const TaskDatasetBinding& binding, 
         tr("Mean distance"), tr("Fisher ratio")
     });
     separation_layout->addWidget(separation_table_, 1);
-    tabs->addTab(separation_page, tr("Class separability"));
-
-    QWidget* distribution_page = new QWidget(tabs);
-    QVBoxLayout* distribution_layout = new QVBoxLayout(distribution_page);
-    QHBoxLayout* distribution_options = new QHBoxLayout();
-    distribution_options->addWidget(new QLabel(tr("Class"), distribution_page));
-    distribution_class_ = new QComboBox(distribution_page);
-    distribution_options->addWidget(distribution_class_, 1);
-    distribution_options->addWidget(new QLabel(tr("Feature"), distribution_page));
-    distribution_feature_ = new QComboBox(distribution_page);
-    populate_features(distribution_feature_);
-    distribution_options->addWidget(distribution_feature_, 1);
-    distribution_options->addWidget(new QLabel(tr("Bins"), distribution_page));
-    distribution_bins_ = new QSpinBox(distribution_page);
-    distribution_bins_->setRange(4, 64);
-    distribution_bins_->setValue(16);
-    distribution_options->addWidget(distribution_bins_);
-    distribution_layout->addLayout(distribution_options);
-    distribution_hint_ = new QLabel(tr("Click Analyze to inspect feature distributions."), distribution_page);
-    distribution_hint_->setWordWrap(true);
-    distribution_layout->addWidget(distribution_hint_);
-    distribution_plot_ = new SgFeatureHistogramPlot(distribution_page);
-    distribution_layout->addWidget(distribution_plot_, 2);
-    distribution_table_ = create_table(distribution_page, {
-        tr("Group"), tr("Valid regions"), tr("Mean"), tr("Std"),
-        tr("Median"), tr("Q1"), tr("Q3"), tr("IQR")
-    });
-    distribution_layout->addWidget(distribution_table_, 1);
-    tabs->addTab(distribution_page, tr("Feature distribution"));
-
-    QWidget* outlier_page = new QWidget(tabs);
-    QVBoxLayout* outlier_layout = new QVBoxLayout(outlier_page);
-    QHBoxLayout* outlier_options = new QHBoxLayout();
-    outlier_options->addWidget(new QLabel(tr("Class"), outlier_page));
-    outlier_class_ = new QComboBox(outlier_page);
-    outlier_options->addWidget(outlier_class_, 1);
-    outlier_options->addWidget(new QLabel(tr("Feature"), outlier_page));
-    outlier_feature_ = new QComboBox(outlier_page);
-    populate_features(outlier_feature_);
-    outlier_options->addWidget(outlier_feature_, 1);
-    outlier_options->addWidget(new QLabel(tr("Method"), outlier_page));
-    outlier_method_ = new QComboBox(outlier_page);
-    outlier_method_->addItems({tr("IQR fence"), tr("MAD score"), tr("KNN distance")});
-    outlier_options->addWidget(outlier_method_);
-    outlier_layout->addLayout(outlier_options);
-    outlier_hint_ = new QLabel(tr("Click Analyze to rank region-level outliers."), outlier_page);
-    outlier_hint_->setWordWrap(true);
-    outlier_layout->addWidget(outlier_hint_);
-    outlier_table_ = create_table(outlier_page, {
-        tr("Group"), tr("Sample"), tr("Region"), tr("Class"),
-        tr("Feature value"), tr("Score"), tr("Bounds (x,y,w,h)")
-    });
-    outlier_layout->addWidget(outlier_table_, 1);
-    tabs->addTab(outlier_page, tr("Outlier samples"));
+    class_details->addTab(separation_page, tr("Within-group separation"));
+    add_fold(class_layout, tr("Statistical details"), class_details);
+    tabs->addTab(class_page, tr("Class distribution"));
     root->addWidget(tabs, 1);
+    connect(scatter_x_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { update_scatter(); });
+    connect(scatter_y_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { update_scatter(); });
+    connect(outlier_group_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { update_outliers(); });
 
     connect(stats_feature_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, [this] { update_statistics(); });
@@ -368,6 +455,11 @@ QString SgLabelAnalysisDialog::class_label(int class_id) const {
 }
 
 void SgLabelAnalysisDialog::clear_results() {
+    gallery_->set_cards({});
+    scatter_plot_->set_points({}, {}, {});
+    scatter_hint_->setText(tr("Analyze the selected classes to inspect their feature space."));
+    distribution_summary_->setText(tr("Choose a comparison scope and click Analyze."));
+    { const QSignalBlocker blocker(outlier_group_); outlier_group_->clear(); }
     outcome_ = {};
     active_groups_.clear();
     active_classes_.clear();
@@ -414,6 +506,11 @@ void SgLabelAnalysisDialog::show_outcome() {
             outlier_class_->addItem(label,class_id);
         }
     }
+    {
+        const QSignalBlocker blocker(outlier_group_);
+        outlier_group_->clear();
+        for (SgAnalysisGroup group : active_groups_) { outlier_group_->addItem(group_title(group), int(group)); }
+    }
     refresh_analysis_tabs();
     status_->setText(tr("%1/%2 samples processed, %3 regions extracted, %4 failed.")
         .arg(static_cast<qulonglong>(outcome_.successful_samples))
@@ -438,6 +535,7 @@ void SgLabelAnalysisDialog::refresh_analysis_tabs() {
     update_separation();
     update_distribution();
     update_outliers();
+    update_scatter();
 }
 
 void SgLabelAnalysisDialog::update_statistics() {
@@ -501,6 +599,7 @@ void SgLabelAnalysisDialog::update_distribution() {
         outcome_,active_groups_,class_id,chosen_feature(distribution_feature_),
         static_cast<size_t>(distribution_bins_->value()));
     distribution_plot_->set_distribution(result);
+    distribution_plot_->set_feature_label(distribution_feature_->currentText());
     distribution_table_->setRowCount(static_cast<int>(result.groups.size()));
     int row=0;
     for (const SgDistributionRow& entry:result.groups) {
@@ -520,6 +619,24 @@ void SgLabelAnalysisDialog::update_distribution() {
                  metric_number(entry.summary->iqr):QString::fromUtf8("—"));
         ++row;
     }
+    QStringList coverage;
+    bool small = false;
+    for (const SgDistributionRow& entry : result.groups) {
+        size_t total = 0;
+        for (const SgAnalysisRegionRecord& record : outcome_.regions) {
+            if (record.group == entry.group && record.features.class_id == class_id) { ++total; }
+        }
+        coverage.push_back(tr("%1: %2/%3 valid regions · median %4")
+            .arg(group_title(entry.group)).arg(qulonglong(entry.count)).arg(qulonglong(total))
+            .arg(entry.summary ? metric_number(entry.summary->median) : tr("unavailable")));
+        if (entry.count < 10) { small = true; }
+    }
+    QString guidance = active_groups_.size() == 2
+        ? (result.wasserstein ? tr("Compare location, spread and tails on the shared axes.")
+                              : tr("Cannot compare: a group has no valid measurements for this class and feature."))
+        : tr("Single group. Choose Train vs. Val or Train + Val vs. Test to compare datasets.");
+    if (small) { guidance += tr(" Small sample: at least one group has fewer than 10 valid regions; interpret cautiously."); }
+    distribution_summary_->setText(coverage.join("\n") + "\n" + guidance);
     if (result.wasserstein.has_value() && result.js_divergence.has_value()) {
         distribution_hint_->setText(tr("Wasserstein-1: %1 (raw units)  |  JS divergence: %2 "
             "(base 2, shared %3 bins). Each group is independently normalized by its region count.")
@@ -536,11 +653,11 @@ void SgLabelAnalysisDialog::update_distribution() {
 }
 
 void SgLabelAnalysisDialog::update_outliers() {
-    if(active_groups_.empty() || outlier_class_->currentIndex()<0) { return; }
+    if(active_groups_.empty() || outlier_class_->currentIndex()<0 || outlier_group_->currentIndex()<0) { return; }
     const int class_id=outlier_class_->currentData().toInt();
     const SgOutlierMethod method=static_cast<SgOutlierMethod>(outlier_method_->currentIndex());
     const std::vector<SgOutlierRecord> ranked=sg_rank_outliers(
-        outcome_,active_groups_,class_id,chosen_feature(outlier_feature_),method);
+        outcome_,{static_cast<SgAnalysisGroup>(outlier_group_->currentData().toInt())},class_id,chosen_feature(outlier_feature_),method);
     std::vector<SgOutlierRecord> visible;
     visible.reserve(ranked.size());
     for(const SgOutlierRecord& record:ranked) {
@@ -549,6 +666,7 @@ void SgLabelAnalysisDialog::update_outliers() {
         if(visible.size()==200) { break; }
     }
     outlier_table_->setRowCount(static_cast<int>(visible.size()));
+    std::vector<SgRegionCard> cards;
     int row=0;
     for(const SgOutlierRecord& item:visible) {
         const SgAnalysisRegionRecord& record=outcome_.regions[item.region_index];
@@ -561,19 +679,98 @@ void SgLabelAnalysisDialog::update_outliers() {
         const cv::Rect& rect=record.features.bounds;
         put_cell(outlier_table_,row,6,tr("%1, %2, %3, %4")
                  .arg(rect.x).arg(rect.y).arg(rect.width).arg(rect.height));
+        if (record.sample_index < binding_.samples.size() && !binding_.samples[record.sample_index].image_paths.empty()) {
+            SgRegionCard card;
+            card.region_index = item.region_index;
+            card.path = QString::fromStdString(binding_.samples[record.sample_index].image_paths[0]);
+            card.bounds = QRect(rect.x, rect.y, rect.width, rect.height);
+            card.caption = tr("%1 · %2\n%3: %4\nRank %5 · score %6")
+                .arg(class_label(record.features.class_id), group_title(record.group), outlier_feature_->currentText(), metric_number(item.value))
+                .arg(row+1).arg(metric_number(item.score));
+            card.detail = tr("%1\nRegion %2 · %3\nClick to inspect source image")
+                .arg(QString::fromStdString(record.sample_id)).arg(record.features.region_id).arg(card.caption);
+            cards.push_back(std::move(card));
+        }
         ++row;
     }
-    if(visible.empty()) {
-        outlier_hint_->setText(method==SgOutlierMethod::Iqr
-            ? tr("No regions outside the IQR fence, or insufficient valid observations.")
-            : tr("No valid outlier ranking (insufficient regions or zero MAD)."));
-    } else {
-        outlier_hint_->setText(tr("Showing %1 of %2 ranked regions. Scores are computed "
-            "within each group and selected class; groups may have different scales. "
-            "Region IDs are local to the class and source sample, and bounds are source-image pixels.")
-            .arg(static_cast<qulonglong>(visible.size()))
-            .arg(static_cast<qulonglong>(ranked.size())));
+    gallery_->set_cards(cards);
+    size_t total = 0, valid = 0;
+    const SgAnalysisGroup group = static_cast<SgAnalysisGroup>(outlier_group_->currentData().toInt());
+    for (const SgAnalysisRegionRecord& record : outcome_.regions) {
+        if (record.group == group && record.features.class_id == class_id) {
+            ++total;
+            if (sg_feature_value(record.features, chosen_feature(outlier_feature_))) { ++valid; }
+        }
     }
+    QString explanation;
+    if (valid < 2) {
+        explanation = tr("Ranking needs at least two valid regions. Choose another class, group or feature.");
+    } else if (visible.empty() && method == SgOutlierMethod::Iqr) {
+        explanation = tr("No IQR fence violations. Change feature, or use MAD/KNN in Advanced to browse ranked regions.");
+    } else if (visible.empty()) {
+        explanation = tr("Ranking unavailable: zero MAD. Choose another feature or ranking method.");
+    } else {
+        explanation = method == SgOutlierMethod::Iqr ? tr("IQR fence violations only.")
+            : tr("Ranked by the selected score; no error threshold.");
+    }
+    outlier_hint_->setText(tr("%1 · %2/%3 valid regions · %4 cards (up to 200). %5\nStatistical atypicality is not a label error. Click a card to inspect the source image.")
+        .arg(group_title(group)).arg(qulonglong(valid)).arg(qulonglong(total)).arg(qulonglong(visible.size())).arg(explanation));
+
+}
+
+void SgLabelAnalysisDialog::inspect_region(size_t index) {
+    if (index >= outcome_.regions.size()) { return; }
+    const SgAnalysisRegionRecord& record = outcome_.regions[index];
+    if (record.sample_index >= binding_.samples.size()) { return; }
+    const TaskSampleBinding& sample = binding_.samples[record.sample_index];
+    if (sample.image_paths.empty()) { return; }
+    const cv::Rect& bounds = record.features.bounds;
+    SgRegionCard card;
+    card.region_index = index;
+    card.path = QString::fromStdString(sample.image_paths[0]);
+    card.bounds = QRect(bounds.x, bounds.y, bounds.width, bounds.height);
+    card.detail = tr("%1 · %2 · region %3\nSample: %4\n%5\nBounds: x=%6, y=%7, width=%8, height=%9 (source pixels)")
+        .arg(class_label(record.features.class_id), group_title(record.group)).arg(record.features.region_id)
+        .arg(QString::fromStdString(record.sample_id), card.path)
+        .arg(bounds.x).arg(bounds.y).arg(bounds.width).arg(bounds.height);
+    show_sg_region_preview(this, card);
+}
+
+void SgLabelAnalysisDialog::update_scatter() {
+    if (active_groups_.empty()) { return; }
+    const SgScalarFeature x_feature = chosen_feature(scatter_x_), y_feature = chosen_feature(scatter_y_);
+    size_t valid = 0;
+    for (const SgAnalysisRegionRecord& record : outcome_.regions) {
+        if (sg_feature_value(record.features, x_feature) && sg_feature_value(record.features, y_feature)) { ++valid; }
+    }
+    const size_t stride = std::max<size_t>(1, (valid+19999)/20000);
+    std::vector<SgScatterPoint> points;
+    size_t ordinal = 0;
+    for (size_t i=0; i<outcome_.regions.size(); ++i) {
+        const SgAnalysisRegionRecord& record = outcome_.regions[i];
+        const std::optional<double> x = sg_feature_value(record.features, x_feature), y = sg_feature_value(record.features, y_feature);
+        if (!x || !y) { continue; }
+        if (ordinal++ % stride != 0) { continue; }
+        QColor color(QString::fromStdString(binding_.classes[size_t(record.features.class_id)].color));
+        if (!color.isValid()) { color = QColor::fromHsv((record.features.class_id*67)%360, 180, 210); }
+        points.push_back({*x, *y, i, color, active_groups_.size()>1 && record.group == active_groups_[1],
+            tr("%1 · %2\n%3: %4\n%5: %6\nClick to inspect source image")
+                .arg(class_label(record.features.class_id), group_title(record.group), scatter_x_->currentText(), metric_number(*x),
+                     scatter_y_->currentText(), metric_number(*y))});
+    }
+    QStringList legend;
+    for (int class_id : active_classes_) {
+        QColor color(QString::fromStdString(binding_.classes[size_t(class_id)].color));
+        if (!color.isValid()) { color = QColor::fromHsv((class_id*67)%360, 180, 210); }
+        legend.push_back(QString("<span style='color:%1'>●</span> %2").arg(color.name(), class_label(class_id).toHtmlEscaped()));
+    }
+    QString group_legend = tr("Circle: %1").arg(group_title(active_groups_.front()));
+    if (active_groups_.size()>1) { group_legend += tr(" · Square: %1").arg(group_title(active_groups_[1])); }
+    scatter_hint_->setText(legend.join(" &nbsp; ") + "<br>" + group_legend.toHtmlEscaped() + "<br>" +
+        tr("%1 shown / %2 valid / %3 total regions. Two measured features, not automatic clustering.")
+            .arg(qulonglong(points.size())).arg(qulonglong(valid)).arg(qulonglong(outcome_.regions.size())) +
+        (stride > 1 ? tr(" Display subsampled evenly in extraction order.") : QString()));
+    scatter_plot_->set_points(std::move(points), scatter_x_->currentText(), scatter_y_->currentText());
 }
 
 void SgLabelAnalysisDialog::reject() {

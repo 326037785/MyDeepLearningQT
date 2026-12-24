@@ -1,101 +1,117 @@
 #include "modules/label_analysis/ui/sg_feature_histogram_plot.h"
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
-#include <QPalette>
-#include <QPen>
+#include <QToolTip>
 #include <algorithm>
 #include <cmath>
-#include <utility>
 
 namespace studio {
-SgFeatureHistogramPlot::SgFeatureHistogramPlot(QWidget* parent):QWidget(parent) {
-    setMinimumHeight(230);
-    setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+namespace {
+QString histogram_group(SgAnalysisGroup group) {
+    switch (group) {
+    case SgAnalysisGroup::TrainVal: return QObject::tr("Train + Val");
+    case SgAnalysisGroup::Train: return QObject::tr("Train");
+    case SgAnalysisGroup::Val: return QObject::tr("Val");
+    case SgAnalysisGroup::Test: return QObject::tr("Test");
+    }
+    return {};
+}
+QRectF histogram_rect(const QWidget* view) {
+    return QRectF(64, 58, std::max(1, view->width()-88), std::max(1, view->height()-124));
+}
+}
+SgFeatureHistogramPlot::SgFeatureHistogramPlot(QWidget* parent) : QWidget(parent) {
+    setMinimumHeight(250);
+    setMouseTracking(true);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 }
 void SgFeatureHistogramPlot::set_distribution(const SgDistribution& value) {
-    distribution_=value;
+    distribution_ = value;
     update();
 }
 void SgFeatureHistogramPlot::paintEvent(QPaintEvent*) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.fillRect(rect(),palette().base());
-    const QRectF plot(54,32,std::max(1,width()-76),std::max(1,height()-78));
-    const QColor foreground=palette().color(QPalette::Text);
-    painter.setPen(QPen(foreground,1));
-    painter.drawLine(plot.bottomLeft(),plot.bottomRight());
-    painter.drawLine(plot.bottomLeft(),plot.topLeft());
-
-    const jocelin::statistics::Histogram* first=nullptr;
-    double y_max=0;
-    for (const SgDistributionRow& row:distribution_.groups) {
-        if (!row.histogram.has_value()) { continue; }
-        if (first==nullptr) { first=&*row.histogram; }
-        for (double frequency:row.histogram->frequencies) {
-            y_max=std::max(y_max,frequency);
-        }
-    }
-    if(first==nullptr || y_max<=0) {
+    painter.fillRect(rect(), palette().base());
+    const QRectF plot = histogram_rect(this);
+    const QColor foreground = palette().color(QPalette::Text);
+    painter.setPen(foreground);
+    painter.drawText(QRectF(plot.left(), 31, plot.width(), 22), Qt::AlignLeft, tr("Share of valid regions (%) · dashed lines: medians"));
+    const jocelin::statistics::Histogram* first = nullptr;
+    double y_max = 0;
+    const QColor colors[] = {QColor(60, 139, 237), QColor(234, 158, 65)};
+    for (size_t series=0; series<distribution_.groups.size(); ++series) {
+        const SgDistributionRow& row = distribution_.groups[series];
+        const double left = plot.left() + series*plot.width()/distribution_.groups.size();
+        painter.setPen(QPen(colors[series%2], 3));
+        painter.drawLine(QPointF(left, 16), QPointF(left+18, 16));
         painter.setPen(foreground);
-        painter.drawText(plot.toRect(),Qt::AlignCenter,tr("No valid observations"));
+        painter.drawText(QRectF(left+24, 5, plot.width()/distribution_.groups.size()-26, 24), Qt::AlignLeft,
+            tr("%1 · n=%2%3").arg(histogram_group(row.group)).arg(qulonglong(row.count))
+                .arg(row.histogram ? QString() : tr(" · unavailable")));
+        if (!row.histogram) { continue; }
+        if (first == nullptr) { first = &*row.histogram; }
+        for (double frequency : row.histogram->frequencies) { y_max = std::max(y_max, frequency); }
+    }
+    if (first == nullptr || y_max <= 0) {
+        painter.drawText(plot, Qt::AlignCenter, tr("No valid observations\nChoose samples and click Analyze."));
         return;
     }
-    const size_t bins=first->frequencies.size();
-    for(int tick=1;tick<=4;++tick) {
-        const double y=plot.bottom()-tick*plot.height()/4.0;
-        painter.setPen(QPen(foreground,0.5,Qt::DotLine));
-        painter.setOpacity(0.2);
-        painter.drawLine(QPointF(plot.left(),y),QPointF(plot.right(),y));
-        painter.setOpacity(1);
+    y_max *= 1.1;
+    for (int tick=0; tick<=4; ++tick) {
+        const double y = plot.bottom()-tick*plot.height()/4.0;
+        painter.setPen(QPen(palette().mid().color(), 0.5, Qt::DotLine));
+        painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
         painter.setPen(foreground);
-        painter.drawText(QRectF(2,y-9,46,18),Qt::AlignRight|Qt::AlignVCenter,
-                         QString::number(y_max*tick/4.0,'g',2));
+        painter.drawText(QRectF(2, y-9, 54, 18), Qt::AlignRight|Qt::AlignVCenter,
+                         QString::number(y_max*tick*25, 'g', 3)+"%");
+        const double x = plot.left()+tick*plot.width()/4.0;
+        const double value = first->edges.front()+tick*(first->edges.back()-first->edges.front())/4.0;
+        painter.drawText(QRectF(x-35, plot.bottom()+8, 70, 20), Qt::AlignCenter, QString::number(value, 'g', 4));
     }
-    painter.drawText(QRectF(plot.left(),plot.bottom()+8,plot.width()/2,20),
-                     Qt::AlignLeft,QString::number(first->edges.front(),'g',5));
-    painter.drawText(QRectF(plot.left()+plot.width()/2,plot.bottom()+8,plot.width()/2,20),
-                     Qt::AlignRight,QString::number(first->edges.back(),'g',5));
-
-    const QColor colors[]={QColor(45,111,202),QColor(217,131,48)};
-    const bool single=distribution_.groups.size()==1;
-    for(size_t series=0;series<distribution_.groups.size();++series) {
-        const SgDistributionRow& row=distribution_.groups[series];
-        if(!row.histogram.has_value()) { continue; }
-        const QColor color=colors[series%2];
-        const std::vector<double>& frequencies=row.histogram->frequencies;
-        if(single) {
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor(color.red(),color.green(),color.blue(),110));
-            for(size_t i=0;i<frequencies.size();++i) {
-                const double x=plot.left()+static_cast<double>(i)/bins*plot.width();
-                const double next=plot.left()+static_cast<double>(i+1)/bins*plot.width();
-                const double y=plot.bottom()-frequencies[i]/y_max*plot.height();
-                painter.drawRect(QRectF(x+0.5,y,std::max(0.0,next-x-1),plot.bottom()-y));
-            }
-        } else {
-            QPainterPath curve;
-            for(size_t i=0;i<frequencies.size();++i) {
-                const double x=plot.left()+(static_cast<double>(i)+0.5)/bins*plot.width();
-                const double y=plot.bottom()-frequencies[i]/y_max*plot.height();
-                if(i==0) { curve.moveTo(x,y); }
-                else { curve.lineTo(x,y); }
-            }
-            painter.setPen(QPen(color,2));
-            painter.setBrush(Qt::NoBrush);
-            painter.drawPath(curve);
+    painter.drawText(QRectF(plot.left(), height()-28, plot.width(), 22), Qt::AlignCenter, feature_label_);
+    for (size_t series=0; series<distribution_.groups.size(); ++series) {
+        const SgDistributionRow& row = distribution_.groups[series];
+        if (!row.histogram) { continue; }
+        const QColor color = colors[series%2];
+        const std::vector<double>& frequencies = row.histogram->frequencies;
+        QPainterPath outline;
+        outline.moveTo(plot.bottomLeft());
+        for (size_t i=0; i<frequencies.size(); ++i) {
+            const double x = plot.left()+double(i)/frequencies.size()*plot.width();
+            const double next = plot.left()+double(i+1)/frequencies.size()*plot.width();
+            const double y = plot.bottom()-frequencies[i]/y_max*plot.height();
+            outline.lineTo(x, y);
+            outline.lineTo(next, y);
         }
-        QString group;
-        switch(row.group) {
-        case SgAnalysisGroup::TrainVal: group=tr("Train + Val"); break;
-        case SgAnalysisGroup::Train: group=tr("Train"); break;
-        case SgAnalysisGroup::Val: group=tr("Val"); break;
-        case SgAnalysisGroup::Test: group=tr("Test"); break;
+        outline.lineTo(plot.bottomRight());
+        outline.closeSubpath();
+        painter.setPen(QPen(color, 2));
+        painter.setBrush(QColor(color.red(), color.green(), color.blue(), 45));
+        painter.drawPath(outline);
+        if (row.summary) {
+            const double x = plot.left() + (row.summary->median-first->edges.front()) /
+                (first->edges.back()-first->edges.front())*plot.width();
+            painter.setPen(QPen(color, 1.5, Qt::DashLine));
+            painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()));
         }
-        painter.setPen(QPen(color,3));
-        const int label_x=static_cast<int>(plot.left())+static_cast<int>(series)*132;
-        painter.drawLine(label_x,14,label_x+16,14);
-        painter.setPen(foreground);
-        painter.drawText(label_x+22,20,group);
     }
+}
+void SgFeatureHistogramPlot::mouseMoveEvent(QMouseEvent* event) {
+    const QRectF plot = histogram_rect(this);
+    if (!plot.contains(event->localPos())) { QToolTip::hideText(); return; }
+    QStringList lines;
+    for (const SgDistributionRow& row : distribution_.groups) {
+        if (!row.histogram) { lines.push_back(histogram_group(row.group)+tr(": unavailable")); continue; }
+        const jocelin::statistics::Histogram& h = *row.histogram;
+        const size_t bin = std::min(h.frequencies.size()-1,
+            size_t((event->localPos().x()-plot.left())/plot.width()*h.frequencies.size()));
+        lines.push_back(tr("%1 · [%2, %3%4: %5 regions (%6%)")
+            .arg(histogram_group(row.group), QString::number(h.edges[bin], 'g', 6), QString::number(h.edges[bin+1], 'g', 6),
+                 bin+1 == h.frequencies.size() ? "]" : ")")
+            .arg(qulonglong(h.counts[bin])).arg(h.frequencies[bin]*100, 0, 'f', 2));
+    }
+    if (!lines.isEmpty()) { QToolTip::showText(event->globalPos(), lines.join("\n"), this); }
 }
 }
