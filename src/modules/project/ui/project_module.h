@@ -43,6 +43,7 @@ private:
     void openProject(const QString& path = {});
     void close_project();
     void delete_project(const QString& path);
+    bool io_busy_ = false;
     ProjectManager& project_;
     MainWindow& shell_;
     ProjectHome* home_;

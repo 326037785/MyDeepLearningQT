@@ -7,6 +7,12 @@
 #include "modules/project/ui/dialogs/save_project_as_dialog.h"
 #include "common/ui/icon_provider.h"
 #include <QAction>
+#include <QCloseEvent>
+#include <QFutureWatcher>
+#include <QProgressDialog>
+#include <QScopedValueRollback>
+#include <QtConcurrent/QtConcurrentRun>
+#include <exception>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -24,6 +30,57 @@
 #include <QVBoxLayout>
 
 namespace studio {
+namespace {
+
+class ProjectProgressDialog final : public QProgressDialog {
+public:
+    using QProgressDialog::QProgressDialog;
+    void reject() override {}
+protected:
+    void closeEvent(QCloseEvent* event) override { event->ignore(); }
+};
+
+template<typename Operation>
+void run_project_operation(ProjectManager& project, QWidget& parent,
+                           const QString& message, Operation operation) {
+    ProjectProgressDialog progress(message, QString(), 0, 0, &parent);
+    progress.setWindowTitle(message);
+    progress.setWindowModality(Qt::ApplicationModal);
+    progress.setWindowFlags(Qt::Dialog | Qt::CustomizeWindowHint | Qt::WindowTitleHint);
+    progress.setCancelButton(nullptr);
+    progress.setMinimumDuration(0);
+    progress.setMinimumWidth(320);
+    progress.setAutoClose(false);
+    progress.setAutoReset(false);
+    // Views keep reading the current project while the worker owns a separate copy.
+    // Publish only on the UI thread, after all I/O succeeds.
+    ProjectManager candidate = project;
+    std::exception_ptr failure;
+    QFutureWatcher<void> watcher;
+    QObject::connect(&watcher, &QFutureWatcher<void>::finished, &progress, &QDialog::accept);
+    watcher.setFuture(QtConcurrent::run([&candidate, &failure, operation] {
+        try {
+            operation(candidate);
+        } catch (...) {
+            failure = std::current_exception();
+        }
+    }));
+    progress.exec();
+    watcher.waitForFinished();
+    if (failure) {
+        std::rethrow_exception(failure);
+    }
+    // Saving must retain the addresses of WorkflowDocument/graph objects bound to views.
+    if (project.workflows().size() == candidate.workflows().size()) {
+        for (size_t index = 0; index < project.workflows().size(); ++index) {
+            project.workflows()[index] = std::move(candidate.workflows()[index]);
+        }
+        candidate.workflows() = std::move(project.workflows());
+    }
+    project = std::move(candidate);
+}
+
+} // namespace
 
 ProjectModule::ProjectModule(ProjectManager& project, MainWindow& shell)
     : QObject(&shell), project_(project), shell_(shell) {
@@ -151,16 +208,26 @@ WorkflowGraph& ProjectModule::graph() { return project_.active_workflow().docume
 std::map<int, QPointF>& ProjectModule::positions() { return project_.active_workflow().document.positions; }
 void ProjectModule::show_home() { home_->refresh_recent_projects(); shell_.show_home(home_); }
 void ProjectModule::close_project() {
-    if (!confirmProjectTransition()) return;
+    if (!confirmProjectTransition()) { return; }
     before_switch(); project_.new_project(); after_switch(); show_home();
 }
 bool ProjectModule::can_close() {
+    if (io_busy_) {
+        return false;
+    }
     if (busy && busy()) {
         QMessageBox::information(&shell_, tr("Task running"),
             tr("Wait for the current operation to finish before closing."));
         return false;
     }
-    return confirmProjectTransition();
+    if (confirm_annotation_transition && !confirm_annotation_transition()) {
+        return false;
+    }
+    if (project_.is_dirty()) {
+        return confirmProjectTransition();
+    }
+    return QMessageBox::question(&shell_, tr("Exit"), tr("Close DeepLearning Studio?"),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
 }
 
 void ProjectModule::updateRecentProjects(const QString& project_file) {
@@ -177,25 +244,27 @@ void ProjectModule::updateRecentProjects(const QString& project_file) {
 }
 
 bool ProjectModule::confirmProjectTransition() {
-    if (busy && busy()) return false;
+    if (io_busy_ || (busy && busy())) { return false; }
     if (confirm_annotation_transition && !confirm_annotation_transition()) {
         return false;
     }
-    if (!project_.is_dirty()) return true;
+    if (!project_.is_dirty()) { return true; }
     const auto answer = QMessageBox::warning(
         &shell_, tr("Unsaved project"), tr("Save changes to %1 before continuing?").arg(project_.metadata().name),
         QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
-    if (answer == QMessageBox::Cancel) return false;
-    if (answer == QMessageBox::Save) return saveProject();
+    if (answer == QMessageBox::Cancel) { return false; }
+    if (answer == QMessageBox::Save) { return saveProject(); }
     return true;
 }
 
 bool ProjectModule::saveProject() {
-    if (busy && busy()) return false;
+    if (io_busy_ || (busy && busy())) { return false; }
     QString root = project_.root_directory();
-    if (root.isEmpty()) return saveProjectAs();
+    if (root.isEmpty()) { return saveProjectAs(); }
+    const QScopedValueRollback<bool> saving(io_busy_, true);
     try {
-        project_.save_project(root);
+        run_project_operation(project_, shell_, tr("Saving project…"),
+            [root](ProjectManager& candidate) { candidate.save_project(root); });
         refreshProjectUi();
         updateRecentProjects(project_.project_file());
         log(tr("Project saved: %1").arg(project_.project_file()));
@@ -212,10 +281,10 @@ bool ProjectModule::saveProject() {
 }
 
 bool ProjectModule::saveProjectAs() {
-    if (busy && busy()) return false;
+    if (io_busy_ || (busy && busy())) { return false; }
     SaveProjectAsDialog dialog(
         project_.metadata().name, project_.root_directory(), &shell_);
-    if (dialog.exec() != QDialog::Accepted) return false;
+    if (dialog.exec() != QDialog::Accepted) { return false; }
     const size_t external_count = project_.external_reference_count();
     if (external_count > 0) {
         QMessageBox::information(
@@ -223,11 +292,15 @@ bool ProjectModule::saveProjectAs() {
             tr("This project contains %1 external resource reference(s). They will remain shared and will not be copied.")
                 .arg(external_count));
     }
+    const QScopedValueRollback<bool> saving(io_busy_, true);
     try {
         const QString old_project = project_.project_file();
-        project_.save_project_as(dialog.project_name(), dialog.parent_directory());
+        const QString name = dialog.project_name();
+        const QString directory = dialog.parent_directory();
+        run_project_operation(project_, shell_, tr("Saving project…"),
+            [name, directory](ProjectManager& candidate) { candidate.save_project_as(name, directory); });
         refreshProjectUi();
-        if (!old_project.isEmpty()) updateRecentProjects(old_project);
+        if (!old_project.isEmpty()) { updateRecentProjects(old_project); }
         updateRecentProjects(project_.project_file());
         log(tr("Project copy created: %1").arg(project_.project_file()));
         shell_.show_message(tr("Project saved as an independent copy"), 4000);
@@ -247,16 +320,16 @@ void ProjectModule::newProject() {
 }
 
 void ProjectModule::newProjectFromTemplate(const QString& template_task) {
-    if (!confirmProjectTransition()) return;
+    if (!confirmProjectTransition()) { return; }
     NewProjectDialog dialog(&shell_);
-    if (dialog.exec() != QDialog::Accepted) return;
+    if (dialog.exec() != QDialog::Accepted) { return; }
     const QString name = dialog.projectName();
     const QString location = dialog.projectLocation();
     const QString desc = dialog.projectDescription();
     before_switch();
     try {
         project_.new_project(name);
-        if (!desc.isEmpty()) project_.set_project_description(desc);
+        if (!desc.isEmpty()) { project_.set_project_description(desc); }
         if (!template_task.isEmpty()) {
             auto& template_graph = graph();
             const int source_node_id = template_graph.add_node(NodeKind::DatasetInput);
@@ -266,7 +339,9 @@ void ProjectModule::newProjectFromTemplate(const QString& template_task) {
             positions()[node_id] = QPointF(80, -40);
             project_.mark_active_dirty();
         }
-        project_.save_project(location);
+        const QScopedValueRollback<bool> saving(io_busy_, true);
+        run_project_operation(project_, shell_, tr("Saving project…"),
+            [location](ProjectManager& candidate) { candidate.save_project(location); });
         after_switch();
         show_workflow();
         updateRecentProjects(project_.project_file());
@@ -283,13 +358,16 @@ void ProjectModule::newProjectFromTemplate(const QString& template_task) {
 }
 
 void ProjectModule::openProject(const QString& requested_path) {
-    if (!confirmProjectTransition()) return;
+    if (!confirmProjectTransition()) { return; }
     QString path = requested_path;
-    if (path.isEmpty()) path = QFileDialog::getOpenFileName(&shell_, tr("Open project"), {}, tr("DeepLearning Project (project.json)"));
-    if (path.isEmpty()) return;
+    if (path.isEmpty()) { path = QFileDialog::getOpenFileName(&shell_, tr("Open project"), {}, tr("DeepLearning Project (project.json)")); }
+    if (path.isEmpty()) { return; }
+    const QScopedValueRollback<bool> loading(io_busy_, true);
     before_switch();
     try {
-        const auto missing = project_.open_project(path);
+        std::vector<MissingModelAssets> missing;
+        run_project_operation(project_, shell_, tr("Loading project…"),
+            [path, &missing](ProjectManager& candidate) { missing = candidate.open_project(path); });
         if (!missing.empty()) {
             QStringList details;
             for (const auto& issue : missing) {

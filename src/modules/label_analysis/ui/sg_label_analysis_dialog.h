@@ -22,6 +22,7 @@ public:
     void reject() override;
 
 protected:
+    bool event(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:

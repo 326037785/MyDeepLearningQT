@@ -1,8 +1,10 @@
+#include "modules/label_analysis/ui/sg_analysis_help.h"
+#include <QWhatsThis>
+#include <QEvent>
 #include "modules/label_analysis/ui/sg_label_analysis_dialog.h"
 #include "modules/label_analysis/application/sg_analysis_filter.h"
 #include "modules/label_analysis/ui/sg_feature_histogram_plot.h"
 #include "modules/label_analysis/ui/sg_analysis_views.h"
-#include "modules/label_analysis/ui/sg_analysis_help.h"
 #include <QToolButton>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -99,6 +101,7 @@ SgLabelAnalysisDialog::SgLabelAnalysisDialog(const TaskDatasetBinding& binding, 
     root->addWidget(filter_box);
 
     QTabWidget* tabs = new QTabWidget(this);
+    tabs->setObjectName("analysisViews");
     const auto create_table = [](QWidget* page, const QStringList& headers) {
         QTableWidget* table = new QTableWidget(0, headers.size(), page);
         table->setHorizontalHeaderLabels(headers);
@@ -109,11 +112,6 @@ SgLabelAnalysisDialog::SgLabelAnalysisDialog(const TaskDatasetBinding& binding, 
         table->setAlternatingRowColors(true);
         table->verticalHeader()->hide();
         return table;
-    };
-    const auto add_help = [this](QHBoxLayout* row, int view) {
-        QPushButton* help = new QPushButton(tr("? Help"), this);
-        row->addWidget(help);
-        connect(help, &QPushButton::clicked, this, [this, view] { show_sg_analysis_help(this, view); });
     };
     const auto add_fold = [](QVBoxLayout* layout, const QString& title, QWidget* body) {
         QToolButton* toggle = new QToolButton(body->parentWidget());
@@ -183,7 +181,6 @@ SgLabelAnalysisDialog::SgLabelAnalysisDialog(const TaskDatasetBinding& binding, 
     outlier_options->addWidget(new QLabel(tr("Review group"), outlier_page));
     outlier_group_ = new QComboBox(outlier_page);
     outlier_options->addWidget(outlier_group_, 1);
-    add_help(outlier_options, 0);
     outlier_layout->addLayout(outlier_options);
     add_feature(outlier_layout, tr("Inspect by"), outlier_feature_, 0);
     QWidget* outlier_advanced = new QWidget(outlier_page);
@@ -216,7 +213,6 @@ SgLabelAnalysisDialog::SgLabelAnalysisDialog(const TaskDatasetBinding& binding, 
     distribution_options->addWidget(new QLabel(tr("Compare class"), distribution_page));
     distribution_class_ = new QComboBox(distribution_page);
     distribution_options->addWidget(distribution_class_, 1);
-    add_help(distribution_options, 1);
     distribution_layout->addLayout(distribution_options);
     add_feature(distribution_layout, tr("Compare by"), distribution_feature_, 0);
     QWidget* distribution_advanced = new QWidget(distribution_page);
@@ -252,7 +248,6 @@ SgLabelAnalysisDialog::SgLabelAnalysisDialog(const TaskDatasetBinding& binding, 
     QVBoxLayout* class_layout = new QVBoxLayout(class_page);
     QHBoxLayout* class_options = new QHBoxLayout();
     class_options->addWidget(new QLabel(tr("Two-feature view · click a point to inspect its image"), class_page), 1);
-    add_help(class_options, 2);
     class_layout->addLayout(class_options);
     add_feature(class_layout, tr("X axis"), scatter_x_, 0);
     add_feature(class_layout, tr("Y axis"), scatter_y_, 5);
@@ -771,6 +766,16 @@ void SgLabelAnalysisDialog::update_scatter() {
             .arg(qulonglong(points.size())).arg(qulonglong(valid)).arg(qulonglong(outcome_.regions.size())) +
         (stride > 1 ? tr(" Display subsampled evenly in extraction order.") : QString()));
     scatter_plot_->set_points(std::move(points), scatter_x_->currentText(), scatter_y_->currentText());
+}
+
+bool SgLabelAnalysisDialog::event(QEvent* event) {
+    if (event->type() == QEvent::EnterWhatsThisMode) {
+        QWhatsThis::leaveWhatsThisMode();
+        QTabWidget* tabs = findChild<QTabWidget*>("analysisViews");
+        show_sg_analysis_help(this, tabs ? tabs->currentIndex() : 0);
+        return true;
+    }
+    return QDialog::event(event);
 }
 
 void SgLabelAnalysisDialog::reject() {

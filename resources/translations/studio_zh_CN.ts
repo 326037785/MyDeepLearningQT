@@ -326,6 +326,9 @@
   </context>
   <context>
     <name>studio::ProjectModule</name>
+    <message><source>Close DeepLearning Studio?</source><translation>确定关闭 DeepLearning Studio 吗？</translation></message>
+    <message><source>Saving project…</source><translation>正在保存项目…</translation></message>
+    <message><source>Loading project…</source><translation>正在加载项目…</translation></message>
     <message>
       <location filename="../../src/modules/project/ui/project_module.cpp" line="45" />
       <source>Home</source>
