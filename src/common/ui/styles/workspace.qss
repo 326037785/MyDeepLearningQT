@@ -41,8 +41,6 @@ QToolBox#taskInspectorSections QScrollArea { background: #FFFFFF; border: 0; }
 QFrame#trainingAdvancedPanel { background: transparent; border: 0; }
 QFrame#trainingAdvancedPanel QLabel { font-size: 10px; color: #667A83; }
 
-QProgressBar#trainingProgress { border: none; background: #E4ECEA; border-radius: 2px; }
-QProgressBar#trainingProgress::chunk { background: #008F78; border-radius: 2px; }
 QPushButton#trainingAugmentationButton { text-align: left; padding-left: 10px; color: #007863; }
 QSplitter#augmentationColumns::handle { background: transparent; }
 QSplitter#augmentationColumns::handle:hover { background: #C8DDD7; }
@@ -79,11 +77,11 @@ QDialog#trainingAugmentationDialog QDialogButtonBox QPushButton { min-width: 64p
 QFrame#embeddedTrainingMonitor { background: #F3F6F8; border: none; }
 QWidget#embeddedLossChart { font-size: 12px; }
 QWidget#trainingSettingsPanel QLabel[configFieldLabel=true], QFrame#trainingAdvancedPanel QLabel { font-size: 12px; color: #506777; }
-QFrame#trainingModelsPanel, QFrame#inferenceModelsPanel { background: #EAF0F2; border: none; }
-QFrame#executionModelCard, QFrame#trainingResourceMonitor, QFrame#inferenceResourceMonitor,
+QFrame#trainingSettingsContainer, QFrame#trainingModelsPanel, QFrame#inferenceModelsPanel { background: #EAF0F2; border: none; }
+QFrame#trainingSettingsCard, QFrame#executionModelCard, QFrame#trainingResourceMonitor, QFrame#inferenceResourceMonitor,
 QFrame#jobQueue { background: white; border: 1px solid #D7E1E5; border-radius: 5px; }
 QToolButton#queueToggle { border: none; background: transparent; color: #253F4A; padding: 4px; }
 QTableWidget#jobTable { border: none; background: white; }
 QTableWidget#jobTable QHeaderView::section { background: #F3F6F8; border: none; padding: 4px; color: #536775; }
-QTableWidget#jobTable QProgressBar { background: #E5ECEF; border: none; border-radius: 2px; }
-QTableWidget#jobTable QProgressBar::chunk { background: #159B81; border-radius: 2px; }
+
+QScrollArea#trainingSettingsScrollArea, QWidget#trainingSettingsViewport { background: transparent; border: none; }

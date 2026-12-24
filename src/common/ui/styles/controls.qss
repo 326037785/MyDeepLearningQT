@@ -34,3 +34,6 @@ QToolButton[iconTool=true]:disabled { background: #EEF2F3; border-color: #DCE4E7
 QSplitter::handle { background: #D9E3E1; }
 QSplitter::handle:hover { background: #70BFAE; }
 QLabel[imagePreview=true] { background: #18292D; color: #C6D5D3; border: 1px solid #31575C; border-radius: 7px; padding: 12px; }
+
+QProgressBar { border: none; background: #E4ECEA; border-radius: 2px; text-align: center; color: #173F46; }
+QProgressBar::chunk { background: #008F78; border-radius: 2px; margin: 0; }
