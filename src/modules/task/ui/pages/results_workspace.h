@@ -68,6 +68,7 @@ private:
     void configure_table(const QString& task);
     void refresh_performance();
     void refresh_table();
+    std::vector<RowData> collect_rows(bool filtered) const;
     void sort_rows();
     void update_empty_state();
     void set_performance_value(const QString& key, const QString& text);

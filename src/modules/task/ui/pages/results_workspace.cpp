@@ -6,11 +6,20 @@
 #include "modules/task/presentation/sample_presentation.h"
 #include "modules/task/ui/pages/task_page_ui.h"
 #include "modules/task/ui/results/result_metrics_view.h"
+#include "modules/task/integration/exchange/results_export.h"
 
 #include <metric/od/od_metric.h>
 
 #include <QAbstractItemView>
 #include <QComboBox>
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QDialogButtonBox>
+#include <QFutureWatcher>
+#include <QJsonArray>
+#include <QMessageBox>
+#include <QProgressDialog>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -61,22 +70,19 @@ QString classification_class_name(
     return QObject::tr("Class %1").arg(label);
 }
 
-QString unique_destination(const QDir& directory, const QString& file_name) {
-    const QFileInfo info(file_name);
-    QString destination = directory.filePath(info.fileName());
-    for (int suffix = 2; QFileInfo::exists(destination); ++suffix) {
-        destination = directory.filePath(
-            info.completeBaseName() + "-" + QString::number(suffix) +
-            (info.suffix().isEmpty() ? QString{} : "." + info.suffix()));
-    }
-    return destination;
-}
-
 QString result_image_path(const ResultReference& reference) {
     return std::visit([](const auto& value) {
         return QString::fromStdString(value.image_path);
     }, reference.result);
 }
+
+class ExportProgressDialog final : public QProgressDialog {
+public:
+    using QProgressDialog::QProgressDialog;
+    void reject() override {}
+protected:
+    void closeEvent(QCloseEvent* event) override { event->ignore(); }
+};
 
 class ResultsCellDelegate final : public QStyledItemDelegate {
 public:
@@ -885,32 +891,13 @@ void ResultsWorkspace::sort_rows() {
     });
 }
 
-void ResultsWorkspace::refresh_table() {
-    if (!table_ || !service_) {
-        if (table_) {
-            table_->setRowCount(0);
-        }
-        return;
+std::vector<ResultsWorkspace::RowData> ResultsWorkspace::collect_rows(bool filtered) const {
+    std::vector<RowData> rows;
+    const InferenceResultSet* result_set = selected_result_set();
+    if (!service_ || !result_set) {
+        return rows;
     }
-    const auto* result_set = selected_result_set();
     const QString task = QString::fromStdString(service_->task().task);
-    if (configured_table_task_ != task) {
-        configure_table(task);
-        configured_table_task_ = task;
-    }
-    QString previous_sample;
-    QString previous_image;
-    const int previous_row = table_->currentRow();
-    if (previous_row >= 0 && previous_row < static_cast<int>(rows_.size())) {
-        previous_sample = rows_[static_cast<size_t>(previous_row)].sample_id;
-        previous_image = rows_[static_cast<size_t>(previous_row)].image_path;
-    }
-    rows_.clear();
-    if (!result_set) {
-        table_->setRowCount(0);
-        state_->clear();
-        return;
-    }
     const auto& binding = service_->binding();
     QHash<QString, const TaskSampleBinding*> samples_by_id;
     QHash<QString, int> sample_indices;
@@ -922,7 +909,7 @@ void ResultsWorkspace::refresh_table() {
     }
     const auto* model = service_->find_model(QString::fromStdString(result_set->model_id));
     const int filter_column = metric_filter_->currentData().toInt();
-    const bool filter_active = filter_column >= 0 && filter_column < columns_.size();
+    const bool filter_active = filtered && filter_column >= 0 && filter_column < columns_.size();
     const bool filter_less_equal = metric_condition_->currentIndex() == 1;
     const double filter_threshold = metric_value_->value();
     int order = 0;
@@ -931,7 +918,7 @@ void ResultsWorkspace::refresh_table() {
         const QString sample_id = QString::fromStdString(reference.source_sample_id);
         const TaskSampleBinding* sample = samples_by_id.value(sample_id, nullptr);
         const int source_index = sample_indices.value(sample_id, -1);
-        if (sample_filter_ && sample_filter_->active()) {
+        if (filtered && sample_filter_ && sample_filter_->active()) {
             if (!sample || !sample_filter_->matches(*sample)) {
                 continue;
             }
@@ -979,7 +966,7 @@ void ResultsWorkspace::refresh_table() {
         auto add_count = [&row](const std::optional<std::size_t>& value) {
             if (value.has_value()) {
                 row.cells.push_back(QString::number(static_cast<qulonglong>(*value)));
-                row.sort_values.push_back(static_cast<double>(*value));
+                row.sort_values.push_back(QVariant::fromValue(static_cast<qulonglong>(*value)));
             } else {
                 row.cells.push_back(QStringLiteral("—"));
                 row.sort_values.push_back(QVariant());
@@ -1085,8 +1072,38 @@ void ResultsWorkspace::refresh_table() {
                 continue;
             }
         }
-        rows_.push_back(std::move(row));
+        rows.push_back(std::move(row));
     }
+    return rows;
+}
+
+void ResultsWorkspace::refresh_table() {
+    if (!table_ || !service_) {
+        if (table_) {
+            table_->setRowCount(0);
+        }
+        return;
+    }
+    const auto* result_set = selected_result_set();
+    const QString task = QString::fromStdString(service_->task().task);
+    if (configured_table_task_ != task) {
+        configure_table(task);
+        configured_table_task_ = task;
+    }
+    QString previous_sample;
+    QString previous_image;
+    const int previous_row = table_->currentRow();
+    if (previous_row >= 0 && previous_row < static_cast<int>(rows_.size())) {
+        previous_sample = rows_[static_cast<size_t>(previous_row)].sample_id;
+        previous_image = rows_[static_cast<size_t>(previous_row)].image_path;
+    }
+    rows_.clear();
+    if (!result_set) {
+        table_->setRowCount(0);
+        state_->clear();
+        return;
+    }
+    rows_ = collect_rows(true);
     refresh_performance();
     sort_rows();
     int selected_row = rows_.empty() ? -1 : 0;
@@ -1195,50 +1212,199 @@ void ResultsWorkspace::refresh() {
 }
 
 void ResultsWorkspace::export_results() {
-    const auto* result_set = selected_result_set();
-    if (!result_set) {
+    const InferenceResultSet* current = selected_result_set();
+    if (!service_ || !current) {
         return;
     }
-    const QString selected = QFileDialog::getExistingDirectory(
-        this, tr("Export selected result"));
-    if (selected.isEmpty()) {
+    // Capture one branch and its visible order before opening a nested event loop.
+    const InferenceResultSet source = *current;
+    const std::vector<RowData> filtered_rows = rows_;
+    const std::vector<RowData> all_rows = collect_rows(false);
+    ResultsExportRequest request;
+    request.task = QString::fromStdString(service_->task().task);
+    request.model_id = QString::fromStdString(source.model_id);
+    request.weight_id = QString::fromStdString(source.weight_id);
+    request.weight_format = QString::fromStdString(source.weight_format);
+    const jocelin::model::ModelEntry* model = service_->find_model(request.model_id);
+    if (model) {
+        request.model_name = QString::fromStdString(model->name);
+        request.classes = model->classes;
+    }
+    for (const Column& column : columns_) {
+        request.columns.append(column.key);
+    }
+    const SampleFilterState& filters = filter_state ? *filter_state : local_filter_state_;
+    const auto json_set = [](const QSet<QString>& set) {
+        QStringList values = set.values();
+        values.sort();
+        return QJsonArray::fromStringList(values);
+    };
+    request.filters = {{"splits", json_set(filters.splits)}, {"classes", json_set(filters.classes)}};
+    const int metric_column = metric_filter_->currentData().toInt();
+    if (metric_column >= 0 && metric_column < columns_.size()) {
+        request.filters.insert("metric", columns_[metric_column].key);
+        request.filters.insert("condition", metric_condition_->currentIndex() == 1 ? "<=" : ">=");
+        request.filters.insert("threshold", metric_value_->value());
+    }
+    // Compute both selectable scopes against this snapshot using the same Core accumulators.
+    const auto scope_metrics = [this, &source](const std::vector<RowData>& rows) {
+        std::vector<const ResultReference*> references;
+        references.reserve(rows.size());
+        for (const RowData& row : rows) {
+            references.push_back(&source.samples.at(row.result_index));
+        }
+        return service_->metrics(source, references);
+    };
+    const jocelin::inference::InferenceMetric filtered_metrics = scope_metrics(filtered_rows);
+    const jocelin::inference::InferenceMetric all_metrics = scope_metrics(all_rows);
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Export Results"));
+    dialog.setMinimumWidth(470);
+    QVBoxLayout* layout = new QVBoxLayout(&dialog);
+    QLabel* context = new QLabel(tr("%1 · %2 · %3").arg(request.task.toUpper(),
+        request.model_name.isEmpty() ? request.model_id : request.model_name, request.weight_id), &dialog);
+    context->setWordWrap(true);
+    layout->addWidget(context);
+    QComboBox* scope = new QComboBox(&dialog);
+    scope->setObjectName("resultsExportScope");
+    scope->addItem(tr("Current filtered results (%1 images)").arg(static_cast<qulonglong>(filtered_rows.size())));
+    scope->addItem(tr("All results for this Model/Weight (%1 images)").arg(static_cast<qulonglong>(all_rows.size())));
+    layout->addWidget(scope);
+    QLabel* explanation = new QLabel(tr("CSV, metrics and prediction files use the same image set. "
+        "Summary metrics are recomputed for this set, independently of the Performance Scope selector."), &dialog);
+    explanation->setWordWrap(true);
+    layout->addWidget(explanation);
+    QCheckBox* results = new QCheckBox(tr("Results table (CSV)"), &dialog);
+    results->setObjectName("resultsExportTable");
+    results->setChecked(true);
+    layout->addWidget(results);
+    QCheckBox* performance = new QCheckBox(tr("Summary metrics (CSV)"), &dialog);
+    performance->setObjectName("resultsExportPerformance");
+    performance->setChecked(true);
+    layout->addWidget(performance);
+    QCheckBox* predictions = new QCheckBox(request.task == "od" ? tr("Detection boxes (CSV)") : tr("Prediction masks"), &dialog);
+    predictions->setObjectName("resultsExportPredictions");
+    predictions->setVisible(request.task != "cls");
+    layout->addWidget(predictions);
+    QCheckBox* visualizations = new QCheckBox(request.task == "cls" ? tr("Existing heatmaps") : tr("Existing visualizations"), &dialog);
+    visualizations->setObjectName("resultsExportVisualizations");
+    visualizations->setVisible(request.task != "od");
+    layout->addWidget(visualizations);
+    QLabel* availability = new QLabel(&dialog);
+    availability->setWordWrap(true);
+    layout->addWidget(availability);
+    QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Save)->setText(tr("Export"));
+    layout->addWidget(buttons);
+    const auto update_options = [&] {
+        const std::vector<RowData>& rows = scope->currentIndex() == 0 ? filtered_rows : all_rows;
+        size_t masks = 0;
+        size_t visuals = 0;
+        for (const RowData& row : rows) {
+            std::visit([&](const auto& value) {
+                using Result = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
+                    masks += QFileInfo(QString::fromStdString(value.mask_path)).isFile();
+                    visuals += QFileInfo(QString::fromStdString(value.visualization_path)).isFile();
+                } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
+                    visuals += QFileInfo(QString::fromStdString(value.heatmap_path)).isFile();
+                }
+            }, source.samples.at(row.result_index).result);
+        }
+        const qulonglong count = static_cast<qulonglong>(rows.size());
+        QString text;
+        if (request.task == "sg") {
+            text = tr("Available masks: %1/%2; visualizations: %3/%2.")
+                .arg(static_cast<qulonglong>(masks)).arg(count).arg(static_cast<qulonglong>(visuals));
+        } else if (request.task == "cls") {
+            text = tr("Available heatmaps: %1/%2.").arg(static_cast<qulonglong>(visuals)).arg(count);
+        }
+        const bool missing = (predictions->isChecked() && request.task == "sg" && masks != rows.size()) ||
+            (visualizations->isChecked() && visuals != rows.size());
+        if (missing) {
+            text += '\n' + tr("Some requested files are missing. Change the filter or uncheck that content to export.");
+        }
+        availability->setText(text);
+        buttons->button(QDialogButtonBox::Save)->setEnabled(!rows.empty() && !missing &&
+            (results->isChecked() || performance->isChecked() || predictions->isChecked() || visualizations->isChecked()));
+    };
+    connect(scope, qOverload<int>(&QComboBox::currentIndexChanged), &dialog, update_options);
+    for (QCheckBox* option : {results, performance, predictions, visualizations}) {
+        connect(option, &QCheckBox::toggled, &dialog, update_options);
+    }
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    update_options();
+    if (dialog.exec() != QDialog::Accepted) {
         return;
     }
-    const QDir destination(selected);
-    std::set<QString> sources;
-    const QString manifest =
-        QDir(QString::fromStdString(result_set->result_directory)).filePath("result.json");
-    if (QFileInfo(manifest).isFile()) {
-        sources.insert(manifest);
+    const QString directory = QFileDialog::getExistingDirectory(this, tr("Choose export parent folder"));
+    if (directory.isEmpty()) {
+        return;
     }
-    for (const auto& result : result_set->samples) {
-        std::visit([&](const auto& task_result) {
-            std::vector<std::string> paths;
-            using Result = std::decay_t<decltype(task_result)>;
-            if constexpr (!std::is_same_v<Result, jocelin::result::od::OdResult>) {
-                paths.push_back(task_result.metadata_path);
+    const bool filtered = scope->currentIndex() == 0;
+    request.scope = filtered ? "current_filtered_results" : "all_results_for_model_weight";
+    request.metrics = filtered ? filtered_metrics : all_metrics;
+    if (!filtered) {
+        request.filters = {};
+    }
+    request.results = results->isChecked();
+    request.performance = performance->isChecked();
+    request.predictions = predictions->isChecked();
+    request.visualizations = visualizations->isChecked();
+    const std::vector<RowData>& rows = filtered ? filtered_rows : all_rows;
+    request.rows.reserve(rows.size());
+    for (const RowData& row : rows) {
+        ResultsExportRow exported;
+        exported.image_id = QString("image_%1").arg(static_cast<qulonglong>(row.result_index + 1), 6, 10, QLatin1Char('0'));
+        exported.values = row.sort_values;
+        exported.reference = source.samples.at(row.result_index);
+        for (int index = 0; index < request.columns.size(); ++index) {
+            if (request.columns[index] == "split") {
+                exported.values[index] = row.split;
             }
-            if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
-                paths.push_back(task_result.mask_path);
-                paths.push_back(task_result.visualization_path);
-            } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
-                paths.push_back(task_result.heatmap_path);
-            }
-            for (const auto& source : paths) {
-                const QString path = QString::fromStdString(source);
-                if (QFileInfo(path).isFile()) {
-                    sources.insert(path);
+            if (request.columns[index] == "target") {
+                const auto* classification = std::get_if<jocelin::result::cls::ClsResult>(&exported.reference.result);
+                if (classification && !classification->target_class) {
+                    exported.values[index] = QVariant{};
                 }
             }
-        }, result.result);
+        }
+        request.rows.push_back(std::move(exported));
     }
-    int copied = 0;
-    for (const auto& path : sources) {
-        copied += QFile::copy(path, unique_destination(destination, path)) ? 1 : 0;
+    ExportProgressDialog progress(tr("Exporting results…"), QString{}, 0, 0, this);
+    progress.setWindowTitle(tr("Export Results"));
+    progress.setWindowModality(Qt::ApplicationModal);
+    progress.setWindowFlags(Qt::Dialog | Qt::CustomizeWindowHint | Qt::WindowTitleHint);
+    progress.setCancelButton(nullptr);
+    progress.setMinimumDuration(0);
+    progress.setMinimumWidth(360);
+    progress.setAutoClose(false);
+    QFutureWatcher<QPair<QString, QString>> watcher;
+    connect(&watcher, &QFutureWatcher<QPair<QString, QString>>::finished, &progress, &QDialog::accept);
+    watcher.setFuture(QtConcurrent::run([request = std::move(request), directory]() -> QPair<QString, QString> {
+        try {
+            return {export_results_package(request, directory), {}};
+        } catch (const std::exception& error) {
+            return {{}, QString::fromUtf8(error.what())};
+        } catch (...) {
+            return {{}, QStringLiteral("Unexpected result export failure.")};
+        }
+    }));
+    progress.exec();
+    watcher.waitForFinished();
+    const QPair<QString, QString> outcome = watcher.result();
+    if (!outcome.second.isEmpty()) {
+        QMessageBox::critical(this, tr("Export failed"), outcome.second);
+        return;
     }
+    const QString message = tr("Exported %1 image result(s) to %2.")
+        .arg(static_cast<qulonglong>(rows.size())).arg(outcome.first);
     if (state_) {
-        state_->setText(tr("Exported %1 file(s) to %2.").arg(copied).arg(selected));
+        state_->setText(message);
     }
+    QMessageBox::information(this, tr("Export complete"), message);
 }
 
 } // namespace studio
