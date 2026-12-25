@@ -21,3 +21,13 @@
 DeepLearningQT gives each TaskNode its own Core ModelList, Annotation and Inference. Result selection uses the owning Workflow/Node and model_id + weight_id. Dataset connection and cleanup rules are defined in [Studio's lifecycle regulations](../MyDeepLearningQT/docs/model-lifecycle-regulations.md).
 
 Read [.ai-bridge/project-context.md](.ai-bridge/project-context.md) for the contract map and [.ai-bridge/decisions.md](.ai-bridge/decisions.md) for stable ownership rules. These files describe the current system.
+
+## UI design system
+
+- Before adding or changing UI, read [docs/ui-design-system.md](docs/ui-design-system.md) and the owning styles/components. Training, Results and Log are the accepted visual references; preserve their existing appearance, layouts and business interactions unless explicitly authorized to change them.
+- Prefer Qt native controls with existing QSS and dynamic properties, then existing composite components. Use ThemeTokens, UiMetrics and IconProvider where applicable. Do not introduce arbitrary colors, fonts, control sizes or local QSS; document a genuine gap and obtain owner confirmation before adding a new visual rule. Existing accepted page-specific variants are not authorization for unrelated cleanup.
+- Use icon-only controls for actions that the existing icons express clearly, with tooltip and accessibleName. Do not duplicate icon meaning with redundant text. Retain text when needed to distinguish business intent or confirmation choices.
+- Keep global theme, reusable UI and business-page responsibilities separate. Do not wrap every basic control or move domain-aware components into common/ui merely to catalogue them. Extract composites only for demonstrated reuse.
+- The minimal Component Gallery is available only with the explicit `--component-gallery` startup argument; normal startup must not expose it or persist its activation. Keep gallery data in memory and do not connect sample actions to Project, training, inference or file-writing operations. Remaining design-system candidates are plans, not implemented APIs or blanket authorization for refactoring.
+
+- Selection/input styles and the teal RangeSlider are now production defaults after owner-authorized rollout. Reuse `selection.qss`, `input.qss`, `compact=true` and the theme-installed combo behavior; do not restore Gallery-only style copies. Keep remaining UI refinements and unverified display scenarios in `docs/ui-design-system.md` section 9; rollout approval is not comprehensive visual acceptance.

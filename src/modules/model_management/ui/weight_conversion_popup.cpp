@@ -23,8 +23,7 @@ QWidget#weightConversionDevices { background: transparent; }
 QPushButton[conversionChoice=true] { min-width: 70px; padding: 7px 10px; text-align: center; }
 QPushButton[conversionChoice=true]:checked { background: #DDF5EE; border-color: #0EA67A; color: #087A5C; font-weight: 700; }
 QPushButton[conversionChoice=true][conversionUnavailable=true] { color: #92A19F; }
-QPushButton[primary=true] { background: #0EA67A; color: white; border-color: #0A8E69; text-align: center; }
-QPushButton[primary=true]:disabled { background: #F4F7F8; color: #8A9B99; border-color: #DCE4E7; }
+QPushButton[primary=true] { text-align: center; }
 )QSS"));
     QVBoxLayout* root = new QVBoxLayout(this);
     root->setContentsMargins(14, 14, 14, 14);

@@ -6,5 +6,11 @@
     <file>styles/workspace.qss</file>
     <file>styles/annotation.qss</file>
     <file>styles/results.qss</file>
+    <file>styles/selection.qss</file>
+    <file>styles/input.qss</file>
+    <file alias="controls/check.svg">../../../resources/icons/control-check.svg</file>
+    <file alias="controls/mixed.svg">../../../resources/icons/control-mixed.svg</file>
+    <file alias="controls/radio-dot.svg">../../../resources/icons/control-radio-dot.svg</file>
+    <file alias="controls/chevron-disabled.svg">../../../resources/icons/control-chevron-disabled.svg</file>
   </qresource>
 </RCC>

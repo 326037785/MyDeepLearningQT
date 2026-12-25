@@ -395,6 +395,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     };
     const int inspector_control_height = UiMetrics::for_widget(this).control_height;
     const auto compact_control = [inspector_control_height](QWidget* control) {
+        control->setProperty("compact", true);
         control->setMinimumHeight(inspector_control_height);
         control->setMaximumHeight(inspector_control_height);
     };

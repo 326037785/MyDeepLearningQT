@@ -14,7 +14,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDockWidget>
-#include <QFontDatabase>
+#include <QFont>
 #include <QIcon>
 #include <QLabel>
 #include <QMenu>
@@ -28,30 +28,8 @@
 #include <QToolBar>
 
 namespace studio {
-namespace {
-
-QFont studio_ui_font() {
-    const QStringList installed = QFontDatabase().families();
-    const bool chinese = ui_language() == "zh_CN";
-    const QStringList preferred_fonts = chinese
-        ? QStringList{"Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "Noto Sans"}
-        : QStringList{"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Noto Sans"};
-    for (const QString& preferred : preferred_fonts) {
-        if (!installed.contains(preferred, Qt::CaseInsensitive)) continue;
-        QFont font(preferred);
-        font.setPointSizeF(8.5);
-        font.setStyleStrategy(QFont::PreferAntialias);
-        return font;
-    }
-    QFont font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
-    font.setPointSizeF(8.5);
-    return font;
-}
-
-} // namespace
-
 MainWindow::MainWindow() {
-    QApplication::setFont(studio_ui_font());
+    QApplication::setFont(studio_ui_font(ui_language()));
     apply_ui_theme(*qApp);
     setFont(QApplication::font());
     setWindowIcon(QIcon(":/studio/studio.ico"));

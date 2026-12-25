@@ -158,6 +158,7 @@ function(studio_copy_runtime target)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${Qt5_DIR}/../../../plugins/imageformats/qico.dll"
             "${Qt5_DIR}/../../../plugins/imageformats/qjpeg.dll"
+            "${Qt5_DIR}/../../../plugins/imageformats/qsvg.dll"
             "${Qt5_DIR}/../../../plugins/imageformats/qtiff.dll"
             "${Qt5_DIR}/../../../plugins/imageformats/qwebp.dll"
             $<TARGET_FILE_DIR:${target}>/imageformats

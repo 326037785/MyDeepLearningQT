@@ -1,0 +1,70 @@
+QComboBox {
+    background: #FFFFFF;
+    color: #172B32;
+    border: 1px solid #C8D6DA;
+    border-radius: 4px;
+    padding: 5px 8px;
+    padding-right: 32px;
+}
+QComboBox[compact=true] { padding-top: 2px; padding-bottom: 2px; }
+QComboBox:enabled:hover { border-color: #70BFAE; }
+QComboBox:focus { border-color: #008F78; }
+QComboBox:on { border-color: #008F78; background: #F4F7F8; }
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 28px;
+    border: none;
+    border-left: 1px solid #DCE4E7;
+}
+QComboBox::down-arrow { image: url(:/studio/icons/down.svg); width: 14px; height: 14px; }
+QComboBox:disabled { background: #F4F7F8; border-color: #DCE4E7; color: #667A83; }
+QComboBox::down-arrow:disabled { image: url(:/studio/controls/chevron-disabled.svg); }
+
+QAbstractItemView[studioComboPopup=true] {
+    background: #FFFFFF;
+    color: #172B32;
+    border: 1px solid #C8D6DA;
+    border-radius: 4px;
+    padding: 4px;
+    selection-background-color: #DDF5EE;
+    selection-color: #123C35;
+    outline: none;
+}
+QAbstractItemView[studioComboPopup=true]::item { padding: 5px 8px; border: 1px solid transparent; border-radius: 3px; }
+QAbstractItemView[studioComboPopup=true]::item:hover { background: #EEF8F5; color: #172B32; }
+QAbstractItemView[studioComboPopup=true]::item:selected { background: #DDF5EE; color: #123C35; border-color: #70BFAE; }
+QAbstractItemView[studioComboPopup=true]::item:disabled { background: #F4F7F8; color: #667A83; }
+
+QCheckBox, QRadioButton {
+    color: #172B32;
+    spacing: 8px;
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+}
+QCheckBox:enabled:hover, QRadioButton:enabled:hover { background: #EEF8F5; }
+QCheckBox:focus, QRadioButton:focus { border-color: #008F78; }
+QCheckBox:disabled, QRadioButton:disabled { color: #667A83; }
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 16px;
+    height: 16px;
+    background: #FFFFFF;
+    border: 1px solid #667A83;
+}
+QCheckBox::indicator { border-radius: 3px; }
+QRadioButton::indicator { border-radius: 9px; }
+QCheckBox::indicator:checked,
+QCheckBox::indicator:indeterminate,
+QRadioButton::indicator:checked { background: #DDF5EE; border-color: #0A8E69; }
+QCheckBox::indicator:checked { image: url(:/studio/controls/check.svg); }
+QCheckBox::indicator:indeterminate { image: url(:/studio/controls/mixed.svg); }
+QRadioButton::indicator:checked { image: url(:/studio/controls/radio-dot.svg); }
+QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: #008F78; }
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { background: #E8EEF0; border-color: #C8D6DA; }
+
+QComboBox { min-height: 18px; }
+QComboBox[compact=true], QAbstractItemView QComboBox { min-height: 0; padding-top: 2px; padding-bottom: 2px; }
+
+QCheckBox, QRadioButton { min-height: 20px; }
+QCheckBox[compact=true], QRadioButton[compact=true], QAbstractItemView QCheckBox, QAbstractItemView QRadioButton { min-height: 0; padding: 2px 4px; }

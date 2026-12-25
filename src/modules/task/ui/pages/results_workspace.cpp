@@ -139,6 +139,8 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
         QWidget#resultsWorkspace QPushButton, QWidget#resultsWorkspace QToolButton {
             font-size: 14px; padding: 5px 10px; border-radius: 5px;
         }
+        QWidget#resultsWorkspace QComboBox { padding-right: 32px; }
+        QWidget#resultsWorkspace QDoubleSpinBox { padding-right: 34px; }
         QWidget#resultsWorkspace QToolButton { background: white; border: 1px solid #C8D6DA; }
         QWidget#resultsWorkspace QToolButton:hover { border-color: #70BFAE; }
         QWidget#resultsWorkspace QPushButton#resultsMetricToggle:checked {

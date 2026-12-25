@@ -26,8 +26,8 @@ QPushButton#trainingAdvancedToggle[disclosureRow=true] { background: transparent
 QPushButton#trainingAdvancedToggle[disclosureRow=true]:hover { background: #F4F7F8; }
 QPushButton#trainingAdvancedToggle[disclosureRow=true]:checked { background: #F8FAFA; color: #173F46; }
 QCheckBox#trainingUseGpu { color: #31575C; spacing: 6px; }
-QCheckBox#trainingUseGpu::indicator { width: 28px; height: 14px; border: 1px solid #AABDB9; border-radius: 7px; background: #E7ECEB; }
-QCheckBox#trainingUseGpu::indicator:checked { border-color: #0A8E69; background: #0EA67A; }
+QCheckBox#trainingUseGpu::indicator { image: none; width: 28px; height: 14px; border: 1px solid #AABDB9; border-radius: 7px; background: #E7ECEB; }
+QCheckBox#trainingUseGpu::indicator:checked { image: none; border-color: #0A8E69; background: #0EA67A; }
 QLabel[metricValue=true] { font-size: 17px; font-weight: 700; color: #173F46; }
 QLabel[runtimeMetric=true] { color: #31575C; font-weight: 600; padding-right: 10px; }
 QFrame[sectionDivider=true] { color: #DCE4E7; background: #DCE4E7; max-height: 1px; }
@@ -67,7 +67,7 @@ QLabel#augmentationPreviewTitle { color: #31575C; font-weight: 600; }
 QDialog#trainingAugmentationDialog QSlider::groove:horizontal { background: #DCE5E6; height: 4px; border-radius: 2px; }
 QDialog#trainingAugmentationDialog QSlider::sub-page:horizontal { background: #008F78; border-radius: 2px; }
 QDialog#trainingAugmentationDialog QSlider::handle:horizontal { background: white; border: 2px solid #008F78; width: 10px; margin: -5px 0; border-radius: 7px; }
-QDialog#trainingAugmentationDialog QDoubleSpinBox { min-width: 52px; padding: 4px 6px; }
+QDialog#trainingAugmentationDialog QDoubleSpinBox { min-width: 52px; padding: 4px 34px 4px 6px; }
 
 QWidget#trainingModelsPanel QLabel[eyebrow=true], QWidget#inferenceModelsPanel QLabel[eyebrow=true] { color: #3B5561; letter-spacing: 0; font-size: 12px; }
 QWidget#trainingResourceMonitor QLabel, QWidget#inferenceResourceMonitor QLabel { padding: 2px 0; color: #425765; }

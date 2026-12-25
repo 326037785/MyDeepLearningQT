@@ -1,0 +1,44 @@
+QLineEdit, QAbstractSpinBox {
+    color: #172B32; background: #FFFFFF; border: 1px solid #C8D6DA;
+    border-radius: 4px; padding: 5px 8px;
+    selection-background-color: #DDF5EE; selection-color: #123C35;
+}
+QLineEdit[compact=true],
+QAbstractSpinBox[compact=true] { padding-top: 2px; padding-bottom: 2px; }
+QLineEdit:enabled:hover,
+QAbstractSpinBox:enabled:hover { border-color: #70BFAE; }
+QLineEdit[readOnly=true],
+QAbstractSpinBox[readOnly=true] { background: #F4F7F8; color: #425765; }
+QLineEdit:focus,
+QAbstractSpinBox:focus { border-color: #008F78; }
+QLineEdit:disabled,
+QAbstractSpinBox:disabled { background: #E8EEF0; color: #667A83; border-color: #DCE4E7; }
+QAbstractSpinBox { padding-right: 34px; }
+QAbstractSpinBox[studioNoSpinButtons=true] { padding-right: 8px; }
+QAbstractSpinBox::up-button {
+    subcontrol-origin: border; subcontrol-position: top right; width: 28px;
+    border-left: 1px solid #C8D6DA; border-top-right-radius: 4px; background: #F4F7F8;
+}
+QAbstractSpinBox::down-button {
+    subcontrol-origin: border; subcontrol-position: bottom right; width: 28px;
+    border-left: 1px solid #C8D6DA; border-bottom-right-radius: 4px; background: #F4F7F8;
+}
+QAbstractSpinBox::up-button:enabled:hover,
+QAbstractSpinBox::down-button:enabled:hover { background: #DDF5EE; }
+QAbstractSpinBox::up-button:pressed,
+QAbstractSpinBox::down-button:pressed { background: #BFE8DC; }
+QAbstractSpinBox::up-arrow { image: url(:/studio/icons/up.svg); width: 14px; height: 14px; }
+QAbstractSpinBox::down-arrow { image: url(:/studio/icons/down.svg); width: 14px; height: 14px; }
+QAbstractSpinBox::up-button:disabled,
+QAbstractSpinBox::down-button:disabled { background: #E8EEF0; }
+QPushButton[primary=true] { padding: 5px 11px; }
+QPushButton[primary=true]:focus { border: 2px solid #173F46; padding: 4px 10px; }
+QPushButton[primary=true]:enabled:hover { background: #0A8E69; }
+QPushButton[primary=true]:disabled {
+    background: #E8EEF0; color: #667A83; border: 1px solid #C8D6DA;
+}
+
+QLineEdit, QAbstractSpinBox { min-height: 20px; }
+QLineEdit[compact=true], QAbstractSpinBox[compact=true], QAbstractItemView QLineEdit, QAbstractItemView QAbstractSpinBox { min-height: 0; padding-top: 2px; padding-bottom: 2px; }
+/* Embedded editors must not acquire a second frame or minimum height. */
+QAbstractSpinBox QLineEdit, QComboBox QLineEdit { min-height: 0; border: none; padding: 0; background: transparent; }
