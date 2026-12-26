@@ -191,8 +191,8 @@ public:
         connect(buttons, &QDialogButtonBox::accepted, this,
                 [this, remember_box, &low_threshold, &high_threshold, &keep_outside, &remember] {
             remember = remember_box->isChecked();
-            low_threshold = remember ? low_->value() : 64;
-            high_threshold = remember ? high_->value() : 192;
+            low_threshold = remember ? low_->value() : 128;
+            high_threshold = remember ? high_->value() : 255;
             keep_outside = remember && keep_outside_range();
             accept();
         });
@@ -280,7 +280,13 @@ public:
         connect(iterations_, qOverload<int>(&QSpinBox::valueChanged), this, [this](int) {
             apply_->setEnabled(false);
         });
-        connect(invert_, &QCheckBox::toggled, this, [this](bool) { refresh_preview(); });
+        connect(invert_, &QCheckBox::toggled, this, [this](bool) {
+            if (!foreground_.isNull() && apply_->isEnabled()) {
+                foreground_.invertPixels();
+                preview_->setPixmap(QPixmap::fromImage(foreground_).scaled(
+                    QSize(400, 220), Qt::KeepAspectRatio, Qt::FastTransformation));
+            }
+        });
         connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
         refresh_preview();

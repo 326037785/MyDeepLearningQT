@@ -97,7 +97,7 @@ SG/OD 共用 Classes 面板的列表、按钮、命名、删除确认和错误�
 
 **环形 ROI**　SG 的环形 ROI 在原图坐标中编辑圆心、内半径和外半径，Apply、Apply All、Forward、Cancel、Delete 与矩形共用当前工具栏和样本筛选范围，但不支持 Auto Match。编辑环形时默认打开画布下方的实时预览，可通过 Preview 切换显示。Apply、Forward 和 All 提交后显示已保存的轮廓，Cancel 恢复原轮廓。点击已保存的轮廓时按该轮廓的形状重新进入编辑。预览使用 Core 的 `AnnularTransform` 与 `AnnularMap` 展开当前原图和标注掩码，预览不改动原图坐标中的标注、Mask、标注状态或持久化数据。环形与矩形参数按图像互斥持久化；SG 训练与推理按任务快照展开，环形参数不写入 AiMetaData。
 
-**阈值参数记忆**：双阈值分割的 Keep thresholds and direction 勾选项保存低阈值、高阈值和区间内外选择。同一标注组件在后续 sample 中复用最近一次 Apply 确认的参数。取消弹窗保留已确认参数；取消勾选并 Apply 后，下次使用 64、192 和区间内选择。
+**阈值参数记忆**：双阈值分割的 Keep thresholds and direction 勾选项保存低阈值、高阈值和区间内外选择。同一标注组件在后续 sample 中复用最近一次 Apply 确认的参数。取消弹窗保留已确认参数；取消勾选并 Apply 后，下次使用 128、255 和区间内选择。
 
 **阈值帮助**：弹窗右上角的问号图标通过悬停提示说明像素赋值规则。选中像素使用当前类别，ROI 内其他像素使用背景；Cancel 保留当前 mask。
 

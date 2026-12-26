@@ -1185,6 +1185,8 @@ int main(int argc, char** argv) {
         auto* preview = dialog->findChild<QLabel*>("thresholdPreview");
         if (low && high && buttons && preview) {
             auto* apply = buttons->button(QDialogButtonBox::Ok);
+            const bool initial = low->value() == 128 && high->value() == 255;
+            high->setValue(192);
             low->setValue(220);
             const bool invalid_low = high->value() == 192 && !apply->isEnabled() &&
                                      preview->text().contains("must not exceed");
@@ -1194,7 +1196,7 @@ int main(int argc, char** argv) {
             high->setValue(30);
             const bool invalid_high = low->value() == 220 && !apply->isEnabled();
             low->setValue(30);
-            interval_dialog_checked = invalid_low && recovered && invalid_high &&
+            interval_dialog_checked = initial && invalid_low && recovered && invalid_high &&
                                       high->value() == 30 && apply->isEnabled();
         }
         dialog->reject();
@@ -1234,8 +1236,8 @@ int main(int argc, char** argv) {
                 return;
             }
             const bool defaults = step == 0 || step == 3;
-            settings_checked = low->value() == (defaults ? 64 : 30) &&
-                high->value() == (defaults ? 192 : 160) &&
+            settings_checked = low->value() == (defaults ? 128 : 30) &&
+                high->value() == (defaults ? 255 : 160) &&
                 mode->currentData().toBool() == !defaults && remember->isChecked() == !defaults;
             if (step == 0) {
                 low->setValue(30);

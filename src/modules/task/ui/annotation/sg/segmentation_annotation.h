@@ -220,8 +220,8 @@ private:
     std::vector<jocelin::model::ModelClass> prediction_model_schema_;
     std::vector<AnnotationClass> prediction_task_classes_;
     int current_index_ = -1;
-    int threshold_low_ = 64;
-    int threshold_high_ = 192;
+    int threshold_low_ = 128;
+    int threshold_high_ = 255;
     bool threshold_outside_ = false;
     bool remember_thresholds_ = false;
     SampleBrowser* images_ = nullptr;
