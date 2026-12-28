@@ -7,8 +7,12 @@
 #include <QIcon>
 #include <QFont>
 #include <QTranslator>
+#include <QtGlobal>
 
 int main(int argc, char* argv[]) {
+    // An inherited platform plugin path makes Qt 5 scan every DLL beside Studio twice.
+    qunsetenv("QT_QPA_PLATFORM_PLUGIN_PATH");
+
     QApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
