@@ -145,6 +145,12 @@ void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::
                 if (!samples.targets.empty()) {
                     batch.targets.assign(samples.targets.begin() + start, samples.targets.begin() + end);
                 }
+
+                // Allow Core to decode one image ahead without changing the batch boundary.
+                if (request.config.tool_type == jocelin::config::ToolType::Sg && end < total) {
+                    batch.next_image_path = samples.image_paths[end];
+                }
+
                 QElapsedTimer timer;
                 timer.start();
                 job.infer_to(batch, submit);
