@@ -1124,6 +1124,11 @@ void TrainingWorkspace::commit_model_spec() {
         service_->task().model_scale = model_scale_->currentData().toString().toStdString();
     if (model_index_->currentIndex() >= 0)
         service_->task().model_index = model_index_->currentData().toInt();
+    if (service_->task().task == "ad") {
+        const bool fit = service_->task().model_index != 0;
+        if (fit) { epochs_->setValue(1); }
+        epochs_->setEnabled(!fit);
+    }
     update_model_compatibility();
     if (changed) changed();
 }
@@ -1159,7 +1164,7 @@ void TrainingWorkspace::refresh() {
     image_size_preset_->setCurrentIndex(image_size_preset_->findData(
         task.training.image_width == task.training.image_height ? task.training.image_width : 0));
     batch_size_->setValue(task.training.batch_size);
-    epochs_->setValue(task.training.epochs);
+    epochs_->setValue(task.task == "ad" && task.model_index != 0 ? 1 : task.training.epochs);
     save_interval_->setValue(task.training.save_interval);
     learning_rate_->setValue(task.training.learning_rate);
     workers_->setValue(task.training.workers);
@@ -1241,10 +1246,11 @@ void TrainingWorkspace::set_busy(bool busy) {
     stop_->setVisible(busy);
     const QString status = state_->property("runtimeState").toString();
     stop_->setEnabled(busy && status != "stopping");
-    const bool can_pause = busy && status == "running";
-    const bool can_resume = busy ? status == "paused" : model && !ModelWeightAssets::training_resume_path(*model).isEmpty();
+    const bool fit = model && model->task == jocelin::config::ToolType::Ad && model->model_index != 0;
+    const bool can_pause = !fit && busy && status == "running";
+    const bool can_resume = !fit && (busy ? status == "paused" : model && !ModelWeightAssets::training_resume_path(*model).isEmpty());
     pause_->setEnabled(can_pause);
-    pause_->setVisible(busy && status != "paused");
+    pause_->setVisible(!fit && busy && status != "paused");
     resume_->setVisible(can_resume);
     resume_->setEnabled(can_resume);
     model_index_->setEnabled(!settings_locked && model_index_->count() > 1);
@@ -1265,6 +1271,12 @@ void TrainingWorkspace::set_busy(bool busy) {
             static_cast<QWidget*>(augmentation_button_),
             static_cast<QWidget*>(advanced_panel_)}) {
         widget->setEnabled(!settings_locked);
+    }
+    if (service_ && service_->task().task == "ad") {
+        epochs_->setEnabled(!settings_locked && service_->task().model_index == 0);
+        learning_rate_->setEnabled(false);
+        advanced_panel_->setEnabled(false);
+        augmentation_button_->setEnabled(false);
     }
     update_model_compatibility();
 }

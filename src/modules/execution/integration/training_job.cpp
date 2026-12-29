@@ -140,11 +140,32 @@ TrainingOutcome TrainingJob::run(jocelin::training::TrainingRequest& request, in
                 return false;
             }
         };
+        if (request.config.tool_type == jocelin::config::ToolType::Ad && request.config.model_index != 0) {
+            const auto stop_requested = [this] {
+                const std::lock_guard<std::mutex> lock(command_mutex_);
+                return command_ == Command::Stop;
+            };
+            if (stop_requested()) {
+                outcome.stopped = true;
+                return outcome;
+            }
+            const auto fitted = job.fit();
+            if (stop_requested()) {
+                outcome.stopped = true;
+                return outcome;
+            }
+            outcome.epoch = 1;
+            outcome.total_epochs = 1;
+            outcome.last_model_path = job.save_checkpoint((directory / "last.pt").u8string());
+            post_log("Fit completed on " + std::to_string(fitted.fitted_sample_count) + " OK images");
+            return outcome;
+        }
         const auto save_epoch = [&] {
             if (last_saved_epoch != outcome.epoch && save("last.pt", outcome.last_model_path, last_error)) {
                 last_saved_epoch = outcome.epoch;
             }
-            if ((outcome.best_model_path.empty() || improves(current, best_saved)) &&
+            if (request.config.tool_type != jocelin::config::ToolType::Ad &&
+                (outcome.best_model_path.empty() || improves(current, best_saved)) &&
                 save("best.pt", outcome.best_model_path, best_error)) {
                 best_saved = current;
             }
@@ -197,7 +218,8 @@ TrainingOutcome TrainingJob::run(jocelin::training::TrainingRequest& request, in
                     break;
                 }
             }
-            if (outcome.epoch % request.config.save_interval == 0) {
+            if ((request.config.tool_type == jocelin::config::ToolType::Ad && outcome.epoch == outcome.total_epochs) ||
+                outcome.epoch % request.config.save_interval == 0) {
                 save_epoch();
             }
             const TrainingProgress update{outcome.epoch, outcome.total_epochs, result};

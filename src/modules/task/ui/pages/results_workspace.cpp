@@ -673,7 +673,13 @@ void ResultsWorkspace::configure_table(const QString& task) {
     }
     rebuilding_ = true;
     columns_.clear();
-    if (task == "cls") {
+    if (task == "ad") {
+        columns_ = {
+            {"sample", tr("Sample"), false}, {"split", tr("Split"), false},
+            {"prediction", tr("Prediction"), false}, {"score", tr("Score"), true},
+            {"threshold", tr("Threshold"), true}, {"recommended", tr("Recommended"), true},
+            {"inference_time_ms", tr("Time (ms)"), true}};
+    } else if (task == "cls") {
         columns_ = {
             {QStringLiteral("sample"), tr("Sample"), false},
             {QStringLiteral("split"), tr("Split"), false},
@@ -798,6 +804,8 @@ void ResultsWorkspace::refresh_performance() {
                 return value.target_class.has_value();
             } else if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
                 return value.metrics.available;
+            } else if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
+                return false;
             } else {
                 return value.evaluation.has_value();
             }
@@ -846,7 +854,7 @@ void ResultsWorkspace::refresh_performance() {
             set_performance_value("mean_iou", metric_text(true, sg->mean_iou));
             show_prf({sg->precision, sg->recall, sg->f1});
         }
-    } else {
+    } else if (std::holds_alternative<jocelin::metric::od::OdScopeMetrics>(result)) {
         const auto& od = std::get<jocelin::metric::od::OdScopeMetrics>(result);
         if (!od.available()) {
             return;
@@ -983,7 +991,17 @@ std::vector<ResultsWorkspace::RowData> ResultsWorkspace::collect_rows(bool filte
                 row.sort_values.push_back(QVariant());
             }
         };
-        if (task == "cls") {
+        if (task == "ad") {
+            const auto* value = std::get_if<jocelin::result::ad::AdResult>(&reference.result);
+            if (!value) { continue; }
+            add_text(sample_name);
+            add_text(split_name);
+            add_text(value->ng ? "NG" : "OK");
+            add_number(value->anomaly_score, QString::number(value->anomaly_score, 'g', 6));
+            add_number(value->threshold, QString::number(value->threshold, 'g', 6));
+            add_number(value->recommended_threshold, metric_text(value->recommended_threshold));
+            add_time(reference.inference_time_ms);
+        } else if (task == "cls") {
             const auto* value = std::get_if<jocelin::result::cls::ClsResult>(&reference.result);
             if (!value) {
                 continue;
@@ -1285,7 +1303,8 @@ void ResultsWorkspace::export_results() {
     performance->setObjectName("resultsExportPerformance");
     performance->setChecked(true);
     layout->addWidget(performance);
-    QCheckBox* predictions = new QCheckBox(request.task == "od" ? tr("Detection boxes (CSV)") : tr("Prediction masks"), &dialog);
+    QCheckBox* predictions = new QCheckBox(request.task == "od" ? tr("Detection boxes (CSV)") :
+        request.task == "ad" ? tr("Anomaly maps") : tr("Prediction masks"), &dialog);
     predictions->setObjectName("resultsExportPredictions");
     predictions->setVisible(request.task != "cls");
     layout->addWidget(predictions);
@@ -1309,6 +1328,9 @@ void ResultsWorkspace::export_results() {
                 if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
                     masks += QFileInfo(QString::fromStdString(value.mask_path)).isFile();
                     visuals += QFileInfo(QString::fromStdString(value.visualization_path)).isFile();
+                } else if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
+                    masks += QFileInfo(QString::fromStdString(value.map_path)).isFile();
+                    visuals += QFileInfo(QString::fromStdString(value.heatmap_path)).isFile();
                 } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
                     visuals += QFileInfo(QString::fromStdString(value.heatmap_path)).isFile();
                 }
@@ -1316,13 +1338,16 @@ void ResultsWorkspace::export_results() {
         }
         const qulonglong count = static_cast<qulonglong>(rows.size());
         QString text;
-        if (request.task == "sg") {
+        if (request.task == "ad") {
+            text = tr("Available maps: %1/%2; visualizations: %3/%2.")
+                .arg(static_cast<qulonglong>(masks)).arg(count).arg(static_cast<qulonglong>(visuals));
+        } else if (request.task == "sg") {
             text = tr("Available masks: %1/%2; visualizations: %3/%2.")
                 .arg(static_cast<qulonglong>(masks)).arg(count).arg(static_cast<qulonglong>(visuals));
         } else if (request.task == "cls") {
             text = tr("Available heatmaps: %1/%2.").arg(static_cast<qulonglong>(visuals)).arg(count);
         }
-        const bool missing = (predictions->isChecked() && request.task == "sg" && masks != rows.size()) ||
+        const bool missing = (predictions->isChecked() && (request.task == "sg" || request.task == "ad") && masks != rows.size()) ||
             (visualizations->isChecked() && visuals != rows.size());
         if (missing) {
             text += '\n' + tr("Some requested files are missing. Change the filter or uncheck that content to export.");

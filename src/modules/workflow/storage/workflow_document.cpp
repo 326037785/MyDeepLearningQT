@@ -668,7 +668,16 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime) {
                     data.insert("save_dir", QString::fromStdString(result.save_dir));
                     data.insert("metadata_path", QString::fromStdString(result.metadata_path));
                 }
-                if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
+                if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
+                    data.insert("score", result.anomaly_score);
+                    data.insert("threshold", result.threshold);
+                    data.insert("strategy", int(result.strategy));
+                    data.insert("map_path", QString::fromStdString(result.map_path));
+                    data.insert("heatmap_path", QString::fromStdString(result.heatmap_path));
+                    if (result.recommended_threshold) {
+                        data.insert("recommended_threshold", *result.recommended_threshold);
+                    }
+                } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
                     QJsonArray probabilities;
                     for (double probability : result.probabilities) probabilities.append(probability);
                     data.insert("predicted_class", result.predicted_class);
@@ -761,7 +770,8 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime) {
             }, value.result);
             QJsonObject sample_object{
                 {"source_sample_id", QString::fromStdString(value.source_sample_id)},
-                {"task", std::holds_alternative<jocelin::result::cls::ClsResult>(value.result) ? "cls" :
+                {"task", std::holds_alternative<jocelin::result::ad::AdResult>(value.result) ? "ad" :
+                    std::holds_alternative<jocelin::result::cls::ClsResult>(value.result) ? "cls" :
                     std::holds_alternative<jocelin::result::sg::SgResult>(value.result) ? "sg" : "od"},
                 {"result", payload}};
             if (value.inference_time_ms) {
@@ -859,7 +869,9 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
             if (task.toStdString() != task_name)
                 invalid_document(sample_context, "result task does not match the Task node");
             const auto data = required_object(sample, "result", sample_context);
-            if (task == "cls") {
+            if (task == "ad") {
+                result.result = jocelin::result::ad::AdResult{};
+            } else if (task == "cls") {
                 result.result = jocelin::result::cls::ClsResult{};
             } else if (task == "sg") {
                 result.result = jocelin::result::sg::SgResult{};
@@ -876,7 +888,19 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                     value.save_dir = required_string(data, "save_dir", sample_context).toStdString();
                     value.metadata_path = required_string(data, "metadata_path", sample_context).toStdString();
                 }
-                if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
+                if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
+                    value.anomaly_score = required_number(data, "score", sample_context);
+                    value.threshold = required_number(data, "threshold", sample_context);
+                    value.ng = value.anomaly_score >= value.threshold;
+                    const int strategy = required_integer(data, "strategy", sample_context);
+                    if (strategy < 0 || strategy > 2) { invalid_document(sample_context, "invalid AD score"); }
+                    value.strategy = static_cast<jocelin::config::AdScore>(strategy);
+                    value.map_path = required_string(data, "map_path", sample_context).toStdString();
+                    value.heatmap_path = required_string(data, "heatmap_path", sample_context).toStdString();
+                    if (data.contains("recommended_threshold")) {
+                        value.recommended_threshold = required_number(data, "recommended_threshold", sample_context);
+                    }
+                } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
                     QJsonObject cls_fields = data;
                     cls_fields.remove("target_class");
                     require_exact_fields(cls_fields, {"image_path", "result_name", "save_dir", "metadata_path",
@@ -1202,6 +1226,10 @@ QJsonObject config_to_json(const Node& node, std::vector<std::pair<QString, QByt
             const PatchRepairMode mode = config.patch_repair;
             task_object.insert("patch_repair", mode == PatchRepairMode::Light ? "light" :
                 mode == PatchRepairMode::Medium ? "medium" : "strong");
+        } else if (config.task == "ad") {
+            task_object.insert("ad_filter", QJsonObject{
+                {"threshold", config.inference_config.anomaly_threshold},
+                {"strategy", int(config.inference_config.ad_score)}});
         } else if (config.task == "cls") {
             task_object.insert("cls_filter", QJsonObject{
                 {"cls_confidence_threshold", config.inference_config.cls_confidence_threshold}});
@@ -1273,6 +1301,7 @@ void config_from_json(Node& node, const QJsonObject& object, const QString& node
         QJsonObject task_fields = object;
         task_fields.remove("sg_filter");
         task_fields.remove("patch_repair");
+        task_fields.remove("ad_filter");
         task_fields.remove("cls_filter");
         task_fields.remove("od_filter");
         require_exact_fields(
@@ -1325,6 +1354,13 @@ void config_from_json(Node& node, const QJsonObject& object, const QString& node
                 invalid_document(context, "sg_filter requires an SG Task");
             }
             sg_filter_from_json(required_object(object, "sg_filter", context), config.inference_config);
+        }
+        if (config.task == "ad") {
+            const auto filter = required_object(object, "ad_filter", context);
+            const int strategy = required_integer(filter, "strategy", context);
+            if (strategy < 0 || strategy > 2) { invalid_document(context, "invalid AD strategy"); }
+            config.inference_config.ad_score = static_cast<jocelin::config::AdScore>(strategy);
+            config.inference_config.anomaly_threshold = required_number(filter, "threshold", context);
         }
         if (object.contains("cls_filter")) {
             if (config.task != "cls") {

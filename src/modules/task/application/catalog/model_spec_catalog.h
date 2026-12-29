@@ -12,7 +12,7 @@ struct ModelSpecOption {
     bool has_nms_iou_control = false;
 };
 
-inline constexpr std::array<ModelSpecOption, 9> model_spec_options{{
+inline constexpr std::array<ModelSpecOption, 12> model_spec_options{{
     {"sg", "n", 0},
     {"sg", "s", 0},
     {"sg", "m", 0},
@@ -22,6 +22,9 @@ inline constexpr std::array<ModelSpecOption, 9> model_spec_options{{
     {"cls", "n", 0},
     {"od", "n", 0, true},
     {"od", "n", 1},
+    {"ad", "n", 0},
+    {"ad", "n", 1},
+    {"ad", "n", 2},
 }};
 
 inline const ModelSpecOption* find_model_spec(const std::string& task, const std::string& scale, int index) {

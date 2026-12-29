@@ -110,6 +110,9 @@ void relocate_graph_paths(
                         if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
                             task_result.mask_path = relocated_path(task_result.mask_path, source_root, destination_root);
                             task_result.visualization_path = relocated_path(task_result.visualization_path, source_root, destination_root);
+                        } else if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
+                            task_result.map_path = relocated_path(task_result.map_path, source_root, destination_root);
+                            task_result.heatmap_path = relocated_path(task_result.heatmap_path, source_root, destination_root);
                         } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
                             task_result.heatmap_path = relocated_path(task_result.heatmap_path, source_root, destination_root);
                         }
@@ -158,6 +161,9 @@ WorkflowGraph portable_graph(const WorkflowGraph& source, const QString& root_di
                         if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
                             task_result.mask_path = ProjectStorage::portable_path(task_result.mask_path, root_directory).toStdString();
                             task_result.visualization_path = ProjectStorage::portable_path(task_result.visualization_path, root_directory).toStdString();
+                        } else if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
+                            task_result.map_path = ProjectStorage::portable_path(task_result.map_path, root_directory).toStdString();
+                            task_result.heatmap_path = ProjectStorage::portable_path(task_result.heatmap_path, root_directory).toStdString();
                         } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
                             task_result.heatmap_path = ProjectStorage::portable_path(task_result.heatmap_path, root_directory).toStdString();
                         }
@@ -206,6 +212,9 @@ void resolve_graph_paths(WorkflowGraph& graph, const QString& root_directory) {
                         if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
                             task_result.mask_path = ProjectStorage::runtime_path(QString::fromStdString(task_result.mask_path), root_directory);
                             task_result.visualization_path = ProjectStorage::runtime_path(QString::fromStdString(task_result.visualization_path), root_directory);
+                        } else if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
+                            task_result.map_path = ProjectStorage::runtime_path(QString::fromStdString(task_result.map_path), root_directory);
+                            task_result.heatmap_path = ProjectStorage::runtime_path(QString::fromStdString(task_result.heatmap_path), root_directory);
                         } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
                             task_result.heatmap_path = ProjectStorage::runtime_path(QString::fromStdString(task_result.heatmap_path), root_directory);
                         }
@@ -252,6 +261,9 @@ void validate_inference_results(const WorkflowGraph& graph, const QString& workf
                     }
                     if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
                         inspect(value.mask_path); inspect(value.visualization_path);
+                    } else if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
+                        inspect(value.map_path);
+                        inspect(value.heatmap_path);
                     } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
                         inspect(value.heatmap_path);
                     }
@@ -698,11 +710,14 @@ void ProjectManager::commit_inference_result(int node_id, const QString& model_i
             if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
                 relocate(result.mask_path); relocate(result.visualization_path);
             } else {
+                if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) { relocate(result.map_path); }
                 relocate(result.heatmap_path);
             }
         }
     };
-    if (auto* cls = std::get_if<jocelin::result::cls::ClsInferenceResult>(&report)) {
+    if (auto* ad = std::get_if<jocelin::result::ad::AdInferenceResult>(&report)) {
+        relocate_artifacts(*ad);
+    } else if (auto* cls = std::get_if<jocelin::result::cls::ClsInferenceResult>(&report)) {
         relocate_artifacts(*cls);
     } else if (auto* sg = std::get_if<jocelin::result::sg::SgInferenceResult>(&report)) {
         relocate_artifacts(*sg);
@@ -745,6 +760,10 @@ void ProjectManager::commit_inference_result(int node_id, const QString& model_i
                             }
                         }
                     }
+                } else if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
+                    retain(value.metadata_path);
+                    retain(value.map_path);
+                    retain(value.heatmap_path);
                 } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
                     retain(value.metadata_path);
                     retain(value.heatmap_path);
@@ -841,6 +860,9 @@ size_t ProjectManager::external_reference_count() const {
                             if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
                                 inspect(task_result.mask_path);
                                 inspect(task_result.visualization_path);
+                            } else if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
+                                inspect(task_result.map_path);
+                                inspect(task_result.heatmap_path);
                             } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
                                 inspect(task_result.heatmap_path);
                             }

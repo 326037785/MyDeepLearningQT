@@ -119,7 +119,9 @@ void write_performance(const ResultsExportRequest& request, const QDir& root) {
     for (const ResultsExportRow& row : request.rows) {
         evaluated += std::visit([](const auto& value) {
             using Result = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
+            if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
+                return false;
+            } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
                 return value.target_class.has_value();
             } else if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
                 return value.metrics.available;
@@ -138,7 +140,9 @@ void write_performance(const ResultsExportRequest& request, const QDir& root) {
     add("time_definition", "Per-image batch average recorded at inference; not an individually measured image latency.");
     std::visit([&](const auto& metric) {
         using Metric = std::decay_t<decltype(metric)>;
-        if constexpr (std::is_same_v<Metric, jocelin::metric::cls::ClsScopeMetrics>) {
+        if constexpr (std::is_same_v<Metric, jocelin::result::ad::AdMetrics>) {
+            if (metric.image_auroc) { add("image_auroc", number(metric.image_auroc)); }
+        } else if constexpr (std::is_same_v<Metric, jocelin::metric::cls::ClsScopeMetrics>) {
             add("accuracy", metric.available ? number(metric.accuracy) : QString{});
             add("precision", metric.available ? number(metric.precision) : QString{});
             add("recall", metric.available ? number(metric.recall) : QString{});
@@ -189,6 +193,8 @@ QString export_results_package(const ResultsExportRequest& request, const QStrin
     }
     if (request.predictions && request.task == "sg") {
         headers.append("mask_path");
+    } else if (request.predictions && request.task == "ad") {
+        headers.append("map_path");
     }
     if (request.visualizations) {
         headers.append("visualization_path");
@@ -210,7 +216,10 @@ QString export_results_package(const ResultsExportRequest& request, const QStrin
         QJsonObject image{{"image_id", row.image_id}, {"sample_id", sample_id}, {"image_name", filename}};
         std::visit([&](const auto& value) {
             using Result = std::decay_t<decltype(value)>;
-            QJsonObject parameters{{"confidence_threshold", value.confidence_threshold}};
+            QJsonObject parameters;
+            if constexpr (!std::is_same_v<Result, jocelin::result::ad::AdResult>) {
+                parameters.insert("confidence_threshold", value.confidence_threshold);
+            }
             if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
                 image.insert("image_width", value.image_width);
                 image.insert("image_height", value.image_height);
@@ -240,6 +249,21 @@ QString export_results_package(const ResultsExportRequest& request, const QStrin
                     if (value.heatmap_class) {
                         image.insert("heatmap_class_id", *value.heatmap_class);
                     }
+                }
+            } else if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
+                parameters.insert("threshold", value.threshold);
+                parameters.insert("strategy", int(value.strategy));
+                image.insert("ng", value.ng);
+                image.insert("score", value.anomaly_score);
+                if (request.predictions) {
+                    const QString path = copy_artifact(root, QString::fromStdString(value.map_path), "maps", row.image_id);
+                    values.append(path);
+                    image.insert("map_path", path);
+                }
+                if (request.visualizations) {
+                    const QString path = copy_artifact(root, QString::fromStdString(value.heatmap_path), "visualizations", row.image_id);
+                    values.append(path);
+                    image.insert("visualization_path", path);
                 }
             } else {
                 image.insert("image_width", value.source_size.width);

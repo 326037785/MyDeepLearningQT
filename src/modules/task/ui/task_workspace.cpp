@@ -815,6 +815,9 @@ void TaskWorkspace::refresh_step_availability() {
         if (!button) {
             continue;
         }
+        if (index == static_cast<int>(Step::Annotation)) {
+            button->setVisible(!service_ || service_->task().task != "ad");
+        }
         const bool enabled = index == static_cast<int>(Step::Data) ||
             (index == static_cast<int>(Step::Annotation) && (manage_classes || detection)) ||
             (index == static_cast<int>(Step::Training) && bound) ||

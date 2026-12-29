@@ -64,6 +64,8 @@ PreviewLayers InferencePreviewIndex::lookup(const TaskWorkspaceService& service,
         } else if (const auto* od = std::get_if<jocelin::result::od::OdResult>(&reference.result)) {
             layers.boxes = present_detections(*od, model->classes, classes);
             layers.source_size = QSize(od->source_size.width, od->source_size.height);
+        } else if (const auto* ad = std::get_if<jocelin::result::ad::AdResult>(&reference.result)) {
+            classification(ad->ng ? 1 : 0, QString::fromStdString(ad->heatmap_path));
         } else {
             const auto& cls = std::get<jocelin::result::cls::ClsResult>(reference.result);
             classification(cls.predicted_class, QString::fromStdString(cls.heatmap_path));

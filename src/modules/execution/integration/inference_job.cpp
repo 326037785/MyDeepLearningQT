@@ -96,7 +96,10 @@ void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::
                             const auto& record = batch.samples.back();
                             using Record = std::decay_t<decltype(record)>;
                             preview.image_path = QString::fromStdString(record.image_path);
-                            if constexpr (std::is_same_v<Record, jocelin::result::sg::SgResult>) {
+                            if constexpr (std::is_same_v<Record, jocelin::result::ad::AdResult>) {
+                                preview.heatmap_path = QString::fromStdString(record.heatmap_path);
+                                preview.predicted_class = record.ng ? 1 : 0;
+                            } else if constexpr (std::is_same_v<Record, jocelin::result::sg::SgResult>) {
                                 preview.mask_path = QString::fromStdString(record.mask_path);
                             } else if constexpr (std::is_same_v<Record, jocelin::result::cls::ClsResult>) {
                                 preview.heatmap_path = QString::fromStdString(record.heatmap_path);
@@ -191,7 +194,9 @@ void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::
                 outcome.summary = QObject::tr("Inference completed for %1 image(s).").arg(report.samples.size());
                 for (const auto& record : report.samples) {
                     outcome.summary += "\n" + QString::fromStdString(record.image_path);
-                    if constexpr (std::is_same_v<Report, jocelin::result::od::OdInferenceResult>) {
+                    if constexpr (std::is_same_v<Report, jocelin::result::ad::AdInferenceResult>) {
+                        outcome.summary += tr(" %1 score=%2").arg(record.ng ? "NG" : "OK").arg(record.anomaly_score);
+                    } else if constexpr (std::is_same_v<Report, jocelin::result::od::OdInferenceResult>) {
                         outcome.summary += QObject::tr(" detections=%1").arg(record.detections.size());
                     } else if constexpr (std::is_same_v<Report, jocelin::result::cls::ClsInferenceResult>) {
                         outcome.summary += " -> " + QString::fromStdString(record.result_name)

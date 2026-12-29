@@ -903,9 +903,12 @@ TaskSplitStats TaskWorkspaceService::split_stats() const {
         stats.derived_validation = stats.train == 1
             ? 1 : std::max(1, static_cast<int>(
                 std::lround(stats.train * 0.20)));
-        // Derived validation preserves explicit train assignments. The
-        // selected samples are therefore shared with validation.
-        stats.shared_validation = stats.derived_validation;
+        if (task().task == "ad") {
+            if (stats.train == 1) stats.derived_validation = 0;
+            stats.train -= stats.derived_validation;
+        } else {
+            stats.shared_validation = stats.derived_validation;
+        }
     }
     return stats;
 }
@@ -924,15 +927,19 @@ void TaskWorkspaceService::refresh_quality() {
             if (!QFileInfo(QString::fromStdString(image_path)).isFile() || !reader.canRead())
                 add_issue(sample.quality_issues, "source image is missing or unreadable");
         }
-        if (task().task == "cls")
+        if (task().task == "ad") {
+            sample.class_label = 0;
+            sample.annotation_state = "annotated";
+        } else if (task().task == "cls") {
             refresh_classification_annotation(binding().classes, sample);
+        }
         else if (task().task == "sg")
             refresh_segmentation_annotation(binding().classes, sample);
     }
 }
 
 void TaskWorkspaceService::refresh_supervision(std::map<std::string, const TaskSampleBinding*> samples) {
-    if (task().runtime.results.empty()) {
+    if (task().task == "ad" || task().runtime.results.empty()) {
         return;
     }
     if (samples.empty()) {
@@ -1265,6 +1272,7 @@ void TaskWorkspaceService::set_class_locked(const std::string& class_id, bool lo
 
 std::vector<jocelin::model::ModelClass> TaskWorkspaceService::training_classes() const {
     std::vector<jocelin::model::ModelClass> classes;
+    if (task().task == "ad") { return {{"ok", "OK"}, {"ng", "NG"}}; }
     classes.reserve(binding().classes.size());
     for (const auto& value : binding().classes) {
         classes.push_back({value.id, value.name});
@@ -1274,6 +1282,11 @@ std::vector<jocelin::model::ModelClass> TaskWorkspaceService::training_classes()
 
 const jocelin::model::ModelWeight* TaskWorkspaceService::training_source_weight(
     const jocelin::model::ModelEntry& model) const {
+    if (task().task == "ad" && (task().model_index != 0 || model.model_index != 0 ||
+        model.model_scale != jocelin::config::ModelScale::N || model.task != jocelin::config::ToolType::Ad ||
+        model.creation_mode == jocelin::model::ModelCreationMode::Import || !training_class_space_matches(model))) {
+        return nullptr;
+    }
     using jocelin::model::ModelTrainingStatus;
     const bool eligible = model.training_status == ModelTrainingStatus::Completed ||
         model.training_status == ModelTrainingStatus::Stopped ||
@@ -1449,7 +1462,7 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
             sample.roi_points.push_back({x, y, right, y, right, bottom, x, bottom});
         }
         sample.annotation_state = jocelin::meta::AiMetaData::AnnotationState::Annotated;
-        if (!detection) {
+        if (!detection && config.task != "ad") {
             auto exclusion = training_mask_region(sample_binding.training_mask_path);
             if (!exclusion.empty()) {
                 sample.mask.push_back(std::move(exclusion));
@@ -1460,6 +1473,8 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
             sample.regions = sample_binding.regions;
         } else if (tool_type == jocelin::config::ToolType::Cls) {
             sample.class_label = sample_binding.class_label;
+        } else if (tool_type == jocelin::config::ToolType::Ad) {
+            sample.class_label = 0;
         } else if (detection) {
             sample.bbox_comps = sample_binding.bbox_comps;
         }
@@ -1541,6 +1556,11 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
         for (size_t offset = 0;
              offset < std::min(derived_count, train_indices.size());
              ++offset) {
+            if (config.task == "ad") {
+                if (train_indices.size() < 2) { throw std::runtime_error("AD requires separate OK training and validation images"); }
+                samples.samples[train_indices[offset]].split = jocelin::meta::AiMetaData::Split::Validation;
+                continue;
+            }
             auto validation =
                 samples.samples[train_indices[offset]];
             validation.split = jocelin::meta::AiMetaData::Split::Validation;
@@ -1562,7 +1582,10 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     backend.batch_size = config.training.batch_size;
     backend.bucket_capacity = std::max(1, source_dataset().bucket_capacity);
     backend.num_classes = static_cast<int>(classes.size());
-    backend.num_epochs = config.training.epochs;
+    backend.num_epochs = config.task == "ad" && config.model_index != 0 ? 1 : config.training.epochs;
+    if (config.task == "ad") {
+        backend.ad_score = config.inference_config.ad_score;
+    }
     backend.learning_rate = config.training.learning_rate;
     backend.weight_decay = config.training.weight_decay;
     backend.image_width = config.training.image_width;
@@ -1735,6 +1758,7 @@ InferenceInputs TaskWorkspaceService::build_inference_request(
         jocelin::result::sg::SaveOption::ResultWithHeatmap;
     request.segmentation_result.save_color_mask = true;
     request.classification_result.save_dir = output;
+    if (config.task == "ad") { request.anomaly_output_directory = output; }
     return {std::move(request), {std::move(images), std::move(targets)}};
 }
 
@@ -1763,6 +1787,7 @@ const jocelin::inference::InferenceMetric& TaskWorkspaceService::full_metrics(
 
 jocelin::inference::InferenceMetric TaskWorkspaceService::metrics(
     const InferenceResultSet& results, const std::vector<const ResultReference*>& selected) const {
+    if (task().task == "ad") { return jocelin::result::ad::AdMetrics{}; }
     if (task().task == "cls") {
         const auto* model = find_model(QString::fromStdString(results.model_id));
         if (!model || model->classes.empty() || selected.empty()) {
@@ -1814,7 +1839,8 @@ void TaskWorkspaceService::record_inference_result(
     set.weight_format = jocelin::config::to_string(weight->format);
     set.result_directory = output_directory;
 
-    if ((task().task == "cls" && !std::holds_alternative<jocelin::result::cls::ClsInferenceResult>(report)) ||
+    if ((task().task == "ad" && !std::holds_alternative<jocelin::result::ad::AdInferenceResult>(report)) ||
+        (task().task == "cls" && !std::holds_alternative<jocelin::result::cls::ClsInferenceResult>(report)) ||
         (task().task == "sg" && !std::holds_alternative<jocelin::result::sg::SgInferenceResult>(report)) ||
         (task().task == "od" && !std::holds_alternative<jocelin::result::od::OdInferenceResult>(report))) {
         throw std::runtime_error("inference result task does not match this TaskNode");

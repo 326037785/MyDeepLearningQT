@@ -32,7 +32,11 @@ TaskNodeConfig task_config_for(const std::string& task) {
     config.model_scale = model->scale;
     const bool detection = task == "od";
     config.device = {jocelin::config::DeviceType::Cpu, -1, "cpu"};
-    config.training.batch_size = 4;
+    config.training.batch_size = task == "ad" ? 1 : 4;
+    if (task == "ad") {
+        config.inference_config.anomaly_threshold = 0.5;
+        config.dataset_binding.classes = {{"ok", "OK", "#2EAC68", true, true}, {"ng", "NG", "#D64C39", true, true}};
+    }
     config.training.epochs = 100;
     config.training.learning_rate = 0.001f;
     config.training.weight_decay = 0.0001f;

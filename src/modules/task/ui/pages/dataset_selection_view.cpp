@@ -404,7 +404,7 @@ DatasetSelectionView::DatasetSelectionView(QWidget* parent) : QWidget(parent) {
 
 void DatasetSelectionView::set_service(TaskWorkspaceService* service) {
     service_ = service;
-    annotation_exchange_->setVisible(!service_ || service_->task().task != "od");
+    annotation_exchange_->setVisible(!service_ || (service_->task().task != "od" && service_->task().task != "ad"));
     refresh();
 }
 
