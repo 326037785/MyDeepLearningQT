@@ -12,11 +12,12 @@ struct ModelSpecOption {
     bool has_nms_iou_control = false;
 };
 
-inline constexpr std::array<ModelSpecOption, 12> model_spec_options{{
+inline constexpr std::array<ModelSpecOption, 13> model_spec_options{{
     {"sg", "n", 0},
     {"sg", "s", 0},
     {"sg", "m", 0},
     {"sg", "m", 1},
+    {"sg", "m", 2},
     {"sg", "l", 0},
     {"cls", "s", 0},
     {"cls", "n", 0},
