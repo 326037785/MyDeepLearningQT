@@ -446,8 +446,8 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     image_width_->setObjectName("trainingImageWidth");
     image_height_->setObjectName("trainingImageHeight");
     for (auto* value : {image_width_, image_height_}) {
-        value->setRange(64, 8192);
-        value->setSingleStep(32);
+        value->setRange(1, 8192);
+        value->setSingleStep(1);
         value->setButtonSymbols(QAbstractSpinBox::NoButtons);
         compact_control(value);
     }
@@ -547,7 +547,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     learning_rate_ = new CompactDoubleSpinBox(run_section);
     learning_rate_->setObjectName("trainingLearningRate");
     learning_rate_->setDecimals(8);
-    learning_rate_->setRange(0.00000001, 10.0);
+    learning_rate_->setRange(0.00000001, 1.0);
     learning_rate_->setSingleStep(0.0001);
     learning_rate_->setButtonSymbols(QAbstractSpinBox::NoButtons);
     compact_control(learning_rate_);
@@ -1244,6 +1244,12 @@ void TrainingWorkspace::refresh() {
 
 void TrainingWorkspace::request_start() {
     if (!start_requested || !start_->isEnabled()) {
+        return;
+    }
+    const int target_width = by_patch_->isChecked() ? patch_width_->value() : image_width_->value();
+    const int target_height = by_patch_->isChecked() ? patch_height_->value() : image_height_->value();
+    if (target_width < 32 || target_height < 32) {
+        QMessageBox::warning(this, tr("Target size"), tr("请输入足够大的目标尺寸"));
         return;
     }
     TrainingLaunchRequest request;
