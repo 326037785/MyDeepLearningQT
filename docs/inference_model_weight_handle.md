@@ -108,12 +108,12 @@ OpenVINO、TensorRT 提供各自的原生算子与构图 API。项目通过后�
 
 | Task | Capacity | Index | Core 规格键 | 构图文件 |
 | --- | --- | --- | --- | --- |
-| CLS | Small | 00 | `cls-0-s` | `cls_small_00_network.h` |
-| CLS | Nano | 00 | `cls-0-n` | `cls_nano_00_network.h` |
-| SG | Small | 00 | `sg-0-s` | `sg_small_00_network.h` |
-| SG | Medium | 00 | `sg-0-m` | `sg_medium_00_network.h` |
-| OD | Nano | 00 | `od-0-n` | `od_nano_00_network.h` |
-| OD | Nano | 01 | `od-1-n` | `od_nano_01_network.h` |
+| CLS | Small | 00 | `cls-s-0` | `cls_small_00_network.h` |
+| CLS | Nano | 00 | `cls-n-0` | `cls_nano_00_network.h` |
+| SG | Small | 00 | `sg-s-0` | `sg_small_00_network.h` |
+| SG | Medium | 00 | `sg-m-0` | `sg_medium_00_network.h` |
+| OD | Nano | 00 | `od-n-0` | `od_nano_00_network.h` |
+| OD | Nano | 01 | `od-n-1` | `od_nano_01_network.h` |
 
 Qt 使用完整规格选择模型、读取项目并构建请求。转换流程按 Core 当前注册路径核对源权重名称和形状。[Core 模型规格规范](../../MyLibtorchLearning/docs/framework-regulations.md#模型规格与运行后端)
 

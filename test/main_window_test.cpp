@@ -882,6 +882,8 @@ int main(int argc, char** argv) try {
         const QImage original_image(QString::fromStdString(value.image_path));
         value.image_width = original_image.width(); value.image_height = original_image.height();
         value.mean_confidence = branch == "onnx_fp32" ? 0.5 : branch == "libtorch_fp32" ? 0.25 : 0.75;
+        value.metrics.prediction.confidence_count = 1;
+        value.metrics.prediction.confidence_sum = value.mean_confidence;
         jocelin::result::sg::SgResult::Component component;
         component.label = 1; component.interest = true;
         component.region.vRun.emplace_back(1, 1, 3, 1);
@@ -909,11 +911,6 @@ int main(int argc, char** argv) try {
     QCheckBox* inference_check = branch_check(inference_rows, 1);
     QPushButton* owned_start = owned_workspace.findChild<QPushButton*>("inferenceStartButton");
     auto* result_table = owned_workspace.findChild<QTableWidget*>("taskResultsTable");
-    const auto result_confidence = [&result_table]() {
-        const QTableWidgetItem* item = result_table && result_table->columnCount() > 6
-            ? result_table->item(0, 6) : nullptr;
-        return item ? item->text().toDouble() : -1.0;
-    };
     studio::ImageResultCanvas* infer_canvas = dynamic_cast<studio::ImageResultCanvas*>(
         owned_workspace.findChild<QWidget*>("inferenceSegmentationCanvas"));
     auto* annotation_canvas = dynamic_cast<studio::MaskCanvas*>(owned_workspace.findChild<QWidget*>("segmentationMaskCanvas"));
@@ -921,6 +918,8 @@ int main(int argc, char** argv) try {
         !result_table || !infer_canvas || !annotation_canvas) {
         throw std::runtime_error("branch result selectors or previews missing");
     }
+    using Step = studio::TaskWorkspace::Step;
+    owned_workspace.activate_step(Step::Annotation);
     for (const auto& branch : {QString("libtorch_alternate"), QString("libtorch_fp32"), QString("no_result")}) {
         const int index = annotation_branch->findData(branch);
         if (index < 0) {
@@ -928,19 +927,23 @@ int main(int argc, char** argv) try {
         }
         annotation_branch->setCurrentIndex(index);
         QMetaObject::invokeMethod(annotation_branch, "activated", Qt::DirectConnection, Q_ARG(int, index));
+        owned_workspace.activate_step(Step::Inference);
+        owned_workspace.activate_step(Step::Results);
         const bool available = branch != "no_result";
         if (annotation_weight->currentData().toString() != branch ||
             result_branch->currentData().toString() != branch ||
             result_model->currentData().toString() != "route_model" ||
             inference_check->isChecked() || owned_start->isEnabled() || result_table->rowCount() != (available ? 1 : 0) ||
-            infer_canvas->has_prediction_overlay() != available || annotation_canvas->has_prediction_overlay() != available ||
-            (available && result_confidence() != (branch == "libtorch_fp32" ? 0.25 : 0.75))) {
+            infer_canvas->has_prediction_overlay() != available || annotation_canvas->has_prediction_overlay() != available) {
             throw std::runtime_error("branch selection did not synchronize Results/Inference/Annotation or empty state");
         }
+        owned_workspace.activate_step(Step::Annotation);
     }
+    owned_workspace.activate_step(Step::Results);
     result_branch->setCurrentIndex(result_branch->findData("onnx_fp32"));
+    owned_workspace.activate_step(Step::Annotation);
     if (annotation_weight->currentData().toString() != "onnx_fp32" || !annotation_canvas->has_prediction_overlay() ||
-        !annotation_result->text().contains("0.5000") || result_confidence() != 0.5) {
+        !annotation_result->text().contains("0.5000")) {
         throw std::runtime_error("Results branch selection did not refresh the Annotation prediction");
     }
     auto* confusion_matrix = owned_workspace.findChild<QTableWidget*>("segmentationAnnotationConfusionMatrix");
@@ -948,19 +951,23 @@ int main(int argc, char** argv) try {
         throw std::runtime_error("result without a pixel-count matrix still showed the table");
     }
     annotation_weight->setCurrentIndex(annotation_weight->findData("no_result"));
+    owned_workspace.activate_step(Step::Results);
     if (result_branch->currentData().toString() != "no_result" || result_table->rowCount() != 0 ||
         annotation_canvas->has_prediction_overlay() || !annotation_result->text().contains("No inference result")) {
         throw std::runtime_error("Annotation branch without a result did not clear both views");
     }
+    owned_workspace.activate_step(Step::Annotation);
     annotation_weight->setCurrentIndex(annotation_weight->findData("libtorch_alternate"));
+    owned_workspace.activate_step(Step::Results);
     if (result_branch->currentData().toString() != "libtorch_alternate" || !annotation_result->text().contains("0.7500") ||
-        result_confidence() != 0.75 || inference_check->isChecked() || owned_start->isEnabled()) {
+        inference_check->isChecked() || owned_start->isEnabled()) {
         throw std::runtime_error("Annotation branch selector did not restore the exact result independently of Infer");
     }
     const int saved_branch_index = result_branch->findData("libtorch_fp32");
     result_branch->setCurrentIndex(saved_branch_index);
+    owned_workspace.activate_step(Step::Annotation);
     if (saved_branch_index < 0 || result_branch->currentData().toString() != "libtorch_fp32" ||
-        annotation_weight->currentData().toString() != "libtorch_fp32" || result_confidence() != 0.25) {
+        annotation_weight->currentData().toString() != "libtorch_fp32") {
         throw std::runtime_error("Results weight selector did not select its exact branch");
     }
     if (confusion_matrix->isHidden() || confusion_matrix->rowCount() != 2 ||
@@ -973,18 +980,20 @@ int main(int argc, char** argv) try {
         confusion_matrix->item(1, 1)->text() != "7") {
         throw std::runtime_error("SG confusion matrix did not show the selected labeled result");
     }
+    owned_workspace.activate_step(Step::Inference);
     const int alternate_index = inference_branch->findData("libtorch_alternate");
     inference_branch->setCurrentIndex(alternate_index);
     QMetaObject::invokeMethod(inference_branch, "activated", Qt::DirectConnection, Q_ARG(int, alternate_index));
     inference_check->click();
-    if (alternate_index < 0 || result_branch->currentData().toString() != "libtorch_alternate" || result_confidence() != 0.75 ||
+    if (alternate_index < 0 || annotation_weight->currentData().toString() != "libtorch_alternate" ||
         !owned_start->isEnabled() || inference_rows->topLevelItem(0)->checkState(0) != Qt::PartiallyChecked) {
         throw std::runtime_error("Inference branch selection did not update Results");
     }
     const int first_branch_index = inference_branch->findData("libtorch_fp32");
     inference_branch->setCurrentIndex(first_branch_index);
     QMetaObject::invokeMethod(inference_branch, "activated", Qt::DirectConnection, Q_ARG(int, first_branch_index));
-    if (first_branch_index < 0 || inference_check->isChecked() || !owned_start->isEnabled() || result_confidence() != 0.75) {
+    if (first_branch_index < 0 || inference_check->isChecked() || !owned_start->isEnabled() ||
+        annotation_weight->currentData().toString() != "libtorch_alternate") {
         throw std::runtime_error("Changing the format dropdown changed the checked branch");
     }
     inference_check->click();
@@ -1003,23 +1012,30 @@ int main(int argc, char** argv) try {
     if (inference_check->isChecked() || owned_start->isEnabled()) {
         throw std::runtime_error("Unchecking a model row retained branch checks");
     }
+    owned_workspace.activate_step(Step::Annotation);
     QTreeWidgetItem* annotation_row = annotation_model_rows->topLevelItem(0);
     QMetaObject::invokeMethod(annotation_model_rows, "itemClicked", Qt::DirectConnection,
                               Q_ARG(QTreeWidgetItem*, annotation_row), Q_ARG(int, 4));
-    if (result_confidence() != 0.75 || !annotation_canvas->has_prediction_overlay()) {
+    if (annotation_weight->currentData().toString() != "libtorch_alternate" || !annotation_canvas->has_prediction_overlay()) {
         throw std::runtime_error("Clicking an empty Annotation format cell cleared the selected branch");
     }
     if (!annotation_model_rows || annotation_model_rows->topLevelItemCount() != 2)
         throw std::runtime_error("Annotation has no Node ModelList row selector");
     annotation_model_rows->setCurrentItem(annotation_model_rows->topLevelItem(1));
-    if (result_table->rowCount() != 0 || infer_canvas->has_prediction_overlay() || annotation_canvas->has_prediction_overlay())
+    if (annotation_canvas->has_prediction_overlay()) {
         throw std::runtime_error("Annotation model row selection did not clear missing results");
+    }
     annotation_model_rows->setCurrentItem(annotation_model_rows->topLevelItem(0));
-    if (result_table->rowCount() != 1 || !annotation_canvas->has_prediction_overlay() || result_confidence() != 0.75)
+    if (annotation_weight->currentData().toString() != "libtorch_alternate" || !annotation_canvas->has_prediction_overlay()) {
         throw std::runtime_error("Annotation model row selection did not restore its exact branch");
+    }
     owned_workspace.bind(&model_graph, second_model_node);
-    if (result_table->rowCount() != 0 || infer_canvas->has_prediction_overlay() || annotation_canvas->has_prediction_overlay())
+    owned_workspace.activate_step(Step::Annotation);
+    owned_workspace.activate_step(Step::Inference);
+    owned_workspace.activate_step(Step::Results);
+    if (result_table->rowCount() != 0 || infer_canvas->has_prediction_overlay() || annotation_canvas->has_prediction_overlay()) {
         throw std::runtime_error("same-id result leaked into another TaskNode's previews");
+    }
     auto* route_device_type =
         route_workspace.findChild<QComboBox*>("inferenceDeviceType");
     QTreeWidget* route_rows = model_rows(route_workspace, "inferenceProjectModelBrowser");
@@ -1261,7 +1277,7 @@ int main(int argc, char** argv) try {
                 " status=" + jocelin::model::to_string(imported_model.training_status));
         const auto& weight = imported_model.weights.front();
         const auto metadata = jocelin::checkpoint::inspect_checkpoint(weight.path);
-        if (metadata.resumable() || metadata.num_classes != 2 || metadata.model_spec() != "cls-0-n")
+        if (metadata.resumable() || metadata.num_classes != 2 || metadata.model_spec() != "cls-n-0")
             throw std::runtime_error("external import fabricated training state or lost the target");
         QFile load_report(QDir(QString::fromStdString(imported_model.asset_directory)).filePath("libtorch_fp32-load-report.txt"));
         if (!load_report.open(QIODevice::ReadOnly) ||

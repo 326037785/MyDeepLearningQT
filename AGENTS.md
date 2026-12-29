@@ -16,6 +16,12 @@
 - Training is LibTorch-only. Qt checks device availability before submitting a job and warns when execution uses a different device. Inference filters unsupported weight/device combinations before execution; do not add cross-format or TensorRT-to-CPU fallback.
 - External LibTorch/PyTorch import uses Core `model::import_model_weights()`. Missing task/capacity/index is specified by the user. Match registered names and shapes; unmatched values retain initialization and zero matches is valid. Each import owns one ModelList row; acceleration adds inference weights within that row.
 
+## Shared Core and Qt rules
+
+- Apply established framework contracts to every Task, including new Tasks. Raise a decision only for material algorithm or business choices, significant effects on correctness, performance, resource use or extensibility, or a gap or conflict in the shared contract.
+- Use Task, Capacity (`model_scale`), Index (`model_index`) in that order. Core formats `model_spec()` as `task-capacity-index`, for example `ad-n-1`. Use the same order in model registration, filenames and documentation.
+- Test observable behavior through existing pipelines. Add a test only when requested, required by the repository, or needed for an uncovered regression. Prefer structured results over incidental log wording, fixed UI column positions or the refresh timing of hidden pages.
+
 ## Application ownership contract
 
 DeepLearningQT gives each TaskNode its own Core ModelList, Annotation and Inference. Result selection uses the owning Workflow/Node and model_id + weight_id. Dataset connection and cleanup rules are defined in [Studio's lifecycle regulations](../MyDeepLearningQT/docs/model-lifecycle-regulations.md).

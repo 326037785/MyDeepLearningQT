@@ -1,6 +1,6 @@
 # OpenVINO CPU FP32 推理验收标准
 
-第 2、3 节保留原次验收的编号、文件名和实测数据。当前登记为 SG / Medium / 00、CLS / Small / 00 和 CLS / Nano / 00，对应下文当时的 `sg-1-m`、`cls-1-s` 和 `cls-2-n`。[当前模型规格](inference_model_weight_handle.md#62-网络文件命名)
+第 2、3 节保留原次验收的编号、文件名和实测数据。当前登记为 SG / Medium / 00、CLS / Small / 00 和 CLS / Nano / 00，对应下文当时的 `sg-m-1`、`cls-s-1` 和 `cls-n-2`。[当前模型规格](inference_model_weight_handle.md#62-网络文件命名)
 
 ## 1. 分支与输入
 
@@ -16,7 +16,7 @@ abs(openvino - reference) <= 1e-4 + 1e-3 * abs(reference)
 
 ## 2. 第一阶段 SG 分割
 
-覆盖 `sg-0-s`（ResNet18）和 `sg-1-m`（ViT）。两个网络输出 `logits` 和 `features`。留出样本覆盖非方形原图、空前景结果和同类多连通域。
+覆盖 `sg-s-0`（ResNet18）和 `sg-m-1`（ViT）。两个网络输出 `logits` 和 `features`。留出样本覆盖非方形原图、空前景结果和同类多连通域。
 
 | 检查项 | 判定标准 |
 | --- | --- |
@@ -38,14 +38,14 @@ ctest --preset gpu-vs2022-release -R '^openvino_sg_acceptance$' -V
 
 | 模型 | 样本 / 配对区域 | 空前景 / 同类多区域样本 | `logits` / `features` 最大绝对误差 | 像素误差 P99 / 最大值 | 区域最低 IoU | 最大面积差 / 最大框边差 | 区域置信度最大绝对误差 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `sg-0-s` | 9 / 16 | 1 / 6 | `5.24521e-6` / `2.86102e-5` | `8.34465e-7` / `1.2517e-6` | `1.0` | `0` / `0` | `1.97742e-7` |
-| `sg-1-m` | 9 / 19 | 1 / 8 | `8.82149e-6` / `2.14577e-6` | `6.85453e-7` / `2.32458e-6` | `1.0` | `0` / `0` | `1.49522e-7` |
+| `sg-s-0` | 9 / 16 | 1 / 6 | `5.24521e-6` / `2.86102e-5` | `8.34465e-7` / `1.2517e-6` | `1.0` | `0` / `0` | `1.97742e-7` |
+| `sg-m-1` | 9 / 19 | 1 / 8 | `8.82149e-6` / `2.14577e-6` | `6.85453e-7` / `2.32458e-6` | `1.0` | `0` / `0` | `1.49522e-7` |
 
 两种模型均通过。实测使用 OpenVINO 2025.4.0，路径覆盖含中文文件名的 XML/BIN。验收程序和临时数据生命周期见 [Core SG 验收程序](../../MyLibtorchLearning/test/test_openvino_sg_acceptance.cpp)。
 
 ## 3. 第二阶段 CL 分类
 
-覆盖 `cls-1-s`（ResNet18）和 `cls-2-n`（MobileNetV1）。分别实现 `cls_small_01_network.h` 和 `cls_nano_02_network.h`。按第 1 节完成源 checkpoint、原生 IR 导出、重新加载和分支推理。校验 `logits`、`features`、`classifier_weights` 三个网络输出。
+覆盖 `cls-s-1`（ResNet18）和 `cls-n-2`（MobileNetV1）。分别实现 `cls_small_01_network.h` 和 `cls_nano_02_network.h`。按第 1 节完成源 checkpoint、原生 IR 导出、重新加载和分支推理。校验 `logits`、`features`、`classifier_weights` 三个网络输出。
 
 | 检查项 | 判定标准 |
 | --- | --- |
@@ -66,8 +66,8 @@ ctest --preset gpu-vs2022-release -R '^openvino_cls_acceptance$' -V
 
 | 模型 | Top-1 一致 | 阈值拒绝一致 | 置信度最大绝对误差 | 最差样本 / 类别 | `logits` / `features` / `classifier_weights` 最大绝对误差 |
 | --- | ---: | ---: | ---: | --- | --- |
-| `cls-1-s` | 9/9 | 9/9 | `2.68221e-7` | `image_0049.png` / 1 | `2.86102e-6` / `3.24249e-5` / `0` |
-| `cls-2-n` | 9/9 | 9/9 | `2.98023e-8` | `image_0046.png` / 3 | `8.9407e-8` / `3.12924e-7` / `0` |
+| `cls-s-1` | 9/9 | 9/9 | `2.68221e-7` | `image_0049.png` / 1 | `2.86102e-6` / `3.24249e-5` / `0` |
+| `cls-n-2` | 9/9 | 9/9 | `2.98023e-8` | `image_0046.png` / 3 | `8.9407e-8` / `3.12924e-7` / `0` |
 
 两个模型均通过三个网络输出的数值检查和 `1e-4` 的置信度精度门槛。实测使用 OpenVINO 2025.4.0，覆盖含中文文件名的 XML/BIN、源 checkpoint 移走后的独立推理，以及原图尺寸的分类热力图。见 [Core CL 验收程序](../../MyLibtorchLearning/test/test_openvino_cls_acceptance.cpp)。
 
