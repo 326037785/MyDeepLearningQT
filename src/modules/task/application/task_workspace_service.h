@@ -1,5 +1,6 @@
 #pragma once
 
+#include "modules/task/application/task_launch_requests.h"
 #include "modules/workflow/model/workflow.h"
 
 #include <checkpoint/checkpoint_catalog.h>
@@ -123,6 +124,8 @@ public:
     void set_class_visible(const std::string& class_id, bool visible);
     void set_class_locked(const std::string& class_id, bool locked);
     std::vector<jocelin::model::ModelClass> training_classes() const;
+    const jocelin::model::ModelWeight* training_source_weight(const jocelin::model::ModelEntry& model) const;
+    TrainingLaunchRequest training_launch_request(const jocelin::model::ModelEntry* source) const;
     bool training_class_space_matches(const jocelin::model::ModelEntry& model) const;
     bool inference_class_space_matches(const jocelin::model::ModelEntry& model) const;
     // Reads the patch settings recorded for this model. Models without a record

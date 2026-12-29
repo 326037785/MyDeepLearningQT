@@ -66,6 +66,8 @@ Core 的 `pipeline_contract` 覆盖来源设置恢复、缺失信息报错和显
 
 **继承与迁移来源**：Training 行内勾选支持 Completed、Imported，以及持有有效 LibTorch training weight 的 Stopped 模型。无可用训练权重的行不能作为训练来源。
 
+直接勾选该行的 LibTorch 训练权重，或在 LibTorch 下拉框中选择该训练分支，会同步选中左侧训练来源。取消当前训练权重或切换到同一行的推理专用分支时取消该来源。全选删除目标不指定训练来源。
+
 执行 **Resume** 时，当前内存中已暂停的作业从下一轮继续。停止后可通过 Last 恢复同一模型行。历史项目已登记 Last 的暂停行仍可恢复。Core 读取 Checkpoint 的原始总 Epoch 和保存位置，并从下一轮恢复训练。
 
 **训练历史**：模型资产目录下的 `training_history.csv` 每个已完成 epoch 保存一行，包含轮次、训练 Loss、验证 Loss、Core Task 主指标名称和验证指标值。Training 页选中模型行时读取五列 CSV，绘制训练 Loss、验证 Loss 和验证指标。没有验证集时，验证 Loss 和验证指标值为空。磁盘 Resume 按 Checkpoint 位置延续同一模型的五列 CSV。Checkpoint 沿用恢复权重所在目录。执行日志写入本次运行目录。缺少 CSV 或表头不符时，模型显示空曲线。

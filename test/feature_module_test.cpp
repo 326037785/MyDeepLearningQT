@@ -363,9 +363,48 @@ int main(int argc, char** argv) try {
         training.request_start();
         require(launch.mode == "inherit" && launch.model_id == QString::fromStdString(source.id),
                 "checked compatible model did not launch inheritance");
+        item->setCheckState(0, Qt::Unchecked);
+        QWidget* training_cell = list->itemWidget(item, 1);
+        QCheckBox* weight_check = training_cell
+            ? training_cell->findChild<QCheckBox*>("projectModelWeightDeleteCheckBox") : nullptr;
+        require(weight_check, "training weight checkbox missing");
+        weight_check->click();
+        launch = {};
+        training.request_start();
+        require(launch.mode == "inherit" && launch.model_id == QString::fromStdString(source.id),
+                "checking only the LibTorch training weight did not launch inheritance");
+        weight_check->click();
+        training.request_start();
+        require(launch.mode == "new" && launch.model_id.isEmpty(),
+                "unchecking the training weight retained the source");
+        QCheckBox* select_all = training.findChild<QCheckBox*>("projectModelSelectAllCheckBox");
+        require(select_all, "training model select all missing");
+        select_all->click();
+        require(item->checkState(0) == Qt::Unchecked, "bulk deletion selected a training source");
+        select_all->click();
+        jocelin::model::ModelWeight inference = source.weights.front();
+        inference.id = "inference_only";
+        inference.role = jocelin::model::WeightRole::Inference;
+        source.weights.push_back(inference);
+        training.set_models({source});
+        item = list->topLevelItem(0);
+        training_cell = list->itemWidget(item, 1);
+        QComboBox* branch = training_cell ? training_cell->findChild<QComboBox*>("projectModelWeightBranch") : nullptr;
+        require(branch && branch->count() == 2, "training weight branches missing");
+        for (int index : {0, 1}) {
+            branch->setCurrentIndex(index);
+            QMetaObject::invokeMethod(branch, "activated", Qt::DirectConnection, Q_ARG(int, index));
+            training.request_start();
+            require(launch.mode == (index == 0 ? "inherit" : "new"), "wrong source after switching LibTorch branch");
+        }
+        source.weights.pop_back();
         source.creation_mode = jocelin::model::ModelCreationMode::Import;
         source.training_status = jocelin::model::ModelTrainingStatus::Imported;
         training.set_models({source});
+        training_cell = list->itemWidget(list->topLevelItem(0), 1);
+        weight_check = training_cell ? training_cell->findChild<QCheckBox*>("projectModelWeightDeleteCheckBox") : nullptr;
+        require(weight_check, "imported training weight checkbox missing");
+        weight_check->click();
         training.request_start();
         require(launch.mode == "transfer" && launch.model_id == QString::fromStdString(source.id),
                 "imported model entered project-local inheritance");

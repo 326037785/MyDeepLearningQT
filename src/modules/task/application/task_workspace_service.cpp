@@ -1272,6 +1272,36 @@ std::vector<jocelin::model::ModelClass> TaskWorkspaceService::training_classes()
     return classes;
 }
 
+const jocelin::model::ModelWeight* TaskWorkspaceService::training_source_weight(
+    const jocelin::model::ModelEntry& model) const {
+    using jocelin::model::ModelTrainingStatus;
+    const bool eligible = model.training_status == ModelTrainingStatus::Completed ||
+        model.training_status == ModelTrainingStatus::Stopped ||
+        model.training_status == ModelTrainingStatus::Imported;
+    if (!eligible) {
+        return nullptr;
+    }
+    const jocelin::model::ModelWeight* weight = jocelin::model::find_training_weight(model);
+    if (!weight || !QFileInfo::exists(QString::fromStdString(weight->path))) {
+        return nullptr;
+    }
+    return weight;
+}
+
+TrainingLaunchRequest TaskWorkspaceService::training_launch_request(
+    const jocelin::model::ModelEntry* source) const {
+    if (!source) {
+        return {};
+    }
+    const auto& target = task();
+    const bool same_spec = source->task == jocelin::config::tool_type_from_string(target.task) &&
+        source->model_index == target.model_index &&
+        source->model_scale == jocelin::config::model_scale_from_string(target.model_scale);
+    const bool trained_here = source->creation_mode != jocelin::model::ModelCreationMode::Import;
+    const bool inherit = trained_here && same_spec && training_class_space_matches(*source);
+    return {inherit ? QStringLiteral("inherit") : QStringLiteral("transfer"), QString::fromStdString(source->id)};
+}
+
 bool TaskWorkspaceService::training_class_space_matches(const jocelin::model::ModelEntry& model) const {
     const auto classes = training_classes();
     return !model.classes.empty() && std::equal(model.classes.begin(), model.classes.end(), classes.begin(), classes.end(),

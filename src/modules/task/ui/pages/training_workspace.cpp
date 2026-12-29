@@ -25,7 +25,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
-#include <QFileInfo>
 #include <QFont>
 #include <QFormLayout>
 #include <QFrame>
@@ -1044,27 +1043,6 @@ const jocelin::model::ModelEntry* TrainingWorkspace::controlled_model() const {
     return service_ ? service_->find_model(QString::fromStdString(service_->task().runtime.training_model_id)) : nullptr;
 }
 
-QString TrainingWorkspace::training_source_mode() const {
-    if (!service_ || !model_browser_) return "new";
-    const QString id = model_browser_->checked_model_id();
-    if (id.isEmpty()) return "new";
-    const auto found = std::find_if(
-        models_.begin(), models_.end(),
-        [&id](const jocelin::model::ModelEntry& value) {
-            return QString::fromStdString(value.id) == id;
-        });
-    if (found == models_.end()) return "new";
-
-    const auto& task = service_->task();
-    const bool same_model_spec =
-        found->task == jocelin::config::tool_type_from_string(task.task) &&
-        found->model_index == task.model_index &&
-        found->model_scale == jocelin::config::model_scale_from_string(task.model_scale);
-    const bool trained_here = found->creation_mode != jocelin::model::ModelCreationMode::Import;
-    return trained_here && same_model_spec && service_->training_class_space_matches(*found)
-        ? "inherit" : "transfer";
-}
-
 void TrainingWorkspace::update_model_compatibility() {
     if (!model_browser_ || !source_status_) {
         return;
@@ -1075,20 +1053,14 @@ void TrainingWorkspace::update_model_compatibility() {
 
     if (service_) {
         for (const auto& model : models_) {
-            const auto* training_weight = jocelin::model::find_training_weight(model);
-            const bool lifecycle_eligible =
-                model.training_status == jocelin::model::ModelTrainingStatus::Completed ||
-                model.training_status == jocelin::model::ModelTrainingStatus::Stopped ||
-                model.training_status == jocelin::model::ModelTrainingStatus::Imported;
-            const bool eligible = !paused && lifecycle_eligible && training_weight &&
-                QFileInfo::exists(QString::fromStdString(training_weight->path));
-            model_browser_->set_model_check_eligible(
-                QString::fromStdString(model.id), eligible);
+            const jocelin::model::ModelWeight* weight = paused ? nullptr : service_->training_source_weight(model);
+            const QString weight_id = weight ? QString::fromStdString(weight->id) : QString{};
+            model_browser_->set_model_check_eligible(QString::fromStdString(model.id), weight_id);
         }
     }
 
-    const QString id = model_browser_->checked_model_id();
-    if (paused || id.isEmpty()) {
+    const jocelin::model::ModelEntry* source = model_browser_->checked_model();
+    if (paused || !source) {
         model_compatibility_severity_.clear();
         source_status_->setText(paused ? tr("Training paused · Resume to continue") : tr("Source: New model"));
         source_status_->setToolTip(
@@ -1098,25 +1070,19 @@ void TrainingWorkspace::update_model_compatibility() {
         start_->setEnabled(can_start);
         return;
     }
-    if (!service_) return;
-
-    const auto found = std::find_if(
-        models_.begin(), models_.end(),
-        [&id](const jocelin::model::ModelEntry& value) {
-            return QString::fromStdString(value.id) == id;
-        });
-    if (found == models_.end()) return;
-    const auto& model = *found;
+    if (!service_) {
+        return;
+    }
+    const auto& model = *source;
     const auto& task = service_->task();
     const auto task_type = jocelin::config::tool_type_from_string(task.task);
     const auto model_scale = jocelin::config::model_scale_from_string(task.model_scale);
-    const auto* training_weight = jocelin::model::find_training_weight(model);
-    const QString mode = training_source_mode();
+    const QString mode = service_->training_launch_request(&model).mode;
     QStringList incompatible;
 
-    if (!training_weight ||
-        !QFileInfo::exists(QString::fromStdString(training_weight->path)))
+    if (!service_->training_source_weight(model)) {
         incompatible << tr("LibTorch training weight is missing");
+    }
     if (mode == "inherit" || task_type == jocelin::config::ToolType::Od) {
         if (model.task != task_type)
             incompatible << tr("task type differs");
@@ -1243,7 +1209,7 @@ void TrainingWorkspace::refresh() {
 }
 
 void TrainingWorkspace::request_start() {
-    if (!start_requested || !start_->isEnabled()) {
+    if (!service_ || !start_requested || !start_->isEnabled()) {
         return;
     }
     const int target_width = by_patch_->isChecked() ? patch_width_->value() : image_width_->value();
@@ -1252,23 +1218,12 @@ void TrainingWorkspace::request_start() {
         QMessageBox::warning(this, tr("Target size"), tr("请输入足够大的目标尺寸"));
         return;
     }
-    TrainingLaunchRequest request;
-    request.mode = training_source_mode();
-    if (request.mode != "new") {
-        request.model_id = model_browser_->checked_model_id();
-        if (request.model_id.isEmpty()) return;
-        const auto found = std::find_if(
-            models_.begin(), models_.end(),
-            [&request](const jocelin::model::ModelEntry& value) {
-                return QString::fromStdString(value.id) == request.model_id;
-            });
-        if (found == models_.end()) return;
-        if (model_compatibility_severity_ == "incompatible") {
-            QMessageBox::warning(
-                this, tr("Model is incompatible"), source_status_->text());
-            return;
-        }
+    const jocelin::model::ModelEntry* source = model_browser_->checked_model();
+    if (source && model_compatibility_severity_ == "incompatible") {
+        QMessageBox::warning(this, tr("Model is incompatible"), source_status_->text());
+        return;
     }
+    const TrainingLaunchRequest request = service_->training_launch_request(source);
     start_requested(request);
 }
 

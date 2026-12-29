@@ -60,7 +60,6 @@ private:
     void populate_model_options();
     void populate_models();
     const jocelin::model::ModelEntry* controlled_model() const;
-    QString training_source_mode() const;
     void update_model_compatibility();
     void update_advanced_presentation();
     void update_training_content_height();

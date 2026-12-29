@@ -55,7 +55,7 @@ public:
 
     void set_management_multi_selection(bool enabled);
 
-    void set_model_check_eligible(const QString& id, bool eligible);
+    void set_model_check_eligible(const QString& id, const QString& weight_id);
 
     void set_management_actions_enabled(bool enabled);
 

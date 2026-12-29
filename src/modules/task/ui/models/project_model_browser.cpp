@@ -25,6 +25,8 @@
 
 namespace studio {
 
+static constexpr int EligibleWeightRole = Qt::UserRole + 2;
+
 ProjectModelBrowser::ProjectModelBrowser(QWidget* parent) : QWidget(parent) {
     setObjectName("projectModelBrowser");
     auto* root = new QVBoxLayout(this);
@@ -487,14 +489,15 @@ void ProjectModelBrowser::set_management_multi_selection(bool enabled) {
     update_detail();
 }
 
-void ProjectModelBrowser::set_model_check_eligible(const QString& id, bool eligible) {
+void ProjectModelBrowser::set_model_check_eligible(const QString& id, const QString& weight_id) {
     if (!model_check_selection_) return;
     QSignalBlocker blocker(table_);
     for (int row = 0; row < table_->topLevelItemCount(); ++row) {
         auto* item = table_->topLevelItem(row);
         if (item->data(0, Qt::UserRole).toString() != id) continue;
         auto flags = item->flags();
-        if (eligible) {
+        item->setData(0, EligibleWeightRole, weight_id);
+        if (!weight_id.isEmpty()) {
             item->setFlags(flags | Qt::ItemIsUserCheckable);
         } else {
             item->setCheckState(0, Qt::Unchecked);
@@ -694,6 +697,15 @@ void ProjectModelBrowser::set_weight_cell(
         }
         item->setSizeHint(column, cell_layout->sizeHint().expandedTo(QSize(66, 36)));
         table_->setItemWidget(item, column, cell);
+        if (model_check_selection_) {
+            // Bulk deletion changes check states programmatically and must not choose a training source.
+            connect(target, &QCheckBox::clicked, this, [item, column](bool checked) {
+                const QString eligible_id = item->data(0, EligibleWeightRole).toString();
+                if (!eligible_id.isEmpty() && item->data(column, Qt::UserRole).toString() == eligible_id) {
+                    item->setCheckState(0, checked ? Qt::Checked : Qt::Unchecked);
+                }
+            });
+        }
         connect(target, &QCheckBox::toggled, this, [this, item, column, target](bool checked) {
             if (branch_check_selection_ && !target->isEnabled()) {
                 return;
@@ -745,6 +757,10 @@ void ProjectModelBrowser::set_weight_cell(
                 item->setData(column, Qt::UserRole, weight_id);
             }
             update_detail();
+            const QString eligible_id = item->data(0, EligibleWeightRole).toString();
+            if (!eligible_id.isEmpty() && branch->findData(eligible_id) >= 0) {
+                item->setCheckState(0, weight_id == eligible_id ? Qt::Checked : Qt::Unchecked);
+            }
             if (weight_branch_selection_changed) {
                 weight_branch_selection_changed(model_id, weight_id);
             }
@@ -805,7 +821,9 @@ void ProjectModelBrowser::update_detail() {
                 target->setChecked(checked_weights_.count({model_id, current}) != 0);
                 continue;
             }
-            target->setToolTip(tr("Select Weight %1 for deletion").arg(current));
+            target->setToolTip(model_check_selection_
+                ? tr("Select Weight %1 for deletion and, if eligible, as the training source").arg(current)
+                : tr("Select Weight %1 for deletion").arg(current));
             const QString selected = item->data(column, Qt::UserRole + 1).toString();
             if (!selected.isEmpty() && (selected != current || !target->isEnabled())) {
                 all_models_selected_ = false;
