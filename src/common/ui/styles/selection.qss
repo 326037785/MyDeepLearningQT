@@ -21,7 +21,7 @@ QComboBox::down-arrow { image: url(:/studio/icons/down.svg); width: 14px; height
 QComboBox:disabled { background: #F4F7F8; border-color: #DCE4E7; color: #667A83; }
 QComboBox::down-arrow:disabled { image: url(:/studio/controls/chevron-disabled.svg); }
 
-QMenu#workflowNodeMenu, QAbstractItemView[studioComboPopup=true] {
+QMenu[splitMenu=true], QMenu#workflowNodeMenu, QAbstractItemView[studioComboPopup=true] {
     background: #FFFFFF;
     color: #172B32;
     border: 1px solid #C8D6DA;
@@ -31,9 +31,9 @@ QMenu#workflowNodeMenu, QAbstractItemView[studioComboPopup=true] {
     selection-color: #123C35;
     outline: none;
 }
-QMenu#workflowNodeMenu::item, QAbstractItemView[studioComboPopup=true]::item { padding: 5px 8px; border: 1px solid transparent; border-radius: 3px; }
+QMenu[splitMenu=true]::item, QMenu#workflowNodeMenu::item, QAbstractItemView[studioComboPopup=true]::item { padding: 5px 8px; border: 1px solid transparent; border-radius: 3px; }
 QAbstractItemView[studioComboPopup=true]::item:hover { background: #EEF8F5; color: #172B32; }
-QMenu#workflowNodeMenu::item:selected, QAbstractItemView[studioComboPopup=true]::item:selected { background: #DDF5EE; color: #123C35; border-color: #70BFAE; }
+QMenu[splitMenu=true]::item:selected, QMenu#workflowNodeMenu::item:selected, QAbstractItemView[studioComboPopup=true]::item:selected { background: #DDF5EE; color: #123C35; border-color: #70BFAE; }
 QAbstractItemView[studioComboPopup=true]::item:disabled { background: #F4F7F8; color: #667A83; }
 
 QCheckBox, QRadioButton {

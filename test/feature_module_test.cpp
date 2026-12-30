@@ -375,7 +375,7 @@ int main(int argc, char** argv) try {
                 "checking only the LibTorch training weight did not launch inheritance");
         weight_check->click();
         training.request_start();
-        require(launch.mode == "new" && launch.model_id.isEmpty(),
+        require(launch.mode.isEmpty() && launch.model_id.isEmpty(),
                 "unchecking the training weight retained the source");
         QCheckBox* select_all = training.findChild<QCheckBox*>("projectModelSelectAllCheckBox");
         require(select_all, "training model select all missing");
@@ -395,7 +395,7 @@ int main(int argc, char** argv) try {
             branch->setCurrentIndex(index);
             QMetaObject::invokeMethod(branch, "activated", Qt::DirectConnection, Q_ARG(int, index));
             training.request_start();
-            require(launch.mode == (index == 0 ? "inherit" : "new"), "wrong source after switching LibTorch branch");
+            require((index == 0 ? launch.mode == "inherit" : launch.mode.isEmpty()), "wrong source after switching LibTorch branch");
         }
         source.weights.pop_back();
         source.creation_mode = jocelin::model::ModelCreationMode::Import;

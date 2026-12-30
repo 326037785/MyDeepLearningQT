@@ -10,8 +10,7 @@
 #include "modules/task/application/task_workspace_service.h"
 #include "modules/task/integration/storage/model_weight_assets.h"
 #include "modules/task/presentation/sample_presentation.h"
-#include "modules/task/ui/annotation/cls/classification_annotation.h"
-#include "modules/task/ui/results/image_result_canvas.h"
+#include "modules/task/ui/results/inference_canvas_host.h"
 #include "modules/task/ui/models/project_model_browser.h"
 #include "modules/task/ui/monitoring/resource_monitor.h"
 #include "modules/task/ui/filters/inference_filter_panel.h"
@@ -32,8 +31,6 @@
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
-#include <QImage>
-#include <QDateTime>
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
@@ -44,7 +41,6 @@
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QSpinBox>
-#include <QStackedWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -221,17 +217,8 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     layers->addWidget(overlay_layer_);
     layers->addStretch();
     viewport_layout->addWidget(layers_panel);
-    canvas_stack_ = new QStackedWidget(viewport);
-    canvas_stack_->setObjectName("inferenceCanvasStack");
-    segmentation_canvas_ = new ImageResultCanvas(canvas_stack_);
-    segmentation_canvas_->setObjectName("inferenceSegmentationCanvas");
-    segmentation_canvas_->set_prediction_visible(true);
-    segmentation_canvas_->set_overlay_opacity(0.42);
-    classification_canvas_ = new ClassificationCanvas(canvas_stack_);
-    classification_canvas_->setObjectName("inferenceClassificationCanvas");
-    canvas_stack_->addWidget(segmentation_canvas_);
-    canvas_stack_->addWidget(classification_canvas_);
-    viewport_layout->addWidget(canvas_stack_, 1);
+    canvas_ = new InferenceCanvasHost(viewport);
+    viewport_layout->addWidget(canvas_, 1);
 
     auto* models = new QFrame(split);
     models->setObjectName("inferenceModelsPanel");
@@ -419,10 +406,8 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     connect(images_, &QListWidget::currentRowChanged, this, [this](int) {
         refresh_canvas();
     });
-    connect(overlay_layer_, &QCheckBox::toggled, this, [this](bool visible) {
-        if (segmentation_canvas_) segmentation_canvas_->set_prediction_visible(visible);
-        if (classification_canvas_) classification_canvas_->set_heatmap_visible(visible);
-    });
+    canvas_->set_prediction_visible(overlay_layer_->isChecked());
+    connect(overlay_layer_, &QCheckBox::toggled, canvas_, &InferenceCanvasHost::set_prediction_visible);
     connect(start_, &QPushButton::clicked, this, [this] { request_start(); });
     update_command_presentation();
     UiMetrics::apply_semantic_metrics(this);
@@ -498,19 +483,20 @@ void InferenceWorkspace::update_models() {
 void InferenceWorkspace::refresh() {
     rebuilding_ = true;
     if (!service_) {
-        canvas_key_.clear();
+        canvas_->clear();
         available_devices_.clear();
         cpu_only_weight_ = false;
         device_type_->clear();
         device_->clear();
         model_browser_->set_models({});
-        if (segmentation_canvas_) segmentation_canvas_->clear();
-        if (classification_canvas_) classification_canvas_->clear_canvas();
         rebuilding_ = false;
         update_command_presentation();
         return;
     }
     const auto& task = service_->task();
+    const bool supported = canvas_->bind(task.task);
+    overlay_layer_->setEnabled(supported);
+    overlay_layer_->setText(canvas_->layer_title());
     available_devices_ = jocelin::runtime::available_compute_devices();
     update_models();
     batch_size_->setValue(task.inference_batch_size);
@@ -524,9 +510,7 @@ void InferenceWorkspace::refresh() {
 void InferenceWorkspace::invalidate_source_images() {
     const QSignalBlocker blocker(images_);
     images_->clear();
-    canvas_key_.clear();
-    segmentation_canvas_->clear();
-    classification_canvas_->clear_canvas();
+    canvas_->clear();
 }
 
 void InferenceWorkspace::refresh_samples() {
@@ -773,57 +757,22 @@ void InferenceWorkspace::refresh_canvas() {
     if (service_ && !busy_ && service_->task().runtime.inference_status != "stopped") {
         set_runtime_state(state_, service_->selected_inference_result() ? QStringLiteral("completed") : QStringLiteral("idle"));
     }
-    if (!canvas_stack_ || !segmentation_canvas_ || !classification_canvas_) return;
-    if (!service_ || !images_ || !images_->currentItem()) {
-        canvas_key_.clear();
-        segmentation_canvas_->clear();
-        classification_canvas_->clear_canvas();
+    if (!service_ || !canvas_->supported()) {
         return;
     }
-
-    const QString image_path = images_->currentItem()->data(Qt::UserRole).toString();
-    const auto& task = service_->task();
-    const bool classification = task.task == "cls";
-    canvas_stack_->setCurrentWidget(
-        classification ? static_cast<QWidget*>(classification_canvas_)
-                       : static_cast<QWidget*>(segmentation_canvas_));
-    overlay_layer_->setText(classification ? tr("Heatmap") : tr("Inference"));
-
-    // The canvas owns its current image. A model change only replaces its overlay.
-    const QFileInfo source(image_path);
-    const QString key = image_path + QChar(0) + QString::number(source.lastModified().toMSecsSinceEpoch())
-        + '/' + QString::number(source.size()) + '/' + QString::fromStdString(task.task);
-    if (key != canvas_key_) {
-        canvas_key_.clear();
-        if (classification) {
-            const QImage image(image_path);
-            if (image.isNull()) {
-                classification_canvas_->clear_canvas();
-                return;
-            }
-            classification_canvas_->set_image(image);
-        } else if (!segmentation_canvas_->load(image_path, nullptr)) {
-            segmentation_canvas_->clear();
-            return;
-        }
-        canvas_key_ = key;
+    if (!images_ || !images_->currentItem()) {
+        canvas_->clear();
+        return;
     }
-    if (classification) {
-        classification_canvas_->set_heatmap_visible(overlay_layer_->isChecked());
-    }
-
-    PreviewLayers layers = previews_.lookup(*service_, image_path,
-        images_->currentItem()->data(Qt::UserRole + 2).toString());
-    if (classification) {
-        classification_canvas_->set_heatmap(layers.overlay);
-    } else {
-        segmentation_canvas_->set_prediction_overlay(layers.overlay);
-        segmentation_canvas_->set_result_items(std::move(layers.boxes), layers.source_size);
+    const QListWidgetItem* item = images_->currentItem();
+    const QString path = item->data(Qt::UserRole).toString();
+    if (canvas_->show_image(path)) {
+        canvas_->set_prediction(previews_.lookup(*service_, path, item->data(Qt::UserRole + 2).toString()));
     }
 }
 
 void InferenceWorkspace::publish_preview(const QString& key, InferencePreview preview) {
-    previews_.completed[key] = std::move(preview);
+    previews_.completed.insert(key, std::move(preview));
     if (images_->currentItem() &&
         QFileInfo(images_->currentItem()->data(Qt::UserRole).toString()).absoluteFilePath() == key) {
         refresh_canvas();
@@ -937,7 +886,7 @@ void InferenceWorkspace::update_command_presentation() {
                      weight_type_label(weight->format),
                      QString::fromStdString(compute->display_name)));
     }
-    start_->setEnabled(total > 0 && available);
+    start_->setEnabled(canvas_->supported() && total > 0 && available);
 }
 
 void InferenceWorkspace::request_start() {

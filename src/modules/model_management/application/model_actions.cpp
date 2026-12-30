@@ -1,3 +1,4 @@
+#include "modules/task/application/training/training_fields.h"
 #include "modules/model_management/application/model_actions.h"
 #include "common/diagnostics/exception.h"
 #include "modules/task/integration/storage/model_list_storage.h"
@@ -6,6 +7,8 @@
 #include "modules/workflow/ui/node_workspace.h"
 #include "modules/task/application/catalog/model_spec_catalog.h"
 #include "modules/project/storage/project_storage.h"
+#include "modules/project/ui/project_operation.h"
+#include <exception>
 #include "modules/task/application/task_workspace_service.h"
 #include <common/model/model_weight_matcher.h>
 #include <checkpoint/checkpoint_catalog.h>
@@ -148,6 +151,24 @@ private:
     QTableWidget* table_;
     QLabel* error_;
 };
+
+void remove_with_progress(ProjectManager& project, QWidget& parent, const QString& message,
+                          int node_id, const QStringList& ids = {}, const QString& weight = {},
+                          const ModelWeightSelection& weights = {}) {
+    std::exception_ptr failure;
+    run_project_operation(project, parent, message, [node_id, ids, weight, weights, &failure](ProjectManager& candidate) {
+        try {
+            candidate.remove_models(node_id, ids, weight, weights);
+        } catch (...) {
+            // Deletions already completed on disk cannot be rolled back. Publish the
+            // updated list before reporting a later deletion or project save failure.
+            failure = std::current_exception();
+        }
+    });
+    if (failure) {
+        std::rethrow_exception(failure);
+    }
+}
 
 } // namespace
 
@@ -382,7 +403,7 @@ void ModelActions::import_model(int node_id) {
             if (detection) {
                 canvas_size = new QComboBox(&dialog);
                 canvas_size->setObjectName("importOdCanvasSize");
-                for (const int size : {320, 640, 960}) {
+                for (const int size : detection_input_sizes) {
                     canvas_size->addItem(tr("%1 × %1").arg(size), size);
                 }
                 const int selected_size = canvas_size->findData(config.image_width);
@@ -688,7 +709,9 @@ void ModelActions::delete_models(int node_id, const QStringList& model_ids, cons
         return;
     }
     try {
-        project_.remove_models(node_id, valid_model_ids, weight_id, valid_weights);
+        const QString message = valid_weights.empty() && weight_id.isEmpty()
+            ? tr("Deleting models…") : tr("Deleting weights…");
+        remove_with_progress(project_, *dialog_parent_, message, node_id, valid_model_ids, weight_id, valid_weights);
         if (models_changed) {
             models_changed();
         }
@@ -718,7 +741,7 @@ void ModelActions::clear_models(int node_id) {
         return;
     }
     try {
-        project_.remove_models(node_id);
+        remove_with_progress(project_, *dialog_parent_, tr("Clearing models…"), node_id);
         if (models_changed) {
             models_changed();
         }

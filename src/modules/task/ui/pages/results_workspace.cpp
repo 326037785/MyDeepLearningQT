@@ -8,7 +8,8 @@
 #include "modules/task/ui/results/result_metrics_view.h"
 #include "modules/task/integration/exchange/results_export.h"
 
-#include <metric/od/od_metric.h>
+#include "modules/task/presentation/results_presentation.h"
+#include <QDebug>
 
 #include <QAbstractItemView>
 #include <QComboBox>
@@ -57,18 +58,6 @@ namespace studio {
 using task_page::weight_type_label;
 
 namespace {
-
-QString classification_class_name(
-    int label, const jocelin::model::ModelEntry* model)
-{
-    if (label < 0) {
-        return QObject::tr("Unknown");
-    }
-    if (model && static_cast<size_t>(label) < model->classes.size()) {
-        return QString::fromStdString(model->classes[static_cast<size_t>(label)].name);
-    }
-    return QObject::tr("Class %1").arg(label);
-}
 
 QString result_image_path(const ResultReference& reference) {
     return std::visit([](const auto& value) {
@@ -357,10 +346,10 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
     empty_state_->setProperty("emptyState", true);
     QHBoxLayout* empty_layout = new QHBoxLayout(empty_state_);
     empty_layout->setContentsMargins(18, 12, 18, 12);
-    QLabel* empty_copy = new QLabel(
+    empty_copy_ = new QLabel(
         tr("No persisted result for this model and weight format."), empty_state_);
-    empty_copy->setProperty("resultsCaption", true);
-    empty_layout->addWidget(empty_copy);
+    empty_copy_->setProperty("resultsCaption", true);
+    empty_layout->addWidget(empty_copy_);
     empty_layout->addStretch();
     empty_state_->hide();
     root->addWidget(empty_state_);
@@ -445,7 +434,7 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
         }
     });
     connect(table_->horizontalHeader(), &QHeaderView::sectionClicked, this, [this](int column) {
-        if (column < 0 || column >= columns_.size()) {
+        if (column < 0 || column >= spec_.columns.size()) {
             return;
         }
         if (sort_column_ == column) {
@@ -481,7 +470,7 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
         }
         QStringList working_set;
         QSet<QString> seen;
-        for (const RowData& data : rows_) {
+        for (const ResultRow& data : rows_) {
             if (data.openable && !data.sample_id.isEmpty() && !seen.contains(data.sample_id)) {
                 seen.insert(data.sample_id);
                 working_set.push_back(data.sample_id);
@@ -505,7 +494,7 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
     connect(table_, &QTableWidget::currentCellChanged, this, [this](int row, int, int, int) {
         const bool valid = row >= 0 && row < static_cast<int>(rows_.size());
         selected_sample_->setText(valid
-            ? tr("Selected: %1").arg(rows_[static_cast<size_t>(row)].cells.value(0))
+            ? tr("Selected: %1").arg(rows_[static_cast<size_t>(row)].cells.value("sample").display)
             : tr("Selected: —"));
         open_annotation_->setEnabled(valid && rows_[static_cast<size_t>(row)].openable &&
                                      static_cast<bool>(open_annotation_requested));
@@ -515,7 +504,8 @@ ResultsWorkspace::ResultsWorkspace(QWidget* parent) : QWidget(parent) {
 }
 
 const InferenceResultSet* ResultsWorkspace::selected_result_set() const {
-    return service_ ? service_->selected_inference_result() : nullptr;
+    return service_ && !spec_.task.isEmpty() && spec_.task == QString::fromStdString(service_->task().task)
+        ? service_->selected_inference_result() : nullptr;
 }
 
 void ResultsWorkspace::bind_sample_filter() {
@@ -535,9 +525,7 @@ void ResultsWorkspace::set_service(TaskWorkspaceService* service) {
     const bool changed = service_ != service;
     service_ = service;
     if (changed) {
-        configured_task_.clear();
-        configured_table_task_.clear();
-        columns_.clear();
+        spec_ = {};
         rows_.clear();
         table_->setRowCount(0);
         sort_column_ = -1;
@@ -592,7 +580,7 @@ void ResultsWorkspace::rebuild_selectors() {
     }
 }
 
-void ResultsWorkspace::rebuild_performance_cards(const QString& task) {
+void ResultsWorkspace::rebuild_performance_cards() {
     if (!performance_layout_) {
         return;
     }
@@ -602,27 +590,8 @@ void ResultsWorkspace::rebuild_performance_cards(const QString& task) {
         delete item;
     }
     performance_cards_.clear();
-    QVector<QPair<QString, QString>> fields;
-    if (task == "cls") {
-        fields = {{"accuracy", tr("Accuracy")}, {"precision", tr("Precision")},
-                  {"recall", tr("Recall")}, {"f1", tr("F1")}};
-    } else if (task == "sg") {
-        fields = {{"mean_iou", tr("Mean IoU")}, {"precision", tr("Precision")},
-                  {"recall", tr("Recall")}, {"f1", tr("F1")},
-                  {"foreground_ratio", tr("Foreground ratio")}, {"mean_confidence", tr("Mean confidence")}};
-    } else if (task == "od") {
-        fields = {{"precision", tr("Precision")}, {"recall", tr("Recall")},
-                  {"f1", tr("F1")}, {"mean_matched_iou", tr("Mean matched IoU")},
-                  {"true_positives", tr("True positives")}, {"false_positives", tr("False positives")},
-                  {"false_negatives", tr("False negatives")},
-                  {"false_positives_per_negative_image", tr("FP / negative image")}};
-    }
-    if (!fields.isEmpty()) {
-        fields.append({"result_count", tr("Inferred images")});
-        fields.append({"supervised_count", tr("Evaluated images")});
-        fields.append({"mean_time_ms", tr("Mean time (ms)")});
-    }
-    const int quality_count = fields.isEmpty() ? 0 : fields.size() - 3;
+    const auto& fields = spec_.metrics;
+    const int quality_count = spec_.quality_count;
     const int quality_rows = (quality_count + 3) / 4;
     for (int index = 0; index < quality_count; ++index) {
         QFrame* card = new QFrame(performance_panel_);
@@ -630,18 +599,18 @@ void ResultsWorkspace::rebuild_performance_cards(const QString& task) {
         QVBoxLayout* layout = new QVBoxLayout(card);
         layout->setContentsMargins(index % 4 == 0 ? 4 : 18, 0, 12, 0);
         layout->setSpacing(4);
-        QLabel* name = new QLabel(fields[index].second, card);
+        QLabel* name = new QLabel(fields[index].title, card);
         name->setProperty("resultsCaption", true);
         name->setWordWrap(true);
         QLabel* value = new QLabel(QStringLiteral("—"), card);
         value->setProperty("resultsMetricValue", true);
-        if (fields[index].first == "mean_iou") {
+        if (fields[index].primary) {
             value->setProperty("resultsPrimary", true);
         }
         layout->addWidget(name);
         layout->addWidget(value);
         performance_layout_->addWidget(card, index / 4, index % 4);
-        performance_cards_.push_back({fields[index].first, value});
+        performance_cards_.push_back({fields[index], value});
     }
     if (!fields.isEmpty()) {
         QWidget* support = new QWidget(performance_panel_);
@@ -650,14 +619,14 @@ void ResultsWorkspace::rebuild_performance_cards(const QString& task) {
         support_layout->setHorizontalSpacing(14);
         support_layout->setVerticalSpacing(8);
         for (int index = quality_count; index < fields.size(); ++index) {
-            QLabel* name = new QLabel(fields[index].second, support);
+            QLabel* name = new QLabel(fields[index].title, support);
             name->setProperty("resultsCaption", true);
             QLabel* value = new QLabel(QStringLiteral("—"), support);
             value->setProperty("resultsSupportValue", true);
             value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
             support_layout->addWidget(name, index - quality_count, 0);
             support_layout->addWidget(value, index - quality_count, 1);
-            performance_cards_.push_back({fields[index].first, value});
+            performance_cards_.push_back({fields[index], value});
         }
         performance_layout_->addWidget(support, 0, 4, quality_rows, 1, Qt::AlignVCenter);
     }
@@ -667,90 +636,40 @@ void ResultsWorkspace::rebuild_performance_cards(const QString& task) {
     rebuilding_ = false;
 }
 
-void ResultsWorkspace::configure_table(const QString& task) {
+void ResultsWorkspace::configure_table() {
     if (!table_) {
         return;
     }
     rebuilding_ = true;
-    columns_.clear();
-    if (task == "ad") {
-        columns_ = {
-            {"sample", tr("Sample"), false}, {"split", tr("Split"), false},
-            {"prediction", tr("Prediction"), false}, {"score", tr("Score"), true},
-            {"threshold", tr("Threshold"), true}, {"recommended", tr("Recommended"), true},
-            {"inference_time_ms", tr("Time (ms)"), true}};
-    } else if (task == "cls") {
-        columns_ = {
-            {QStringLiteral("sample"), tr("Sample"), false},
-            {QStringLiteral("split"), tr("Split"), false},
-            {QStringLiteral("prediction"), tr("Prediction"), false},
-            {QStringLiteral("target"), tr("Target"), false},
-            {QStringLiteral("confidence"), tr("Confidence"), true},
-            {QStringLiteral("accuracy"), tr("Accuracy"), true},
-            {QStringLiteral("inference_time_ms"), tr("Time (ms)"), true}};
-    } else if (task == "sg") {
-        columns_ = {
-            {QStringLiteral("sample"), tr("Sample"), false},
-            {QStringLiteral("split"), tr("Split"), false},
-            {QStringLiteral("mean_iou"), tr("Mean IoU"), true},
-            {QStringLiteral("precision"), tr("Precision"), true},
-            {QStringLiteral("recall"), tr("Recall"), true},
-            {QStringLiteral("f1"), tr("F1"), true},
-            {QStringLiteral("area"), tr("Area (px)"), true},
-            {QStringLiteral("confidence"), tr("Confidence"), true},
-            {QStringLiteral("inference_time_ms"), tr("Time (ms)"), true}};
-    } else if (task == "od") {
-        columns_ = {
-            {QStringLiteral("sample"), tr("Sample"), false},
-            {QStringLiteral("split"), tr("Split"), false},
-            {QStringLiteral("detections"), tr("Detections"), true},
-            {QStringLiteral("true_positives"), tr("TP"), true},
-            {QStringLiteral("false_positives"), tr("FP"), true},
-            {QStringLiteral("false_negatives"), tr("FN"), true},
-            {QStringLiteral("precision"), tr("Precision"), true},
-            {QStringLiteral("recall"), tr("Recall"), true},
-            {QStringLiteral("f1"), tr("F1"), true},
-            {QStringLiteral("mean_matched_iou"), tr("Mean matched IoU"), true},
-            {QStringLiteral("inference_time_ms"), tr("Time (ms)"), true}};
-    }
     QStringList headers;
     {
         const QSignalBlocker blocker(metric_filter_);
         metric_filter_->clear();
-        metric_filter_->addItem(tr("No metric filter"), -1);
-        for (int column = 0; column < columns_.size(); ++column) {
-            headers.push_back(columns_[column].title);
-            if (columns_[column].numeric) {
-                metric_filter_->addItem(columns_[column].title, column);
+        metric_filter_->addItem(tr("No metric filter"), QString{});
+        for (int column = 0; column < spec_.columns.size(); ++column) {
+            headers.push_back(spec_.columns[column].title);
+            if (spec_.columns[column].numeric) {
+                metric_filter_->addItem(spec_.columns[column].title, spec_.columns[column].key);
             }
         }
         metric_filter_->setCurrentIndex(0);
-        metric_filter_->setEnabled(!columns_.isEmpty());
+        metric_filter_->setEnabled(!spec_.columns.isEmpty());
         metric_condition_->setCurrentIndex(0);
         metric_condition_->setEnabled(false);
         metric_value_->setValue(0.0);
         metric_value_->setEnabled(false);
     }
-    table_->setColumnCount(columns_.size());
+    table_->setColumnCount(spec_.columns.size());
     table_->setHorizontalHeaderLabels(headers);
     table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     const QFontMetrics header_metrics(table_->horizontalHeader()->font());
     const QFontMetrics cell_metrics(table_->font());
-    for (int column = 0; column < columns_.size(); ++column) {
-        const Column& field = columns_[column];
+    for (int column = 0; column < spec_.columns.size(); ++column) {
+        const ResultColumnSpec& field = spec_.columns[column];
         int width = std::max(header_metrics.horizontalAdvance(field.title) + 48,
                              cell_metrics.horizontalAdvance(QStringLiteral("0.0000")) + 32);
-        if (field.key == "sample") {
-            width = std::max(width, 260);
-        } else if (field.key == "split") {
-            width = std::max(width, 128);
-        } else if (field.key == "mean_iou") {
-            width = std::max(width, 150);
-        } else if (field.numeric) {
-            width = std::max(width, 110);
-        } else {
-            width = std::max(width, 150);
-        }
+        const int minimum = field.minimum_width > 0 ? field.minimum_width : (field.numeric ? 110 : 150);
+        width = std::max(width, minimum);
         table_->setColumnWidth(column, width);
     }
     {
@@ -759,27 +678,19 @@ void ResultsWorkspace::configure_table(const QString& task) {
         metric_toggle_->setText(tr("Metric filter +"));
         metric_rule_->hide();
     }
-    table_->horizontalHeader()->setSortIndicatorShown(sort_column_ >= 0 && sort_column_ < columns_.size());
-    if (sort_column_ >= columns_.size()) {
+    table_->horizontalHeader()->setSortIndicatorShown(sort_column_ >= 0 && sort_column_ < spec_.columns.size());
+    if (sort_column_ >= spec_.columns.size()) {
         sort_column_ = -1;
         sort_descending_ = false;
     }
     rebuilding_ = false;
 }
 
-void ResultsWorkspace::set_performance_value(const QString& key, const QString& text) {
-    for (const PerformanceCard& card : performance_cards_) {
-        if (card.key == key && card.value) {
-            card.value->setText(text);
-            return;
-        }
-    }
-}
-
 void ResultsWorkspace::refresh_performance() {
     for (const PerformanceCard& card : performance_cards_) {
         if (card.value) {
             card.value->setText(QStringLiteral("—"));
+            card.value->setToolTip({});
         }
     }
     const auto* result_set = selected_result_set();
@@ -792,93 +703,51 @@ void ResultsWorkspace::refresh_performance() {
     std::size_t supervised_count = 0;
     std::size_t timed_count = 0;
     double total_time_ms = 0.0;
-    for (const RowData& row : rows_) {
+    for (const ResultRow& row : rows_) {
         if (!row.included || (split != "all" && split != row.split)) {
             continue;
         }
         const ResultReference& reference = result_set->samples.at(row.result_index);
         selected.push_back(&reference);
-        supervised_count += std::visit([](const auto& value) -> bool {
-            using Result = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
-                return value.target_class.has_value();
-            } else if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
-                return value.metrics.available;
-            } else if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
-                return false;
-            } else {
-                return value.evaluation.has_value();
-            }
-        }, reference.result);
+        supervised_count += is_evaluated(reference);
         if (reference.inference_time_ms) {
             total_time_ms += *reference.inference_time_ms;
             ++timed_count;
         }
-    }
-    set_performance_value("result_count", QString::number(static_cast<qulonglong>(selected.size())));
-    set_performance_value("supervised_count", QString::number(static_cast<qulonglong>(supervised_count)));
-    if (timed_count > 0) {
-        set_performance_value("mean_time_ms", QString::number(total_time_ms / timed_count, 'f', 2));
     }
     std::optional<jocelin::inference::InferenceMetric> filtered;
     if (selected.size() != result_set->samples.size()) {
         filtered = service_->metrics(*result_set, selected);
     }
     const auto& result = filtered ? *filtered : service_->full_metrics(*result_set);
-    const auto show_prf = [this](const jocelin::metric::PRF& prf) {
-        set_performance_value("precision", metric_text(prf.precision));
-        set_performance_value("recall", metric_text(prf.recall));
-        set_performance_value("f1", metric_text(prf.f1));
-    };
-    if (const auto* cls = std::get_if<jocelin::metric::cls::ClsScopeMetrics>(&result)) {
-        if (cls->available) {
-            set_performance_value("accuracy", metric_text(true, cls->accuracy));
-            show_prf({cls->precision, cls->recall, cls->f1});
+    const auto* model = service_->find_model(QString::fromStdString(result_set->model_id));
+    const std::vector<jocelin::model::ModelClass> empty_classes;
+    ResultPerformance values = present_performance(result, {model ? model->classes : empty_classes});
+    values.insert("result_count", metric_count(selected.size()));
+    values.insert("supervised_count", metric_count(supervised_count));
+    if (timed_count > 0) {
+        values.insert("mean_time_ms", metric_value(total_time_ms / timed_count));
+    }
+    for (const PerformanceCard& card : performance_cards_) {
+        const ResultMetricValue metric = values.value(card.field.key);
+        card.value->setToolTip(metric.tooltip);
+        if (metric.value.isValid()) {
+            card.value->setText(metric.value.type() == QVariant::Double
+                ? metric_text(true, metric.value.toDouble(), card.field.precision) : metric.value.toString());
         }
-    } else if (const auto* sg = std::get_if<jocelin::metric::sg::SgMetrics>(&result)) {
-        set_performance_value("foreground_ratio", metric_text(sg->prediction.foreground_ratio()));
-        set_performance_value("mean_confidence", metric_text(sg->prediction.mean_confidence()));
-        const auto* model = service_->find_model(QString::fromStdString(result_set->model_id));
-        QStringList ious;
-        if (model && model->classes.size() == sg->per_class_iou.size()) {
-            for (size_t i = 0; i < model->classes.size(); ++i) {
-                ious.append(QString::fromStdString(model->classes[i].name) + "  " + metric_text(sg->per_class_iou[i]));
-            }
-        }
-        for (const auto& card : performance_cards_) {
-            if (card.key == "mean_iou" && card.value) {
-                card.value->setToolTip(ious.join(QChar('\n')));
-            }
-        }
-        if (sg->available) {
-            set_performance_value("mean_iou", metric_text(true, sg->mean_iou));
-            show_prf({sg->precision, sg->recall, sg->f1});
-        }
-    } else if (std::holds_alternative<jocelin::metric::od::OdScopeMetrics>(result)) {
-        const auto& od = std::get<jocelin::metric::od::OdScopeMetrics>(result);
-        if (!od.available()) {
-            return;
-        }
-        const auto overall = od.overall();
-        show_prf(jocelin::metric::compute_prf({overall.tp, overall.fp, overall.fn}));
-        set_performance_value("true_positives", QString::number(static_cast<qulonglong>(overall.tp)));
-        set_performance_value("false_positives", QString::number(static_cast<qulonglong>(overall.fp)));
-        set_performance_value("false_negatives", QString::number(static_cast<qulonglong>(overall.fn)));
-        set_performance_value("mean_matched_iou", metric_text(overall.mean_matched_iou()));
-        set_performance_value("false_positives_per_negative_image", metric_text(od.false_positives_per_negative_image()));
     }
 }
 
 void ResultsWorkspace::sort_rows() {
-    if (sort_column_ < 0 || sort_column_ >= columns_.size()) {
+    if (sort_column_ < 0 || sort_column_ >= spec_.columns.size()) {
         return;
     }
-    const int column = sort_column_;
-    const bool numeric = columns_[column].numeric;
+    const ResultColumnSpec& field = spec_.columns[sort_column_];
+    const bool numeric = field.numeric;
     const bool descending = sort_descending_;
-    std::stable_sort(rows_.begin(), rows_.end(), [&](const RowData& left, const RowData& right) {
-        const QVariant a = left.sort_values.value(column);
-        const QVariant b = right.sort_values.value(column);
+    std::stable_sort(rows_.begin(), rows_.end(), [&](const ResultRow& left, const ResultRow& right) {
+        const QVariant a = left.cells.value(field.key).value;
+        const QVariant b = right.cells.value(field.key).value;
         const bool a_missing = !a.isValid() || a.isNull();
         const bool b_missing = !b.isValid() || b.isNull();
         if (a_missing != b_missing) {
@@ -901,13 +770,12 @@ void ResultsWorkspace::sort_rows() {
     });
 }
 
-std::vector<ResultsWorkspace::RowData> ResultsWorkspace::collect_rows(bool filtered) const {
-    std::vector<RowData> rows;
+std::vector<ResultRow> ResultsWorkspace::collect_rows(bool filtered) const {
+    std::vector<ResultRow> rows;
     const InferenceResultSet* result_set = selected_result_set();
     if (!service_ || !result_set) {
         return rows;
     }
-    const QString task = QString::fromStdString(service_->task().task);
     const auto& binding = service_->binding();
     QHash<QString, const TaskSampleBinding*> samples_by_id;
     QHash<QString, int> sample_indices;
@@ -918,8 +786,10 @@ std::vector<ResultsWorkspace::RowData> ResultsWorkspace::collect_rows(bool filte
         sample_indices.insert(id, index);
     }
     const auto* model = service_->find_model(QString::fromStdString(result_set->model_id));
-    const int filter_column = metric_filter_->currentData().toInt();
-    const bool filter_active = filtered && filter_column >= 0 && filter_column < columns_.size();
+    const std::vector<jocelin::model::ModelClass> empty_classes;
+    const ResultsPresentationContext context{model ? model->classes : empty_classes};
+    const QString filter_key = metric_filter_->currentData().toString();
+    const bool filter_active = filtered && !filter_key.isEmpty();
     const bool filter_less_equal = metric_condition_->currentIndex() == 1;
     const double filter_threshold = metric_value_->value();
     int order = 0;
@@ -953,7 +823,7 @@ std::vector<ResultsWorkspace::RowData> ResultsWorkspace::collect_rows(bool filte
             tooltip = tr("Sample: %1\nPath: %2\nSplit: %3\nAnnotation: %4")
                 .arg(sample_name, image_path, split_name, annotation_label(*sample));
         }
-        RowData row;
+        ResultRow row;
         row.result_index = index;
         row.included = sample && sample->selected;
         if (sample) {
@@ -965,125 +835,21 @@ std::vector<ResultsWorkspace::RowData> ResultsWorkspace::collect_rows(bool filte
         row.openable = sample && !sample->image_paths.empty();
         row.tooltip = tooltip;
         row.order = order++;
-        auto add_text = [&row](const QString& text) {
-            row.cells.push_back(text);
-            row.sort_values.push_back(text);
-        };
-        auto add_number = [&row](const std::optional<double>& value, const QString& text) {
-            row.cells.push_back(value.has_value() ? text : QStringLiteral("—"));
-            row.sort_values.push_back(value.has_value() ? QVariant(*value) : QVariant());
-        };
-        auto add_count = [&row](const std::optional<std::size_t>& value) {
-            if (value.has_value()) {
-                row.cells.push_back(QString::number(static_cast<qulonglong>(*value)));
-                row.sort_values.push_back(QVariant::fromValue(static_cast<qulonglong>(*value)));
-            } else {
-                row.cells.push_back(QStringLiteral("—"));
-                row.sort_values.push_back(QVariant());
-            }
-        };
-        auto add_time = [&row](const std::optional<double>& value) {
-            if (value.has_value()) {
-                row.cells.push_back(QString::number(*value, 'f', 2));
-                row.sort_values.push_back(*value);
-            } else {
-                row.cells.push_back(QStringLiteral("—"));
-                row.sort_values.push_back(QVariant());
-            }
-        };
-        if (task == "ad") {
-            const auto* value = std::get_if<jocelin::result::ad::AdResult>(&reference.result);
-            if (!value) { continue; }
-            add_text(sample_name);
-            add_text(split_name);
-            add_text(value->ng ? "NG" : "OK");
-            add_number(value->anomaly_score, QString::number(value->anomaly_score, 'g', 6));
-            add_number(value->threshold, QString::number(value->threshold, 'g', 6));
-            add_number(value->recommended_threshold, metric_text(value->recommended_threshold));
-            add_time(reference.inference_time_ms);
-        } else if (task == "cls") {
-            const auto* value = std::get_if<jocelin::result::cls::ClsResult>(&reference.result);
-            if (!value) {
-                continue;
-            }
-            add_text(sample_name);
-            add_text(split_name);
-            add_text(classification_class_name(value->predicted_class, model));
-            QString target_name = QStringLiteral("—");
-            std::optional<double> accuracy;
-            if (value->target_class.has_value()) {
-                const int target = *value->target_class;
-                target_name = classification_class_name(target, model);
-                if (model && !model->classes.empty() && target >= 0 &&
-                    target < static_cast<int>(model->classes.size()) &&
-                    value->predicted_class >= -1 &&
-                    value->predicted_class < static_cast<int>(model->classes.size())) {
-                    accuracy = value->predicted_class == target ? 1.0 : 0.0;
-                }
-            }
-            add_text(target_name);
-            add_number(value->confidence,
-                       QString::number(value->confidence, 'f', 4));
-            add_number(accuracy, accuracy.has_value() ? QString::number(*accuracy, 'f', 4) : QString{});
-            add_time(reference.inference_time_ms);
-        } else if (task == "sg") {
-            const auto* value = std::get_if<jocelin::result::sg::SgResult>(&reference.result);
-            if (!value) {
-                continue;
-            }
-            add_text(sample_name);
-            add_text(split_name);
-            const bool available = value->metrics.available;
-            add_number(available ? std::optional<double>(value->metrics.mean_iou) : std::nullopt,
-                       available ? QString::number(value->metrics.mean_iou, 'f', 4) : QString{});
-            add_number(available ? std::optional<double>(value->metrics.precision) : std::nullopt,
-                       available ? QString::number(value->metrics.precision, 'f', 4) : QString{});
-            add_number(available ? std::optional<double>(value->metrics.recall) : std::nullopt,
-                       available ? QString::number(value->metrics.recall, 'f', 4) : QString{});
-            add_number(available ? std::optional<double>(value->metrics.f1) : std::nullopt,
-                       available ? QString::number(value->metrics.f1, 'f', 4) : QString{});
-            add_count(static_cast<std::size_t>(value->predicted_area));
-            const auto confidence = value->metrics.prediction.mean_confidence();
-            add_number(confidence, metric_text(confidence));
-            add_time(reference.inference_time_ms);
-        } else if (task == "od") {
-            const auto* value = std::get_if<jocelin::result::od::OdResult>(&reference.result);
-            if (!value) {
-                continue;
-            }
-            add_text(sample_name);
-            add_text(split_name);
-            add_count(value->detections.size());
-            std::optional<std::size_t> tp;
-            std::optional<std::size_t> fp;
-            std::optional<std::size_t> fn;
-            std::optional<double> precision;
-            std::optional<double> recall;
-            std::optional<double> f1;
-            std::optional<double> matched_iou;
-            if (value->evaluation.has_value() && !value->evaluation->per_class.empty()) {
-                const auto overall = value->evaluation->overall();
-                tp = overall.tp;
-                fp = overall.fp;
-                fn = overall.fn;
-                precision = overall.precision();
-                recall = overall.recall();
-                f1 = overall.f1();
-                matched_iou = overall.mean_matched_iou();
-            }
-            add_count(tp);
-            add_count(fp);
-            add_count(fn);
-            add_number(precision, metric_text(precision));
-            add_number(recall, metric_text(recall));
-            add_number(f1, metric_text(f1));
-            add_number(matched_iou, metric_text(matched_iou));
-            add_time(reference.inference_time_ms);
-        } else {
-            continue;
+        row.cells = std::visit([&](const auto& record) {
+            return present_result_row(record, context);
+        }, reference.result);
+        row.cells.insert("sample", ResultCell::text(sample_name));
+        row.cells.insert("split", ResultCell{row.split, split_name});
+        row.cells.insert("inference_time_ms", ResultCell::number(reference.inference_time_ms, 2));
+        if (row.cells.size() != spec_.columns.size() ||
+            !std::all_of(spec_.columns.cbegin(), spec_.columns.cend(), [&](const ResultColumnSpec& field) {
+                return row.cells.contains(field.key);
+            })) {
+            qWarning() << "Results field binding mismatch for" << spec_.task;
+            return {};
         }
         if (filter_active) {
-            const QVariant raw = row.sort_values.value(filter_column);
+            const QVariant raw = row.cells.value(filter_key).value;
             if (!raw.isValid() || raw.isNull()) {
                 continue;
             }
@@ -1105,11 +871,6 @@ void ResultsWorkspace::refresh_table() {
         return;
     }
     const auto* result_set = selected_result_set();
-    const QString task = QString::fromStdString(service_->task().task);
-    if (configured_table_task_ != task) {
-        configure_table(task);
-        configured_table_task_ = task;
-    }
     QString previous_sample;
     QString previous_image;
     const int previous_row = table_->currentRow();
@@ -1135,20 +896,22 @@ void ResultsWorkspace::refresh_table() {
         table_->clearContents();
         table_->setRowCount(static_cast<int>(rows_.size()));
         for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-            const RowData& data = rows_[static_cast<size_t>(row)];
+            const ResultRow& data = rows_[static_cast<size_t>(row)];
             if (data.sample_id == previous_sample && data.image_path == previous_image) {
                 selected_row = row;
             }
-            for (int column = 0; column < columns_.size(); ++column) {
-                QTableWidgetItem* item = new QTableWidgetItem(data.cells.value(column));
+            for (int column = 0; column < spec_.columns.size(); ++column) {
+                const ResultColumnSpec& field = spec_.columns[column];
+                const ResultCell cell = data.cells.value(field.key);
+                QTableWidgetItem* item = new QTableWidgetItem(cell.display);
                 item->setFlags(item->flags() & ~Qt::ItemIsEditable);
-                if (columns_[column].numeric) {
+                if (spec_.columns[column].numeric) {
                     item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
                 }
-                if (columns_[column].key == "mean_iou") {
-                    item->setData(Qt::UserRole + 1, data.sort_values.value(column));
+                if (field.show_ratio) {
+                    item->setData(Qt::UserRole + 1, cell.value);
                 }
-                if (column == 0 && !data.tooltip.isEmpty()) {
+                if (field.key == "sample" && !data.tooltip.isEmpty()) {
                     item->setToolTip(data.tooltip);
                 }
                 table_->setItem(row, column, item);
@@ -1205,10 +968,16 @@ void ResultsWorkspace::refresh() {
     rebuild_selectors();
     rebuilding_ = false;
     const QString task = service_ ? QString::fromStdString(service_->task().task) : QString{};
-    if (configured_task_ != task || (task.isEmpty() && !performance_cards_.isEmpty())) {
-        configured_task_ = task;
-        rebuild_performance_cards(task);
+    if (spec_.task != task || (task.isEmpty() && (!performance_cards_.isEmpty() || table_->columnCount() > 0))) {
+        spec_ = find_results_spec(task);
+        sort_column_ = -1;
+        sort_descending_ = false;
+        rebuild_performance_cards();
+        configure_table();
     }
+    empty_copy_->setText(service_ && spec_.task.isEmpty()
+        ? tr("Unsupported results task: %1").arg(task)
+        : tr("No persisted result for this model and weight format."));
     update_empty_state();
     if (!selected_result_set()) {
         rows_.clear();
@@ -1223,6 +992,7 @@ void ResultsWorkspace::refresh() {
         for (const PerformanceCard& card : performance_cards_) {
             if (card.value) {
                 card.value->setText(QStringLiteral("—"));
+                card.value->setToolTip({});
             }
         }
         return;
@@ -1238,8 +1008,8 @@ void ResultsWorkspace::export_results() {
     }
     // Capture one branch and its visible order before opening a nested event loop.
     const InferenceResultSet source = *current;
-    const std::vector<RowData> filtered_rows = rows_;
-    const std::vector<RowData> all_rows = collect_rows(false);
+    const std::vector<ResultRow> filtered_rows = rows_;
+    const std::vector<ResultRow> all_rows = collect_rows(false);
     ResultsExportRequest request;
     request.task = QString::fromStdString(service_->task().task);
     request.model_id = QString::fromStdString(source.model_id);
@@ -1250,7 +1020,7 @@ void ResultsWorkspace::export_results() {
         request.model_name = QString::fromStdString(model->name);
         request.classes = model->classes;
     }
-    for (const Column& column : columns_) {
+    for (const ResultColumnSpec& column : spec_.columns) {
         request.columns.append(column.key);
     }
     const SampleFilterState& filters = filter_state ? *filter_state : local_filter_state_;
@@ -1260,17 +1030,17 @@ void ResultsWorkspace::export_results() {
         return QJsonArray::fromStringList(values);
     };
     request.filters = {{"splits", json_set(filters.splits)}, {"classes", json_set(filters.classes)}};
-    const int metric_column = metric_filter_->currentData().toInt();
-    if (metric_column >= 0 && metric_column < columns_.size()) {
-        request.filters.insert("metric", columns_[metric_column].key);
+    const QString metric_key = metric_filter_->currentData().toString();
+    if (!metric_key.isEmpty()) {
+        request.filters.insert("metric", metric_key);
         request.filters.insert("condition", metric_condition_->currentIndex() == 1 ? "<=" : ">=");
         request.filters.insert("threshold", metric_value_->value());
     }
     // Compute both selectable scopes against this snapshot using the same Core accumulators.
-    const auto scope_metrics = [this, &source](const std::vector<RowData>& rows) {
+    const auto scope_metrics = [this, &source](const std::vector<ResultRow>& rows) {
         std::vector<const ResultReference*> references;
         references.reserve(rows.size());
-        for (const RowData& row : rows) {
+        for (const ResultRow& row : rows) {
             references.push_back(&source.samples.at(row.result_index));
         }
         return service_->metrics(source, references);
@@ -1303,14 +1073,14 @@ void ResultsWorkspace::export_results() {
     performance->setObjectName("resultsExportPerformance");
     performance->setChecked(true);
     layout->addWidget(performance);
-    QCheckBox* predictions = new QCheckBox(request.task == "od" ? tr("Detection boxes (CSV)") :
-        request.task == "ad" ? tr("Anomaly maps") : tr("Prediction masks"), &dialog);
+    const ResultExportSpec options = spec_.exports;
+    QCheckBox* predictions = new QCheckBox(options.prediction_title, &dialog);
     predictions->setObjectName("resultsExportPredictions");
-    predictions->setVisible(request.task != "cls");
+    predictions->setVisible(!options.prediction_title.isEmpty());
     layout->addWidget(predictions);
-    QCheckBox* visualizations = new QCheckBox(request.task == "cls" ? tr("Existing heatmaps") : tr("Existing visualizations"), &dialog);
+    QCheckBox* visualizations = new QCheckBox(options.visualization_title, &dialog);
     visualizations->setObjectName("resultsExportVisualizations");
-    visualizations->setVisible(request.task != "od");
+    visualizations->setVisible(!options.visualization_title.isEmpty());
     layout->addWidget(visualizations);
     QLabel* availability = new QLabel(&dialog);
     availability->setWordWrap(true);
@@ -1319,36 +1089,23 @@ void ResultsWorkspace::export_results() {
     buttons->button(QDialogButtonBox::Save)->setText(tr("Export"));
     layout->addWidget(buttons);
     const auto update_options = [&] {
-        const std::vector<RowData>& rows = scope->currentIndex() == 0 ? filtered_rows : all_rows;
-        size_t masks = 0;
-        size_t visuals = 0;
-        for (const RowData& row : rows) {
-            std::visit([&](const auto& value) {
-                using Result = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
-                    masks += QFileInfo(QString::fromStdString(value.mask_path)).isFile();
-                    visuals += QFileInfo(QString::fromStdString(value.visualization_path)).isFile();
-                } else if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
-                    masks += QFileInfo(QString::fromStdString(value.map_path)).isFile();
-                    visuals += QFileInfo(QString::fromStdString(value.heatmap_path)).isFile();
-                } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
-                    visuals += QFileInfo(QString::fromStdString(value.heatmap_path)).isFile();
-                }
-            }, source.samples.at(row.result_index).result);
+        const std::vector<ResultRow>& rows = scope->currentIndex() == 0 ? filtered_rows : all_rows;
+        qulonglong files = 0;
+        qulonglong visuals = 0;
+        for (const ResultRow& row : rows) {
+            const ResultExportAssets assets = resolve_export_assets(source.samples.at(row.result_index));
+            files += !assets.prediction.isEmpty() && QFileInfo(assets.prediction).isFile();
+            visuals += !assets.visualization.isEmpty() && QFileInfo(assets.visualization).isFile();
         }
         const qulonglong count = static_cast<qulonglong>(rows.size());
         QString text;
-        if (request.task == "ad") {
-            text = tr("Available maps: %1/%2; visualizations: %3/%2.")
-                .arg(static_cast<qulonglong>(masks)).arg(count).arg(static_cast<qulonglong>(visuals));
-        } else if (request.task == "sg") {
-            text = tr("Available masks: %1/%2; visualizations: %3/%2.")
-                .arg(static_cast<qulonglong>(masks)).arg(count).arg(static_cast<qulonglong>(visuals));
-        } else if (request.task == "cls") {
-            text = tr("Available heatmaps: %1/%2.").arg(static_cast<qulonglong>(visuals)).arg(count);
+        if (!options.prediction_field.isEmpty()) {
+            text = options.availability.arg(files).arg(count).arg(visuals);
+        } else if (!options.visualization_title.isEmpty()) {
+            text = options.availability.arg(visuals).arg(count);
         }
-        const bool missing = (predictions->isChecked() && (request.task == "sg" || request.task == "ad") && masks != rows.size()) ||
-            (visualizations->isChecked() && visuals != rows.size());
+        const bool missing = (predictions->isChecked() && !options.prediction_field.isEmpty() && files != count) ||
+            (visualizations->isChecked() && visuals != count);
         if (missing) {
             text += '\n' + tr("Some requested files are missing. Change the filter or uncheck that content to export.");
         }
@@ -1380,23 +1137,14 @@ void ResultsWorkspace::export_results() {
     request.performance = performance->isChecked();
     request.predictions = predictions->isChecked();
     request.visualizations = visualizations->isChecked();
-    const std::vector<RowData>& rows = filtered ? filtered_rows : all_rows;
+    const std::vector<ResultRow>& rows = filtered ? filtered_rows : all_rows;
     request.rows.reserve(rows.size());
-    for (const RowData& row : rows) {
+    for (const ResultRow& row : rows) {
         ResultsExportRow exported;
         exported.image_id = QString("image_%1").arg(static_cast<qulonglong>(row.result_index + 1), 6, 10, QLatin1Char('0'));
-        exported.values = row.sort_values;
         exported.reference = source.samples.at(row.result_index);
-        for (int index = 0; index < request.columns.size(); ++index) {
-            if (request.columns[index] == "split") {
-                exported.values[index] = row.split;
-            }
-            if (request.columns[index] == "target") {
-                const auto* classification = std::get_if<jocelin::result::cls::ClsResult>(&exported.reference.result);
-                if (classification && !classification->target_class) {
-                    exported.values[index] = QVariant{};
-                }
-            }
+        for (const QString& key : request.columns) {
+            exported.values.append(row.cells.value(key).value);
         }
         request.rows.push_back(std::move(exported));
     }

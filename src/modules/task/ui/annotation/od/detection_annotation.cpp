@@ -1,6 +1,6 @@
 #include "modules/task/ui/annotation/tools/roi_editor.h"
 #include "modules/task/ui/annotation/shared/annotation_classes_panel.h"
-#include "modules/task/ui/annotation/od/canvas/detection_canvas.h"
+#include "modules/task/ui/annotation/editors/box_canvas.h"
 #include "modules/task/ui/annotation/shared/annotation_panels.h"
 #include "modules/task/ui/annotation/shared/annotation_image_info.h"
 #include "modules/task/ui/samples/annotation_samples.h"
@@ -449,7 +449,18 @@ void DetectionAnnotationWidget::refresh_prediction() {
             [this](const ResultReference& value) { return value.source_sample_id == current_sample_id_; });
         if (record != result->samples.end()) {
             if (const auto* detection = std::get_if<jocelin::result::od::OdResult>(&record->result)) {
-                canvas_->set_prediction(detection, model->classes);
+                QVector<DetectionCanvas::Prediction> predictions;
+                for (const auto& box : detection->detections) {
+                    const int label = box.class_label;
+                    const QString name = label >= 0 && static_cast<size_t>(label) < model->classes.size()
+                        ? QString::fromStdString(model->classes[label].name) : QString{};
+                    const QString score = box.score
+                        ? QStringLiteral(" %1").arg(*box.score, 0, 'f', 2) : QString{};
+                    predictions.append(DetectionCanvas::Prediction{
+                        name, score, present_detection(box, model->classes, service_->binding().classes)});
+                }
+                canvas_->set_prediction(QSize(detection->source_size.width, detection->source_size.height),
+                                        std::move(predictions));
                 result_details_->setText(detection_result_summary(*detection));
                 if (evaluation_details_) {
                     if (!detection->evaluation.has_value() || detection->evaluation->per_class.empty()) {
@@ -474,7 +485,7 @@ void DetectionAnnotationWidget::refresh_prediction() {
             }
         }
     }
-    canvas_->set_prediction(nullptr, {});
+    canvas_->set_prediction({}, {});
     result_details_->setText(tr("No inference result for this image."));
     if (evaluation_details_) {
         evaluation_details_->clear();

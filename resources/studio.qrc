@@ -40,6 +40,9 @@
     <file alias="convert.svg">icons/convert.svg</file>
     <file alias="play.svg">icons/play.svg</file>
     <file alias="stop.svg">icons/stop.svg</file>
+    <file alias="import.svg">icons/import.svg</file>
+    <file alias="select-all.svg">icons/select-all.svg</file>
+    <file alias="smart-split.svg">icons/smart-split.svg</file>
     <file alias="export.svg">icons/export.svg</file>
     <file alias="lock.svg">icons/lock.svg</file>
     <file alias="new-project.svg">icons/new-project.svg</file>

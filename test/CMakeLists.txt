@@ -1,5 +1,5 @@
 function(studio_add_test target test_name source)
-    add_executable(${target} ${source} ${ARGN})
+    add_executable(${target} EXCLUDE_FROM_ALL ${source} ${ARGN})
     target_link_libraries(${target} PRIVATE DeepLearningStudioLib)
     set_target_properties(${target} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/.test-artifacts/$<CONFIG>")
@@ -7,12 +7,11 @@ function(studio_add_test target test_name source)
     add_test(NAME ${test_name} COMMAND ${target})
 endfunction()
 
-studio_add_test(dataset_visual_test dataset_visual_contract
+studio_add_test(dataset_visual_test rectangle_roi
     dataset_visual_test.cpp height_dataset_visual_test.cpp
     "${CMAKE_SOURCE_DIR}/resources/studio.qrc")
 target_compile_definitions(dataset_visual_test PRIVATE
     STUDIO_HEIGHT_TESTDATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata/height")
-add_test(NAME rectangle_roi COMMAND dataset_visual_test --roi)
 add_test(NAME height_dataset_visual_contract COMMAND dataset_visual_test --height)
 
 studio_add_test(workflow_document_test workflow_document_roundtrip

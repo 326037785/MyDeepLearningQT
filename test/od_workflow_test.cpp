@@ -358,7 +358,7 @@ int main(int argc, char** argv) try {
         !std::get<jocelin::result::od::OdResult>(saved->samples.front().result).evaluation->matching.has_value() &&
         std::get<jocelin::result::od::OdResult>(saved->samples.front().result).evaluation->per_class.size() == 2,
         "OD inference result and single-image evaluation did not reopen on the trained Weight branch");
-    const auto reopened_metrics = recovered.detection_metrics(*saved);
+    const auto& reopened_metrics = std::get<jocelin::metric::od::OdScopeMetrics>(recovered.full_metrics(*saved));
     require(reopened_metrics.available() && reopened_metrics.sample_count == 1 &&
         reopened_metrics.per_class.size() == 2,
         "OD reopened evaluation did not aggregate through Core");

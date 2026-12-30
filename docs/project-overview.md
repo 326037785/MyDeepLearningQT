@@ -1,5 +1,7 @@
 # DeepLearningQT
 
+For Task UI architecture, see the [Task boundaries, page pipelines and migration plan](task-architecture.md).
+
 `DeepLearningQT` is the Qt frontend for `DeepLearning::Core`. Qt owns Project interaction, Workflow topology, Node assets and UI selection. Core owns task data, model computation, training, inference and metrics.
 
 ## Project and Node ownership
@@ -64,7 +66,7 @@ Replacement then writes the new Dataset and synchronizes fresh bindings. Reviewi
 
 `jocelin::model::ModelList` is the Core model container held by each `TaskNodeConfig`. Training, Inference and Results access that Node's same list through `TaskWorkspaceService`.
 
-One `ModelEntry` represents one logical model created by training or external import. New, Inherit and Transfer create rows. Pause and Resume continue an unfinished row. Model conversion adds `ModelWeight` branches to the same row and records their source through `parent_weight_id`.
+One `ModelEntry` represents one logical model created by training or external import. Starting training with or without a selected model creates a row. Pause and Resume continue an unfinished row. Model conversion adds `ModelWeight` branches to the same row and records their source through `parent_weight_id`.
 
 The owning TaskNode determines the list's task type. Model selection and validation use the complete Task–Capacity–Index specification. Indices start at 0 independently for each Task and Capacity. Rows may also have different input sizes and class schemas. The UI's model Capacity corresponds to `model_scale`. Dataset `bucket_capacity` is the number of input images per sample. [Registered model specifications](inference_model_weight_handle.md#62-网络文件命名)
 

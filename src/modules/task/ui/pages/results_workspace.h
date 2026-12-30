@@ -1,6 +1,7 @@
 #pragma once
 
 #include "modules/task/ui/samples/sample_filter.h"
+#include "modules/task/presentation/results_spec.h"
 
 #include <common/model/model_list.h>
 #include <QString>
@@ -39,39 +40,21 @@ public:
     void export_results();
 
 private:
-    struct Column {
-        QString key;
-        QString title;
-        bool numeric = false;
-    };
-    struct RowData {
-        size_t result_index = 0;
-        QString split;
-        bool included = false;
-        QString sample_id;
-        QString image_path;
-        bool openable = false;
-        QStringList cells;
-        QVector<QVariant> sort_values;
-        QString tooltip;
-        int order = 0;
-    };
     struct PerformanceCard {
-        QString key;
+        ResultMetricSpec field;
         QLabel* value = nullptr;
     };
 
     const InferenceResultSet* selected_result_set() const;
     void bind_sample_filter();
     void rebuild_selectors();
-    void rebuild_performance_cards(const QString& task);
-    void configure_table(const QString& task);
+    void rebuild_performance_cards();
+    void configure_table();
     void refresh_performance();
     void refresh_table();
-    std::vector<RowData> collect_rows(bool filtered) const;
+    std::vector<ResultRow> collect_rows(bool filtered) const;
     void sort_rows();
     void update_empty_state();
-    void set_performance_value(const QString& key, const QString& text);
 
     TaskWorkspaceService* service_ = nullptr;
     TaskWorkspaceService* bound_filter_service_ = nullptr;
@@ -79,8 +62,7 @@ private:
     bool rebuilding_ = false;
     bool active_ = true;
     bool dirty_ = true;
-    QString configured_task_;
-    QString configured_table_task_;
+    TaskResultsSpec spec_;
 
     QComboBox* model_combo_ = nullptr;
     QComboBox* weight_combo_ = nullptr;
@@ -107,8 +89,8 @@ private:
     QLabel* selected_sample_ = nullptr;
     QPushButton* open_annotation_ = nullptr;
 
-    QVector<Column> columns_;
-    std::vector<RowData> rows_;
+    QLabel* empty_copy_ = nullptr;
+    std::vector<ResultRow> rows_;
     int sort_column_ = -1;
     bool sort_descending_ = false;
 };

@@ -1,4 +1,4 @@
-#include "modules/task/ui/annotation/sg/annotation_region_edit_service.h"
+#include "modules/task/ui/annotation/editors/annotation_region_edit_service.h"
 
 #include <QPainter>
 #include <QTransform>

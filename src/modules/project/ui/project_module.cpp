@@ -1,4 +1,5 @@
 #include "modules/project/ui/project_module.h"
+#include "modules/project/ui/project_operation.h"
 #include "common/diagnostics/exception.h"
 #include "app/main_window.h"
 #include "modules/project/ui/project_home.h"
@@ -7,11 +8,7 @@
 #include "modules/project/ui/dialogs/save_project_as_dialog.h"
 #include "common/ui/icon_provider.h"
 #include <QAction>
-#include <QCloseEvent>
-#include <QFutureWatcher>
-#include <QProgressDialog>
 #include <QScopedValueRollback>
-#include <QtConcurrent/QtConcurrentRun>
 #include <exception>
 #include <QDockWidget>
 #include <QFileDialog>
@@ -30,57 +27,6 @@
 #include <QVBoxLayout>
 
 namespace studio {
-namespace {
-
-class ProjectProgressDialog final : public QProgressDialog {
-public:
-    using QProgressDialog::QProgressDialog;
-    void reject() override {}
-protected:
-    void closeEvent(QCloseEvent* event) override { event->ignore(); }
-};
-
-template<typename Operation>
-void run_project_operation(ProjectManager& project, QWidget& parent,
-                           const QString& message, Operation operation) {
-    ProjectProgressDialog progress(message, QString(), 0, 0, &parent);
-    progress.setWindowTitle(message);
-    progress.setWindowModality(Qt::ApplicationModal);
-    progress.setWindowFlags(Qt::Dialog | Qt::CustomizeWindowHint | Qt::WindowTitleHint);
-    progress.setCancelButton(nullptr);
-    progress.setMinimumDuration(0);
-    progress.setMinimumWidth(320);
-    progress.setAutoClose(false);
-    progress.setAutoReset(false);
-    // Views keep reading the current project while the worker owns a separate copy.
-    // Publish only on the UI thread, after all I/O succeeds.
-    ProjectManager candidate = project;
-    std::exception_ptr failure;
-    QFutureWatcher<void> watcher;
-    QObject::connect(&watcher, &QFutureWatcher<void>::finished, &progress, &QDialog::accept);
-    watcher.setFuture(QtConcurrent::run([&candidate, &failure, operation] {
-        try {
-            operation(candidate);
-        } catch (...) {
-            failure = std::current_exception();
-        }
-    }));
-    progress.exec();
-    watcher.waitForFinished();
-    if (failure) {
-        std::rethrow_exception(failure);
-    }
-    // Saving must retain the addresses of WorkflowDocument/graph objects bound to views.
-    if (project.workflows().size() == candidate.workflows().size()) {
-        for (size_t index = 0; index < project.workflows().size(); ++index) {
-            project.workflows()[index] = std::move(candidate.workflows()[index]);
-        }
-        candidate.workflows() = std::move(project.workflows());
-    }
-    project = std::move(candidate);
-}
-
-} // namespace
 
 ProjectModule::ProjectModule(ProjectManager& project, MainWindow& shell)
     : QObject(&shell), project_(project), shell_(shell) {

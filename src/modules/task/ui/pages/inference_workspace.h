@@ -22,12 +22,10 @@ class QListWidget;
 class QProgressBar;
 class QPushButton;
 class QSpinBox;
-class QStackedWidget;
 
 namespace studio {
 
-class ClassificationCanvas;
-class ImageResultCanvas;
+class InferenceCanvasHost;
 class InferenceFilterPanel;
 class OdInferenceFilterContent;
 class SgInferenceFilterContent;
@@ -67,7 +65,6 @@ public:
 private:
     void update_sample_rows(bool restore_scope);
     InferencePreviewIndex previews_;
-    QString canvas_key_;
     bool active_ = true;
     bool canvas_dirty_ = true;
     void update_models();
@@ -88,9 +85,7 @@ private:
     QListWidget* images_ = nullptr;
     SampleFilter* sample_filter_ = nullptr;
     QLineEdit* sample_search_ = nullptr;
-    QStackedWidget* canvas_stack_ = nullptr;
-    ImageResultCanvas* segmentation_canvas_ = nullptr;
-    ClassificationCanvas* classification_canvas_ = nullptr;
+    InferenceCanvasHost* canvas_ = nullptr;
     QCheckBox* overlay_layer_ = nullptr;
     QComboBox* device_type_ = nullptr;
     QComboBox* device_ = nullptr;

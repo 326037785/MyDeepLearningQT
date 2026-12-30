@@ -1,3 +1,4 @@
+#include "modules/task/application/training/training_fields.h"
 #include "modules/settings/application/annotation_preferences.h"
 #include <QTemporaryDir>
 #include "modules/execution/integration/training_job.h"
@@ -140,7 +141,7 @@ TrainingOutcome TrainingJob::run(jocelin::training::TrainingRequest& request, in
                 return false;
             }
         };
-        if (request.config.tool_type == jocelin::config::ToolType::Ad && request.config.model_scale == jocelin::config::ModelScale::S) {
+        if (training_uses_fit(request.config.tool_type, request.config.model_scale, request.config.model_index)) {
             const auto stop_requested = [this] {
                 const std::lock_guard<std::mutex> lock(command_mutex_);
                 return command_ == Command::Stop;

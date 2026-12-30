@@ -1,4 +1,7 @@
 #pragma once
+#include "modules/task/ui/annotation/editors/class_assignment_panel.h"
+
+#include "modules/task/ui/annotation/editors/image_heatmap_canvas.h"
 
 #include "modules/workflow/model/workflow.h"
 #include "modules/task/ui/results/result_inspection.h"
@@ -27,27 +30,10 @@ class RoiEditor;
 
 class SampleBrowser;
 
-class ClassificationCanvas final : public QLabel {
-public:
-    explicit ClassificationCanvas(QWidget* parent = nullptr, QLabel* overlay = nullptr);
-    void set_image(const QImage& image);
-    void set_heatmap(const QImage& image);
-    void set_heatmap_visible(bool visible);
-    void clear_canvas();
-
-protected:
-    void resizeEvent(QResizeEvent* event) override;
-
-private:
-    void update_view();
-    QLabel* overlay_ = nullptr;
-    QImage image_;
-    QImage heatmap_;
-    bool heatmap_visible_ = false;
-};
-
 class ClassificationAnnotationWidget final : public QWidget {
 public:
+    ClassAssignmentPanel* assignment() const { return assignment_; }
+    QListWidget* class_list() const { return classes_; }
     SampleBrowser* browser() const { return images_; }
     RoiEditor* roi_editor = nullptr;
     explicit ClassificationAnnotationWidget(QWidget* parent = nullptr, QTabWidget* inspector = nullptr);
@@ -63,8 +49,6 @@ public:
 
     std::function<std::vector<AnnotationClass>(const QString&)> class_add_requested;
     std::function<void(const std::vector<std::string>&, int)> class_assigned;
-    std::function<void(const std::string&, int)> class_move_requested;
-    std::function<void(const std::string&)> class_remove_requested;
     std::function<void(const std::vector<std::string>&, const std::string&)>
         sample_split_requested;
 
@@ -98,6 +82,7 @@ private:
     QImage current_image_;
     QImage current_heatmap_;
     SampleBrowser* images_ = nullptr;
+    ClassAssignmentPanel* assignment_ = nullptr;
     QListWidget* classes_ = nullptr;
     QLabel* context_ = nullptr;
     ClassificationCanvas* preview_ = nullptr;

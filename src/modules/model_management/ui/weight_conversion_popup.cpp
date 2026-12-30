@@ -78,15 +78,17 @@ QPushButton[primary=true] { text-align: center; }
     const bool onnx_supported = can_convert_weight(model, source, WeightType::Onnx);
     const bool openvino_supported = can_convert_weight(model, source, WeightType::OpenVino);
     const QString unavailable = tr("Conversion is not available for this model or format.");
-    if (!onnx_supported) {
-        onnx->setToolTip(unavailable);
-        onnx->setProperty("conversionUnavailable", true);
-    }
-    tensorrt->setToolTip(unavailable);
-    tensorrt->setProperty("conversionUnavailable", true);
-    if (!openvino_supported) {
-        openvino->setToolTip(unavailable);
-        openvino->setProperty("conversionUnavailable", true);
+    onnx->setEnabled(jocelin::model::find_weights(model, WeightType::Onnx).empty());
+    openvino->setEnabled(jocelin::model::find_weights(model, WeightType::OpenVino).empty());
+    tensorrt->setEnabled(jocelin::model::find_weights(model, WeightType::TensorRt).empty());
+    for (QPushButton* button : {onnx, tensorrt, openvino}) {
+        const bool supported = (button == onnx && onnx_supported) || (button == openvino && openvino_supported);
+        if (!button->isEnabled() || !supported) {
+            button->setProperty("conversionUnavailable", true);
+        }
+        if (button->isEnabled() && !supported) {
+            button->setToolTip(unavailable);
+        }
     }
 
     const auto update = [=] {
@@ -103,13 +105,17 @@ QPushButton[primary=true] { text-align: center; }
             gpu->setChecked(true);
         }
         convert->setEnabled((onnx->isChecked() && onnx_supported) || (use_openvino && openvino_supported));
-        convert->setToolTip(convert->isEnabled() ? QString{} : unavailable);
+        convert->setToolTip(group->checkedButton() && !convert->isEnabled() ? unavailable : QString{});
         adjustSize();
     };
     connect(group, qOverload<QAbstractButton*>(&QButtonGroup::buttonClicked), this,
         [update](QAbstractButton*) { update(); });
     connect(convert, &QPushButton::clicked, this, &QDialog::accept);
-    onnx->setChecked(true);
+    if (onnx->isEnabled()) {
+        onnx->setChecked(true);
+    } else if (openvino->isEnabled()) {
+        openvino->setChecked(true);
+    }
     update();
 }
 

@@ -1,5 +1,6 @@
 #include "modules/task/ui/results/image_result_canvas.h"
 
+#include "modules/task/presentation/preview_layers.h"
 #include <QImageReader>
 #include <QMouseEvent>
 #include <QPainter>
@@ -76,6 +77,12 @@ void ImageResultCanvas::clear() {
     viewport_.reset();
     pan_.end();
     update();
+}
+
+void ImageResultCanvas::set_prediction(PreviewLayers layers) {
+    Q_ASSERT(layers.mask.isNull() || layers.heatmap.isNull());
+    set_prediction_overlay(layers.mask.isNull() ? layers.heatmap : layers.mask);
+    set_result_items(std::move(layers.boxes), layers.source_size);
 }
 
 void ImageResultCanvas::set_prediction_overlay(const QImage& image) {

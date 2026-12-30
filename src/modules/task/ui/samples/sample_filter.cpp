@@ -1,4 +1,5 @@
 #include "modules/task/ui/samples/sample_filter.h"
+#include "modules/task/application/task_sample_policy.h"
 #include "modules/task/application/task_workspace_service.h"
 
 #include <QHBoxLayout>
@@ -96,7 +97,8 @@ void SampleFilter::refresh_classes() {
     if (service_ && service_->source_node_id() != 0) {
         const auto& classes = service_->binding().classes;
         QSet<QString> valid;
-        for (size_t i = service_->task().task == "sg" ? 1 : 0; i < classes.size(); ++i) {
+        const TaskSamplePolicy policy(service_->task().task);
+        for (const int i : policy.filterable_classes(classes.size())) {
             const QString id = QString::fromStdString(classes[i].id);
             valid.insert(id);
             add_option(classes_, QString::fromStdString(classes[i].name), id);
@@ -132,28 +134,7 @@ bool SampleFilter::matches(const TaskSampleBinding& sample) const {
     if (state_->classes.isEmpty()) {
         return true;
     }
-    if (sample.annotation_state != "annotated" || !service_) {
-        return false;
-    }
-    const std::string& task = service_->task().task;
-    if (task == "cls") {
-        return labels_.contains(sample.class_label);
-    }
-    if (task == "od") {
-        for (const auto& box : sample.bbox_comps) {
-            if (labels_.contains(box.class_label)) {
-                return true;
-            }
-        }
-    } else {
-        for (const auto& region : sample.regions) {
-            for (const auto& run : region.vRun) {
-                if (run.label > 0 && labels_.contains(run.label)) {
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
+    return service_ && !labels_.isEmpty() &&
+        TaskSamplePolicy(service_->task().task).matches_class(sample, labels_);
 }
 } // namespace studio

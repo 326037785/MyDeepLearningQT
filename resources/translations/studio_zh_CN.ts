@@ -2,6 +2,98 @@
 <TS version="2.1" language="zh_CN" sourcelanguage="en">
   <context>
     <name>QObject</name>
+    <message>
+        <source>No enabled split accepts sample %1. Enable Test or change the sample scope.</source>
+        <translation>样本 %1 无法分配到已启用的集合。请将测试集比例设为正数或调整样本范围。</translation>
+    </message>
+    <message>
+        <source>Unsupported sample task.</source>
+        <translation>不支持该任务的样本划分。</translation>
+    </message>
+    <message>
+        <source>Cannot apply split</source>
+        <translation>无法应用划分</translation>
+    </message>
+    <message>
+        <source>Unsupported results task: %1</source>
+        <translation>不支持该任务的结果展示：%1</translation>
+    </message>
+    <message>
+        <source>Unsupported inference task: %1</source>
+        <translation>不支持该推理任务：%1</translation>
+    </message>
+    <message>
+        <source>Choose a .json, .yaml or .yml file.</source>
+        <translation>请选择 .json、.yaml 或 .yml 文件。</translation>
+    </message>
+    <message>
+        <source>Expected a YAML mapping.</source>
+        <translation>此处需要 YAML 键值对。</translation>
+    </message>
+    <message>
+        <source>Duplicate field: %1</source>
+        <translation>字段 %1 重复。</translation>
+    </message>
+    <message>
+        <source>Expected an image path.</source>
+        <translation>此处需要图片路径。</translation>
+    </message>
+    <message>
+        <source>Invalid value for %1.</source>
+        <translation>字段 %1 的值无效。</translation>
+    </message>
+    <message>
+        <source>JSON error at byte %1: %2</source>
+        <translation>JSON 在第 %1 字节处出错，%2</translation>
+    </message>
+    <message>
+        <source>Expected one document containing only the samples array.</source>
+        <translation>文件须为单个文档，顶层仅包含 samples 数组。</translation>
+    </message>
+    <message>
+        <source>Sample %1 requires sample_id, image_paths and split.</source>
+        <translation>第 %1 条记录须包含 sample_id、image_paths 和 split。</translation>
+    </message>
+    <message>
+        <source>Invalid image path for %1.</source>
+        <translation>样本 %1 的图片路径无效。</translation>
+    </message>
+    <message>
+        <source>There are no samples to export.</source>
+        <translation>没有可导出的样本。</translation>
+    </message>
+    <message>
+        <source>The split file contains no samples.</source>
+        <translation>划分文件不包含样本。</translation>
+    </message>
+    <message>
+        <source>Repeated sample ID: %1</source>
+        <translation>样本 ID 重复，%1。</translation>
+    </message>
+    <message>
+        <source>Sample %1 is missing. Use exclude to omit it.</source>
+        <translation>缺少样本 %1。如需排除，请将 split 填为 exclude。</translation>
+    </message>
+    <message>
+        <source>Image paths or their order changed for sample %1.</source>
+        <translation>样本 %1 的图片路径或顺序与当前任务不一致。</translation>
+    </message>
+    <message>
+        <source>Sample %1 requires train, val, test or exclude.</source>
+        <translation>样本 %1 的 split 须填为 train、val、test 或 exclude。</translation>
+    </message>
+    <message>
+        <source>AD train and val require OK samples. Check %1 (%2).</source>
+        <translation>异常检测训练集和验证集仅接受 OK 样本，请检查 %1（%2）。</translation>
+    </message>
+    <message>
+        <source>Unknown sample ID: %1</source>
+        <translation>找不到样本 ID %1。</translation>
+    </message>
+    <message>
+        <source>The split excludes every sample.</source>
+        <translation>划分文件排除了所有样本。</translation>
+    </message>
     <message><source>Repair mode</source><translation>修补模式</translation></message>
     <message><source>Light</source><translation>轻度</translation></message>
     <message><source>Medium</source><translation>中度</translation></message>
@@ -325,6 +417,12 @@
     </message>
   </context>
   <context>
+    <name>studio::ModelActions</name>
+    <message><source>Deleting models…</source><translation>正在删除模型…</translation></message>
+    <message><source>Deleting weights…</source><translation>正在删除权重…</translation></message>
+    <message><source>Clearing models…</source><translation>正在清空模型列表…</translation></message>
+</context>
+<context>
     <name>studio::ProjectModule</name>
     <message><source>Close DeepLearning Studio?</source><translation>确定关闭 DeepLearning Studio 吗？</translation></message>
     <message><source>Saving project…</source><translation>正在保存项目…</translation></message>
@@ -764,6 +862,82 @@ Cancel keeps Project data unchanged; unavailable weights cannot be used for trai
   </context>
   <context>
     <name>QWidget</name>
+    <message>
+        <source>Export split template</source>
+        <translation>导出划分模板</translation>
+    </message>
+    <message>
+        <source>Export current split</source>
+        <translation>导出当前划分</translation>
+    </message>
+    <message>
+        <source>Exported %1 samples to %2</source>
+        <translation>已将 %1 个样本导出到 %2</translation>
+    </message>
+    <message>
+        <source>Train  %1     Val  %2     Test  %3     Excluded  %4</source>
+        <translation>训练集  %1     验证集  %2     测试集  %3     排除  %4</translation>
+    </message>
+    <message>
+        <source>Replace the split for all samples in this task?</source>
+        <translation>替换当前任务全部样本的划分和选择状态？</translation>
+    </message>
+    <message>
+        <source>Training may derive validation samples from Train.</source>
+        <translation>未指定验证集，训练时可能从训练集派生验证样本。</translation>
+    </message>
+    <message>
+        <source>Apply</source>
+        <translation>应用</translation>
+    </message>
+    <message>
+        <source>Cannot import split</source>
+        <translation>无法导入划分</translation>
+    </message>
+    <message>
+        <source>Imported split from %1</source>
+        <translation>已从 %1 导入划分</translation>
+    </message>
+    <message>
+        <source>Select all visible samples</source>
+        <translation>全选可见样本</translation>
+    </message>
+    <message>
+        <source>Import split</source>
+        <translation>导入划分</translation>
+    </message>
+    <message>
+        <source>Export split</source>
+        <translation>导出划分</translation>
+    </message>
+    <message>
+        <source>Template</source>
+        <translation>模板</translation>
+    </message>
+    <message>
+        <source>Current split</source>
+        <translation>当前划分</translation>
+    </message>
+    <message>
+        <source>Smart Split</source>
+        <translation>智能划分</translation>
+    </message>
+    <message>
+        <source>Filter</source>
+        <translation>筛选</translation>
+    </message>
+    <message>
+        <source>Filter (active)</source>
+        <translation>筛选中</translation>
+    </message>
+    <message>
+        <source>Filter samples by split and class</source>
+        <translation>按划分和类别筛选样本</translation>
+    </message>
+    <message>
+        <source>Set split ratios and seed for visible samples</source>
+        <translation>设置可见样本的划分比例和随机种子</translation>
+    </message>
     <message><source>Inference failed. See Activity Log for details.</source><translation>推理失败。详情请查看活动日志。</translation></message>
     <message><source>Square training image size</source><translation>训练图像尺寸</translation></message>
     <message><source>TP / FP / FN</source><translation>TP / FP / FN</translation></message>

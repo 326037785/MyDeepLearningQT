@@ -1,4 +1,5 @@
 #include "modules/task/ui/pages/runtime_review.h"
+#include "modules/task/ui/results/inference_canvas_spec.h"
 
 #include "modules/task/application/annotation/segmentation_annotation_state.h"
 #include "modules/task/application/task_workspace_service.h"
@@ -138,6 +139,10 @@ void RuntimeReview::show_image(int image_index) {
     caption_->clear();
     caption_->setToolTip({});
     label_->clear();
+    if (inference_canvas_mode(service_.task().task) == InferenceCanvasMode::Unsupported) {
+        caption_->setText(QObject::tr("Unsupported inference task: %1").arg(QString::fromStdString(service_.task().task)));
+        return;
+    }
     const int index = samples_->current_source_index();
     const auto& binding = service_.binding();
     if (index < 0 || index >= static_cast<int>(binding.samples.size())) { return; }
@@ -206,9 +211,8 @@ void RuntimeReview::refresh_prediction(const QString& key) {
     if (!prediction_dirty_ || isHidden()) { return; }
     prediction_dirty_ = false;
     PreviewLayers layers = previews_->lookup(service_, image_path_, current_sample_id());
-    canvas_->set_prediction_overlay(layers.overlay);
-    canvas_->set_result_items(std::move(layers.boxes), layers.source_size);
     prediction_->setText(layers.prediction.isEmpty() ? QString{} : tr("Prediction: %1").arg(layers.prediction));
+    canvas_->set_prediction(std::move(layers));
 }
 
 } // namespace studio

@@ -71,81 +71,6 @@ QIcon class_icon(int index, const std::vector<AnnotationClass>& classes) {
 
 } // namespace
 
-ClassificationCanvas::ClassificationCanvas(QWidget* parent, QLabel* overlay)
-    : QLabel(parent), overlay_(overlay) {
-    setAlignment(Qt::AlignCenter);
-    setProperty("imagePreview", true);
-    setStyleSheet(QStringLiteral("padding: 0;"));
-    setMinimumSize(480, 320);
-    setText(tr("Select an image"));
-    if (overlay_) {
-        overlay_->setParent(this);
-        overlay_->hide();
-    }
-}
-
-void ClassificationCanvas::set_image(const QImage& image) {
-    image_ = image;
-    update_view();
-}
-
-void ClassificationCanvas::set_heatmap(const QImage& image) {
-    heatmap_ = image;
-    update_view();
-}
-
-void ClassificationCanvas::set_heatmap_visible(bool visible) {
-    heatmap_visible_ = visible;
-    update_view();
-}
-
-void ClassificationCanvas::clear_canvas() {
-    image_ = {};
-    heatmap_ = {};
-    clear();
-    setText(tr("Select an image"));
-    if (overlay_) {
-        overlay_->hide();
-    }
-}
-
-void ClassificationCanvas::resizeEvent(QResizeEvent* event) {
-    QLabel::resizeEvent(event);
-    update_view();
-}
-
-void ClassificationCanvas::update_view() {
-    if (image_.isNull()) {
-        setPixmap({});
-        if (overlay_) {
-            overlay_->hide();
-        }
-        if (text().isEmpty()) {
-            setText(tr("Select an image"));
-        }
-        return;
-    }
-    const QSize available = ImageViewportTransform::fit_viewport(contentsRect().size(), ThemeTokens::Space3).size();
-    QPixmap frame = QPixmap::fromImage(image_).scaled(
-        available, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    if (!frame.isNull() && heatmap_visible_ && !heatmap_.isNull()) {
-        QPainter painter(&frame);
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.setOpacity(0.42);
-        painter.drawImage(frame.rect(), heatmap_);
-    }
-    setPixmap(frame);
-    if (overlay_) {
-        const QRect image_rect = QStyle::alignedRect(layoutDirection(), alignment(), frame.size(), contentsRect());
-        const QRect bounds = image_rect.adjusted(8, 8, -8, -8);
-        overlay_->setVisible(bounds.isValid() && !overlay_->text().isEmpty());
-        if (bounds.isValid()) {
-            const int width = std::min(bounds.width(), overlay_->sizeHint().width());
-            const int height = std::min(bounds.height(), overlay_->heightForWidth(width));
-            overlay_->setGeometry(bounds.right() - width + 1, bounds.top(), width, height);
-        }
-    }
-}
 
 ClassificationAnnotationWidget::ClassificationAnnotationWidget(QWidget* parent, QTabWidget* inspector) : QWidget(parent) {
     setObjectName("classificationAnnotationWorkspace");
@@ -260,62 +185,14 @@ ClassificationAnnotationWidget::ClassificationAnnotationWidget(QWidget* parent, 
     images_->visibility_changed = [this] { roi_editor->refresh_actions(); };
     connect(roi_editor->tool, &QToolButton::toggled, review_state_, &QWidget::setHidden);
 
-    auto* classes_panel = new QFrame(splitter);
-    classes_panel->setObjectName("classificationClassesPanel");
-    classes_panel->setMinimumWidth(0);
-    auto* classes_layout = new QVBoxLayout(classes_panel);
-    classes_layout->setContentsMargins(10, 10, 10, 10);
-    auto* classes_title = new QLabel(tr("CLASSES"), classes_panel);
-    classes_title->setProperty("eyebrow", true);
-    auto* classes_hint = new QLabel(tr("Choose a class, then assign it to the selected images."), classes_panel);
-    classes_hint->setProperty("meta", true);
-    classes_hint->setWordWrap(true);
-    empty_hint_ = new QLabel(tr("No classes yet. Add the first class or right-click an image."), classes_panel);
-    empty_hint_->setProperty("inlineWarning", true);
-    empty_hint_->setWordWrap(true);
-    classes_ = annotation_class_list(classes_panel, "classificationClassList");
-    auto* add_class = new QPushButton(tr("Add class..."), classes_panel);
-    add_class->setObjectName("classificationAddClassButton");
-    assign_ = new QPushButton(tr("Assign to selected images"), classes_panel);
-    assign_->setObjectName("classificationAssignClassButton");
-    assign_->setProperty("primary", true);
-    classes_layout->addWidget(classes_title);
-    classes_layout->addWidget(classes_hint);
-    classes_layout->addWidget(empty_hint_);
-    classes_layout->addWidget(classes_, 1);
-    auto* class_tools = new QHBoxLayout;
-    QToolButton* move_up = annotation_icon_button(classes_panel, class_tools,
-        "classificationMoveClassUpButton", "up", tr("Move class up"));
-    QToolButton* move_down = annotation_icon_button(classes_panel, class_tools,
-        "classificationMoveClassDownButton", "down", tr("Move class down"));
-    QToolButton* remove_class = annotation_icon_button(classes_panel, class_tools,
-        "classificationDeleteClassButton", "trash", tr("Delete class"));
-    classes_layout->addLayout(class_tools);
-    classes_layout->addWidget(add_class);
-    const auto update_class_actions = [this, move_up, move_down, remove_class] {
-        const int row = classes_->currentRow();
-        move_up->setEnabled(class_move_requested && row > 0);
-        move_down->setEnabled(class_move_requested && row >= 0 && row + 1 < classes_->count());
-        remove_class->setEnabled(class_remove_requested && row >= 0);
-    };
-    connect(classes_, &QListWidget::currentRowChanged, this, update_class_actions);
-    update_class_actions();
-    const auto move_class = [this](int direction) {
-        const QListWidgetItem* item = classes_->currentItem();
-        if (item && class_move_requested) {
-            class_move_requested(item->data(Qt::UserRole).toString().toStdString(), direction);
-        }
-    };
-    connect(move_up, &QToolButton::clicked, this, [move_class] { move_class(-1); });
-    connect(move_down, &QToolButton::clicked, this, [move_class] { move_class(1); });
-    connect(remove_class, &QToolButton::clicked, this, [this] {
-        const QListWidgetItem* item = classes_->currentItem();
-        if (!item || !class_remove_requested) {
-            return;
-        }
-        class_remove_requested(item->data(Qt::UserRole).toString().toStdString());
-    });
-    classes_layout->addWidget(assign_);
+    auto* classes_panel = new ClassAssignmentPanel(splitter,
+        tr("Choose a class, then assign it to the selected images."),
+        tr("No classes yet. Add the first class or right-click an image."),
+        tr("Assign to selected images"));
+    assignment_ = classes_panel;
+    classes_ = classes_panel->classes;
+    assign_ = classes_panel->assign;
+    empty_hint_ = classes_panel->empty_hint;
 
     QTabWidget* tabs = inspector ? inspector : new QTabWidget(splitter);
     tabs->setObjectName("classificationAnnotationInspector");
@@ -373,19 +250,18 @@ ClassificationAnnotationWidget::ClassificationAnnotationWidget(QWidget* parent, 
         });
     }
     connect(heatmap_layer_, &QCheckBox::toggled, preview_, &ClassificationCanvas::set_heatmap_visible);
-    connect(add_class, &QPushButton::clicked, this, [this] { prompt_for_class(); });
-    connect(assign_, &QPushButton::clicked, this, [this] {
+    assignment_->add_requested = [this] { prompt_for_class(); };
+    assignment_->assign_requested = [this](int selected) {
         if (images_->selectedItems().isEmpty()) {
             return;
         }
-        int selected = classes_->currentRow();
         if (selected < 0) {
             selected = prompt_for_class() - 1;
         }
         if (selected >= 0) {
             assign_selected(selected);
         }
-    });
+    };
 }
 
 void ClassificationAnnotationWidget::set_inference_result(

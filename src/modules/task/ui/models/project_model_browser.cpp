@@ -295,24 +295,16 @@ ProjectModelBrowser::ProjectModelBrowser(QWidget* parent) : QWidget(parent) {
             }
             return;
         }
-        if (!model_check_selection_ || !item || column != 0) return;
-        if (item->checkState(0) == Qt::Checked) {
-            QSignalBlocker blocker(table_);
-            for (int row = 0; row < table_->topLevelItemCount(); ++row) {
-                auto* other = table_->topLevelItem(row);
-                if (other != item && other->checkState(0) == Qt::Checked)
-                    other->setCheckState(0, Qt::Unchecked);
-            }
-        }
-        if (checked_model_changed)
+        if (model_check_selection_ && item && column == 0 && checked_model_changed) {
             checked_model_changed(checked_model_id());
+        }
     });
     update_detail();
 }
 
 void ProjectModelBrowser::set_models(const std::vector<jocelin::model::ModelEntry>& models) {
     const QString selected = current_model_id();
-    const QString checked = checked_model_id();
+    const QString checked = branch_check_selection_ ? QString{} : checked_model_id();
     std::map<std::pair<QString, int>, QString> displayed_weights;
     if (branch_check_selection_) {
         for (int row = 0; row < table_->topLevelItemCount(); ++row) {
@@ -335,6 +327,7 @@ void ProjectModelBrowser::set_models(const std::vector<jocelin::model::ModelEntr
         }
     }
     all_models_selected_ = false;
+    dropdown_source_id_.clear();
     models_ = models;
     QSignalBlocker blocker(table_);
     table_->clear();
@@ -369,7 +362,7 @@ void ProjectModelBrowser::set_models(const std::vector<jocelin::model::ModelEntr
                 }
             }
         }
-        if (model_check_selection_) {
+        if (model_check_selection_ && !branch_check_selection_) {
             item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
             item->setCheckState(0, model_id == checked ? Qt::Checked : Qt::Unchecked);
         }
@@ -427,10 +420,28 @@ QStringList ProjectModelBrowser::selected_model_ids() const {
 }
 
 QString ProjectModelBrowser::checked_model_id() const {
+    if (branch_check_selection_ && model_check_selection_) {
+        if (all_models_selected_ || checked_weights_.size() > 1) {
+            return {};
+        }
+        if (checked_weights_.empty()) {
+            return dropdown_source_id_;
+        }
+        const auto& [model_id, weight_id] = *checked_weights_.begin();
+        for (int row = 0; row < table_->topLevelItemCount(); ++row) {
+            const QTreeWidgetItem* item = table_->topLevelItem(row);
+            if (item->data(0, Qt::UserRole).toString() == model_id &&
+                item->data(0, EligibleWeightRole).toString() == weight_id) {
+                return model_id;
+            }
+        }
+        return {};
+    }
     for (int row = 0; row < table_->topLevelItemCount(); ++row) {
-        const auto* item = table_->topLevelItem(row);
-        if (item->checkState(0) == Qt::Checked)
+        const QTreeWidgetItem* item = table_->topLevelItem(row);
+        if (item->checkState(0) == Qt::Checked) {
             return item->data(0, Qt::UserRole).toString();
+        }
     }
     return {};
 }
@@ -497,6 +508,13 @@ void ProjectModelBrowser::set_model_check_eligible(const QString& id, const QStr
         if (item->data(0, Qt::UserRole).toString() != id) continue;
         auto flags = item->flags();
         item->setData(0, EligibleWeightRole, weight_id);
+        // Training eligibility never limits which branches may be deleted.
+        if (branch_check_selection_) {
+            if (weight_id.isEmpty() && dropdown_source_id_ == id) {
+                dropdown_source_id_.clear();
+            }
+            return;
+        }
         if (!weight_id.isEmpty()) {
             item->setFlags(flags | Qt::ItemIsUserCheckable);
         } else {
@@ -582,7 +600,11 @@ void ProjectModelBrowser::set_row_weight_checks(const jocelin::model::ModelEntry
 }
 
 void ProjectModelBrowser::weight_checks_updated() {
+    dropdown_source_id_.clear();
     update_detail();
+    if (model_check_selection_ && checked_model_changed) {
+        checked_model_changed(checked_model_id());
+    }
     if (weight_checks_changed) {
         weight_checks_changed();
     }
@@ -697,7 +719,7 @@ void ProjectModelBrowser::set_weight_cell(
         }
         item->setSizeHint(column, cell_layout->sizeHint().expandedTo(QSize(66, 36)));
         table_->setItemWidget(item, column, cell);
-        if (model_check_selection_) {
+        if (model_check_selection_ && !branch_check_selection_) {
             // Bulk deletion changes check states programmatically and must not choose a training source.
             connect(target, &QCheckBox::clicked, this, [item, column](bool checked) {
                 const QString eligible_id = item->data(0, EligibleWeightRole).toString();
@@ -759,7 +781,15 @@ void ProjectModelBrowser::set_weight_cell(
             update_detail();
             const QString eligible_id = item->data(0, EligibleWeightRole).toString();
             if (!eligible_id.isEmpty() && branch->findData(eligible_id) >= 0) {
-                item->setCheckState(0, weight_id == eligible_id ? Qt::Checked : Qt::Unchecked);
+                if (!branch_check_selection_) {
+                    item->setCheckState(0, weight_id == eligible_id ? Qt::Checked : Qt::Unchecked);
+                } else if (checked_weights_.empty() && !all_models_selected_) {
+                    // Browsing a branch must not silently add or remove a deletion target.
+                    dropdown_source_id_ = weight_id == eligible_id ? model_id : QString{};
+                    if (checked_model_changed) {
+                        checked_model_changed(dropdown_source_id_);
+                    }
+                }
             }
             if (weight_branch_selection_changed) {
                 weight_branch_selection_changed(model_id, weight_id);
@@ -809,7 +839,9 @@ void ProjectModelBrowser::update_detail() {
                 }
                 row_count += checked_in_cell.size();
                 row_weight_count += count;
-                QString tooltip = tr("Select Weight %1 for inference or deletion").arg(current);
+                QString tooltip = model_check_selection_
+                    ? tr("Select Weight %1 for deletion and, if eligible, as the training source").arg(current)
+                    : tr("Select Weight %1 for inference or deletion").arg(current);
                 if (!checked_in_cell.isEmpty()) {
                     tooltip += QStringLiteral("\n") + tr("Checked: %1").arg(checked_in_cell.join(QStringLiteral(", ")));
                 }

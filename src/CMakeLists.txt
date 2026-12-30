@@ -1,7 +1,34 @@
+# Keep the YAML dependency local to the split codec.
+include(FetchContent)
+function(studio_add_yaml)
+    set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
+    set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+    set(CMAKE_AUTOMOC OFF)
+    if(POLICY CMP0135)
+        cmake_policy(SET CMP0135 NEW)
+    endif()
+    set(YAML_CPP_BUILD_TESTS OFF)
+    set(YAML_CPP_BUILD_TOOLS OFF)
+    set(YAML_CPP_BUILD_CONTRIB OFF)
+    set(YAML_CPP_INSTALL OFF)
+    set(YAML_BUILD_SHARED_LIBS OFF)
+    FetchContent_Declare(yaml-cpp
+        URL https://codeload.github.com/jbeder/yaml-cpp/tar.gz/refs/tags/0.8.0
+        URL_HASH SHA256=fbe74bbdcee21d656715688706da3c8becfd946d92cd44705cc6098bb23b3a16)
+    FetchContent_MakeAvailable(yaml-cpp)
+endfunction()
+studio_add_yaml()
+
 file(GLOB_RECURSE STUDIO_INTERNAL_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/*.h")
 list(REMOVE_ITEM STUDIO_INTERNAL_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/app/main.cpp")
+
+set(SPLIT_CODEC "${CMAKE_CURRENT_SOURCE_DIR}/modules/task/integration/exchange/split_codec.cpp")
+list(REMOVE_ITEM STUDIO_INTERNAL_SOURCES "${SPLIT_CODEC}")
+add_library(StudioSplitCodec STATIC "${SPLIT_CODEC}")
+target_link_libraries(StudioSplitCodec PRIVATE Qt5::Core yaml-cpp::yaml-cpp)
+target_compile_definitions(StudioSplitCodec PRIVATE QT_NO_KEYWORDS NOMINMAX)
 
 add_library(DeepLearningStudioLib STATIC ${STUDIO_INTERNAL_SOURCES} common/ui/studio_theme.qrc)
 target_include_directories(DeepLearningStudioLib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -9,7 +36,8 @@ target_link_libraries(DeepLearningStudioLib PUBLIC
     DeepLearning::Core
     Qt5::Widgets
     Qt5::Concurrent
-    Qt5::Svg)
+    Qt5::Svg
+    PRIVATE StudioSplitCodec)
 target_compile_definitions(DeepLearningStudioLib PUBLIC QT_NO_KEYWORDS NOMINMAX)
 
 add_executable(DeepLearningStudio WIN32

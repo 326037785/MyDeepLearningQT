@@ -1,4 +1,5 @@
 #include "annular_samples.h"
+#include "modules/workflow/model/workflow.h"
 #include "modules/settings/application/annotation_preferences.h"
 
 #include <common/meta/ai_meta_data.h>
@@ -72,6 +73,19 @@ struct AnnularMaps {
         return *map;
     }
 };
+
+TrainingRings training_rings(const TaskNodeConfig& task) {
+    TrainingRings rings;
+    if (task.task == "sg") {
+        for (const TaskSampleBinding& sample : task.dataset_binding.samples) {
+            const jocelin::geo::Annulus ring = sample.image_annulus(0);
+            if (sample.selected && ring.valid()) {
+                rings.emplace(sample.sample_id, ring);
+            }
+        }
+    }
+    return rings;
+}
 
 AnnularCache make_annular_cache() {
     return std::make_shared<AnnularMaps>();

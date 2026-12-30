@@ -1,5 +1,8 @@
 #include "modules/execution/application/execution_module.h"
+#include "common/ui/busy_progress_dialog.h"
+#include "modules/project/ui/project_operation.h"
 #include "modules/project/storage/project_storage.h"
+#include "modules/task/application/annular_samples.h"
 #include "modules/task/application/annotation/classification_annotation_state.h"
 #include "modules/task/application/catalog/model_spec_catalog.h"
 #include "modules/task/integration/storage/model_weight_assets.h"
@@ -299,9 +302,7 @@ void ExecutionModule::control(quint64 id, QueueAction action) {
     publish_queue();
 }
 void ExecutionModule::start_training(int node_id) {
-    TrainingLaunchRequest request;
-    request.mode = "new";
-    start_training(node_id, request);
+    start_training(node_id, TrainingLaunchRequest{});
 }
 void ExecutionModule::stop() {
     control(current_.id, QueueAction::Stop);
@@ -576,9 +577,7 @@ void ExecutionModule::start_weight_conversion(
     }
     auto* watcher = new QFutureWatcher<ConversionOutcome>(this);
     const quint64 execution_id = begin(node_id, ConversionExecution{watcher});
-    connect(watcher, &QFutureWatcher<ConversionOutcome>::finished, this, [this, watcher, execution_id] {
-        finalize(execution_id, [this, watcher] { return weight_conversion_completed(watcher->result()); });
-    });
+    BusyProgressDialog* progress = nullptr;
     try {
         if (graph().nodes().count(node_id) == 0 || graph().node(node_id).kind != NodeKind::TaskConfig) {
             throw std::runtime_error("weight conversion requires a Task node");
@@ -586,11 +585,26 @@ void ExecutionModule::start_weight_conversion(
         if (!project_.has_storage()) {
             throw std::runtime_error("save the project before converting a weight");
         }
-        project_.save_project();
+        const bool openvino = target == jocelin::config::WeightType::OpenVino;
+        const QString format_name = openvino ? QStringLiteral("OpenVINO") : QStringLiteral("ONNX");
+        const QString description = tr("Converting weight to %1…").arg(format_name);
+        const QString source_id = weight_id;
+        active_->model_id = model_id;
+        progress = new BusyProgressDialog(description, dialog_parent_);
+        connect(watcher, &QObject::destroyed, progress, &QObject::deleteLater);
+        connect(watcher, &QFutureWatcher<ConversionOutcome>::finished, this, [this, watcher, execution_id] {
+            finalize(execution_id, [this, watcher] { return weight_conversion_completed(watcher->result()); });
+        });
+        // Close only after finalize has registered the weight, saved and refreshed the list.
+        connect(watcher, &QFutureWatcher<ConversionOutcome>::finished, progress, &QDialog::accept);
+        progress->show();
+        activate();
+        message(description);
+        run_project_operation(project_, [](ProjectManager& candidate) { candidate.save_project(); });
         TaskWorkspaceService service(graph(), node_id);
-        const ProjectModel* model = service.find_model(model_id);
+        const ProjectModel* model = service.find_model(active_->model_id);
         const jocelin::model::ModelWeight* source = model
-            ? jocelin::model::find_weight(*model, weight_id.toStdString()) : nullptr;
+            ? jocelin::model::find_weight(*model, source_id.toStdString()) : nullptr;
         if (!model || !source || !can_convert_weight(*model, *source, target)) {
             throw std::runtime_error("conversion is not available for the selected source and target format");
         }
@@ -607,8 +621,6 @@ void ExecutionModule::start_weight_conversion(
             relative.startsWith("../") || QFileInfo(relative).isAbsolute()) {
             throw std::runtime_error("model assets must belong to the current Task node");
         }
-        const bool openvino = target == jocelin::config::WeightType::OpenVino;
-        const QString format_name = openvino ? QStringLiteral("OpenVINO") : QStringLiteral("ONNX");
         const QString extension = openvino ? QStringLiteral(".xml") : QStringLiteral(".onnx");
         const QString base_id = openvino ? QStringLiteral("openvino_fp32") : QStringLiteral("onnx_fp32");
         QString target_id = base_id;
@@ -624,9 +636,6 @@ void ExecutionModule::start_weight_conversion(
             target_id = base_id + QStringLiteral("_%1").arg(suffix++);
             output_path = QDir(directory).filePath(target_id + extension);
         }
-        active_->model_id = model_id;
-        activate();
-        message(tr("Converting weight to %1…").arg(format_name));
         log(tr("Converting %1 to %2").arg(QString::fromStdString(model->name), format_name));
         watcher->setFuture(QtConcurrent::run([config, openvino, checkpoint = source->path,
             parent_id = source->id, id = target_id.toStdString(), path = output_path.toStdString()] {
@@ -659,6 +668,9 @@ void ExecutionModule::start_weight_conversion(
             return outcome;
         }));
     } catch (const std::exception& error) {
+        if (progress) {
+            progress->accept();
+        }
         finalize(execution_id, [] { return false; });
         const ErrorInfo failure = describe_error(error);
         if (log) {
@@ -682,7 +694,7 @@ bool ExecutionModule::weight_conversion_completed(const ConversionOutcome& outco
             service.task().model_list.add_weight(active_->model_id.toStdString(), outcome.weight);
             registered = true;
             project_.mark_active_dirty();
-            project_.save_project();
+            run_project_operation(project_, [](ProjectManager& candidate) { candidate.save_project(); });
         } catch (const std::exception& failure) {
             error = describe_error(failure, ErrorDomain::Studio);
             detail = registered
@@ -746,7 +758,7 @@ void ExecutionModule::start_training(
     }
     if (!active_ || !accepts(active_->id) || active_->node_id != node_id || !current_.id) { return; }
     const quint64 id = ++next_id_;
-    const QString name = launch.model_id.isEmpty() ? tr("New model #%1").arg(id) : source_name;
+    const QString name = launch.model_id.isEmpty() ? tr("Training #%1").arg(id) : source_name;
     pending_.push_back({{id, name, true}, std::move(plan)});
     publish_queue();
 }
@@ -779,9 +791,10 @@ void ExecutionModule::launch_training(int node_id, const TrainingLaunchRequest& 
         if (!supports_model_spec(task.task, task.model_scale, task.model_index)) {
             throw std::runtime_error("model spec is not registered for the selected task");
         }
-        if (launch.mode != "new" && launch.mode != "inherit" &&
-            launch.mode != "transfer" && launch.mode != "resume")
+        if (!launch.mode.isEmpty() && launch.mode != "inherit" &&
+            launch.mode != "transfer" && launch.mode != "resume") {
             throw std::runtime_error("unsupported training model source mode");
+        }
         const ProjectModel* current_training =
             service.find_model(QString::fromStdString(service.task().runtime.training_model_id));
         if (launch.mode != "resume" && current_training &&
@@ -921,13 +934,7 @@ void ExecutionModule::launch_training(int node_id, const TrainingLaunchRequest& 
         auto request = service.build_training_request(
             device.device, std::move(weight_source), resume_model, &job_classes, &task);
         // Snapshot before save_project replaces the graph backing service.
-        TrainingRings rings;
-        if (tool_type == jocelin::config::ToolType::Sg) {
-            for (const TaskSampleBinding& sample : service.binding().samples) {
-                const jocelin::geo::Annulus ring = sample.image_annulus(0);
-                if (sample.selected && ring.valid()) { rings.emplace(sample.sample_id, ring); }
-            }
-        }
+        TrainingRings rings = training_rings(service.task());
         if (launch.mode == "inherit" && inheritance_class_channels != request.config.num_classes) {
             throw std::runtime_error("inheritance weight output channels do not match the current class space");
         }
@@ -967,7 +974,7 @@ void ExecutionModule::launch_training(int node_id, const TrainingLaunchRequest& 
             model.classes = job_classes;
             model.image_width = task.training.image_width;
             model.image_height = task.training.image_height;
-            if (tool_type == jocelin::config::ToolType::Sg && request.config.by_patch) {
+            if (request.config.by_patch) {
                 // Patch runs execute at patch_size (height, width), not at the
                 // whole-image size the Task still keeps for whole-image mode.
                 model.image_height = request.config.patch_size[0];
@@ -989,7 +996,8 @@ void ExecutionModule::launch_training(int node_id, const TrainingLaunchRequest& 
         training.capacity = QString::fromStdString(task.model_scale);
         training.model_index = task.model_index;
         training.epochs = launch.mode == "resume" ? resume_metadata.num_epochs : request.config.num_epochs;
-        training.source_mode = launch.mode;
+        // Preserve the existing run.json vocabulary for historical readers.
+        training.source_mode = launch.mode.isEmpty() ? QStringLiteral("new") : launch.mode;
         training.parent_model_id = parent_model_id;
         training.source_weight_id = parent_weight_id;
         training.run_id = run_id;
@@ -1003,11 +1011,11 @@ void ExecutionModule::launch_training(int node_id, const TrainingLaunchRequest& 
             save_attempted = true;
             project_.save_project();
         }
-        const QString start_message =
-            tr("Training %1 started on %2 路 source %3")
-                .arg(run_id,
-                     QString::fromStdString(device.display_name),
-                     launch.mode);
+        QString start_message = tr("Training %1 started on %2")
+            .arg(run_id, QString::fromStdString(device.display_name));
+        if (!launch.mode.isEmpty()) {
+            start_message += tr(" · source %1").arg(launch.mode);
+        }
         log(start_message);
         append_training_log(start_message);
         const int total_epochs = training.epochs;
@@ -1021,7 +1029,7 @@ void ExecutionModule::launch_training(int node_id, const TrainingLaunchRequest& 
             {"run_id", run_id},
             {"run_number", run_number},
             {"model_id", active_->model_id},
-            {"source_mode", launch.mode},
+            {"source_mode", training.source_mode},
             // Saving the project replaced the graph. The request still owns the submitted model spec.
             {"task", QString::fromStdString(jocelin::config::to_string(request.config.tool_type))},
             {"capacity", QString::fromStdString(jocelin::config::to_string(request.config.model_scale))},

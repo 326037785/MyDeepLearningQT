@@ -24,6 +24,7 @@ class DetectionAnnotationWidget final : public QWidget {
     Q_OBJECT
 
 public:
+    QListWidget* class_list() const { return classes_; }
     SampleBrowser* browser() const { return samples_; }
     RoiEditor* roi_editor = nullptr;
     explicit DetectionAnnotationWidget(QTabWidget* inspector, QWidget* parent = nullptr);

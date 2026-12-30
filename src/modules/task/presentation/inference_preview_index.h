@@ -1,19 +1,11 @@
 #pragma once
 
 #include "modules/task/application/inference_preview.h"
-#include "modules/task/ui/results/result_inspection.h"
+#include "modules/task/presentation/preview_layers.h"
 #include <QHash>
-#include <QImage>
 
 namespace studio {
 class TaskWorkspaceService;
-
-struct PreviewLayers {
-    QImage overlay;
-    QVector<ResultPresentationItem> boxes;
-    QSize source_size;
-    QString prediction;
-};
 
 // GUI thread only. The running branch stays fixed while the user browses.
 class InferencePreviewIndex {

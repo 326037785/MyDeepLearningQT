@@ -1,4 +1,5 @@
 #include "modules/task/ui/samples/sample_rows.h"
+#include "modules/task/application/task_sample_policy.h"
 #include "modules/task/ui/samples/sample_browser.h"
 
 #include "modules/task/ui/samples/thumbnail_loader.h"
@@ -8,6 +9,8 @@
 #include "modules/task/presentation/sample_presentation.h"
 #include "modules/task/application/task_workspace_service.h"
 #include <algorithm>
+#include <array>
+#include <set>
 #include "modules/task/integration/exchange/annotation_exchange.h"
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -511,10 +514,26 @@ bool SampleBrowser::activate_sample_id(const QString& sample_id) {
 void SampleBrowser::append_context_actions(QMenu& menu, const std::vector<std::string>& ids) {
     if (split_requested) {
         auto* split_menu = menu.addMenu(tr("Assign split"));
+        std::array<bool, 3> allowed{true, true, true};
+        if (service_) {
+            const TaskSamplePolicy policy(service_->task().task);
+            const std::set<std::string> selected(ids.begin(), ids.end());
+            for (const TaskSampleBinding& sample : service_->binding().samples) {
+                if (selected.count(sample.sample_id) == 0) {
+                    continue;
+                }
+                const SplitEligibility eligibility = policy.split_eligibility(sample);
+                for (size_t i = 0; i < allowed.size(); ++i) {
+                    allowed[i] = allowed[i] && eligibility.allowed[i];
+                }
+            }
+        }
+        size_t index = 0;
         for (const auto& option : {
                  std::pair<const char*, const char*>("Train", "train"),
                  {"Validation", "validation"}, {"Test", "test"}}) {
             auto* action = split_menu->addAction(tr(option.first));
+            action->setEnabled(allowed[index++]);
             connect(action, &QAction::triggered, this,
                     [this, ids, value = std::string(option.second)] {
                 split_requested(ids, value);

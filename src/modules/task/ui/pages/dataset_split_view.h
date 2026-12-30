@@ -20,11 +20,14 @@ public:
     SampleFilterState* filter_state = nullptr;
     void set_service(TaskWorkspaceService* service);
     void refresh();
-    void apply_smart_split();
     std::function<void()> changed;
+    std::function<void()> selection_changed;
     std::function<void(const QString&)> status;
 
 private:
+    bool apply_smart_split();
+    void import_split(bool yaml);
+    void export_split(bool blank);
     void refresh_assignments(bool split_only = true);
     void refresh_stats();
     TaskWorkspaceService* service_ = nullptr;

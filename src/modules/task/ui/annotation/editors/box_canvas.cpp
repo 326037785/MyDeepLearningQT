@@ -1,4 +1,5 @@
-#include "modules/task/ui/annotation/od/canvas/detection_canvas.h"
+#include "modules/task/ui/annotation/editors/box_canvas.h"
+#include "modules/task/presentation/box_geometry.h"
 
 namespace studio {
 
@@ -65,18 +66,19 @@ void DetectionCanvas::set_classes(const std::vector<AnnotationClass>& classes)
     update();
 }
 
-void DetectionCanvas::set_prediction(const jocelin::result::od::OdResult* result,
-                        const std::vector<jocelin::model::ModelClass>& classes)
-{
+void DetectionCanvas::set_prediction(QSize source_size, QVector<Prediction> predictions) {
     if (result_popup_) {
         result_popup_->close();
     }
-    prediction_classes_ = classes;
-    predictions_.clear();
-    if (result && image_.size() == QSize(result->source_size.width, result->source_size.height)) {
-        predictions_ = result->detections;
-    }
+    predictions_ = image_.size() == source_size ? std::move(predictions) : QVector<Prediction>{};
     update();
+}
+
+bool DetectionCanvas::prediction_visible(const Prediction& prediction) const {
+    const auto found = std::find_if(classes_.begin(), classes_.end(), [&prediction](const AnnotationClass& value) {
+        return QString::fromStdString(value.name) == prediction.name;
+    });
+    return found == classes_.end() || found->visible;
 }
 
 void DetectionCanvas::fit()
@@ -134,8 +136,11 @@ void DetectionCanvas::paintEvent(QPaintEvent*)
     painter.setClipRect(target.intersected(rect()));
     painter.setRenderHint(QPainter::Antialiasing);
     if (show_predictions_) {
-        for (const Box& box : predictions_) {
-            paint_box(painter, box, detection_box_rect(box), true, false);
+        for (const auto& prediction : predictions_) {
+            if (prediction_visible(prediction)) {
+                paint_labeled_box(painter, to_widget(prediction.item.outline), image_rect().intersected(rect()),
+                                  prediction.name, prediction.score, prediction.item.color, true);
+            }
         }
     }
     if (show_annotations_) {
@@ -144,7 +149,7 @@ void DetectionCanvas::paintEvent(QPaintEvent*)
             const bool selected = index == selected_;
             const QRectF outline = selected && transform_.dragging()
                 ? edited_rect() : detection_box_rect(box);
-            paint_box(painter, box, outline, false, selected);
+            paint_box(painter, box, outline, selected);
         }
         if (edit_mode_ && selected_box()) {
             painter.setClipRect(rect());
@@ -202,8 +207,8 @@ void DetectionCanvas::mouseDoubleClickEvent(QMouseEvent* event)
         if (show_predictions_ && image_rect().contains(event->localPos())) {
             const QPointF source = to_source(event->localPos());
             const auto prediction = std::find_if(predictions_.rbegin(), predictions_.rend(),
-                [this, &source](const Box& box) {
-                    return visible(box.class_label) && detection_box_rect(box).contains(source);
+                [this, &source](const Prediction& box) {
+                    return prediction_visible(box) && box.item.outline.contains(source);
                 });
             if (prediction != predictions_.rend()) {
                 gesture_.reset();
@@ -211,7 +216,7 @@ void DetectionCanvas::mouseDoubleClickEvent(QMouseEvent* event)
                     result_popup_->close();
                 }
                 result_popup_ = show_result_properties(this, event->globalPos(),
-                    present_detection(*prediction, prediction_classes_, classes_));
+                    prediction->item);
             }
         }
         return;
@@ -383,31 +388,17 @@ int DetectionCanvas::box_at(const QPointF& point) const
 }
 
 void DetectionCanvas::paint_box(QPainter& painter, const Box& box, const QRectF& outline,
-                   bool prediction, bool selected) const
+                                bool selected) const
 {
-    const AnnotationClass* value = nullptr;
-    QString name;
-    if (prediction && box.class_label >= 0 && static_cast<size_t>(box.class_label) < prediction_classes_.size()) {
-        const std::string& model_name = prediction_classes_[box.class_label].name;
-        const auto found = std::find_if(classes_.begin(), classes_.end(),
-            [&model_name](const AnnotationClass& item) { return item.name == model_name; });
-        value = found == classes_.end() ? nullptr : &*found;
-        name = QString::fromStdString(model_name);
-    } else if (!prediction) {
-        value = find_class(box.class_label);
-        if (value) {
-            name = QString::fromStdString(value->name);
-        }
-    }
+    const auto* value = find_class(box.class_label);
     if (value && !value->visible) {
         return;
     }
+    const QString name = value ? QString::fromStdString(value->name) : QString{};
     const QColor configured = value ? QColor(QString::fromStdString(value->color)) : QColor();
     const QColor color = configured.isValid() ? configured : QColor("#458BF0");
-    const QString score = prediction && box.score
-        ? QStringLiteral(" %1").arg(QString::number(*box.score, 'f', 2)) : QString{};
     paint_labeled_box(painter, to_widget(outline), image_rect().intersected(rect()),
-                      name, score, color, prediction, selected);
+                      name, {}, color, false, selected);
 }
 
 void DetectionCanvas::finish_box(const QRect& rect)

@@ -24,11 +24,11 @@ TaskNode
 
 TaskNodeConfig 持有 Core 的 `jocelin::model::ModelList`。Training、Inference 和 Results 通过当前 TaskNode 访问同一份清单。
 
-**ModelEntry**：一行表示一次独立训练或外部导入形成的逻辑模型。New、Inherit、Transfer 分别创建模型行，Pause、Resume 延续同一模型行。训练尚未生成权重时，模型行可以暂时没有权重。
+**ModelEntry**：一行表示一次独立训练或外部导入形成的逻辑模型。直接训练、Inherit、Transfer 均创建模型行，Pause、Resume 延续同一模型行。训练尚未生成权重时，模型行可以暂时没有权重。
 
 **ModelWeight**：一个 branch 表示一份权重。权重转换向所属模型行添加 branch，并通过 parent_weight_id 记录来源。
 
-**推理权重转换**使用 Inference 页 LibTorch 单元格当前选中的 `weight_id`。转换卡片按来源权重和 Core 能力启用 ONNX FP32 或 OpenVINO FP32。ONNX 资产可用于可用的 CPU 和 CUDA GPU，OpenVINO 卡片显示固定的 `CPU / FP32`。后台转换通过 Core 数值校验后，在原模型行登记 inference branch 并保存 Project。重复转换分配新的 `weight_id`。转换或分支登记失败时清理本次产物。分支登记成功但 Project 保存失败时保留分支和文件，并提示重试保存。
+**推理权重转换**从 Inference 模型行的 LibTorch 单元格发起。转换弹窗仅对当前模型行已有权重的格式置灰。删除后目标格为空时，按 Core 能力恢复 ONNX FP32 或 OpenVINO FP32 转换。ONNX 资产可用于可用的 CPU 和 CUDA GPU，OpenVINO 卡片显示固定的 `CPU / FP32`。后台转换通过 Core 数值校验后，在原模型行登记 inference branch 并保存 Project。从确认转换到模型列表刷新结束，持续显示同一个不可取消的进度条。转换或分支登记失败时清理本次产物。分支登记成功但 Project 保存失败时保留分支和文件，并提示重试保存。
 
 推理时，CPU 和 CUDA GPU 共用同一份 ONNX 权重。Qt 根据 Core 报告的 Provider 与设备能力显示可用组合，由 Core 按本次选择建立 Session。
 
@@ -64,9 +64,9 @@ Core 的 `pipeline_contract` 覆盖来源设置恢复、缺失信息报错和显
 
 已有 checkpoint 时，进入 **Stopped** 前，Qt 等当前完整 Epoch 返回，保存最近完成轮次的 Last，并按已保存轮次的验证指标登记 Best。同一轮按间隔已成功保存的产物直接复用。首次周期保存前 Stop 会移除新训练的模型行及运行目录。自然结束时存在可用 checkpoint 则记为 Completed，缺少 checkpoint 则记为 Failed。
 
-**继承与迁移来源**：Training 行内勾选支持 Completed、Imported，以及持有有效 LibTorch training weight 的 Stopped 模型。无可用训练权重的行不能作为训练来源。
+**继承与迁移来源**。Completed、Imported 和持有有效 LibTorch training weight 的 Stopped 模型可作为候选。无可用训练权重的行不能作为训练来源。
 
-直接勾选该行的 LibTorch 训练权重，或在 LibTorch 下拉框中选择该训练分支，会同步选中左侧训练来源。取消当前训练权重或切换到同一行的推理专用分支时取消该来源。全选删除目标不指定训练来源。
+Training 允许勾选多个权重用于删除。仅勾选一个符合条件的训练分支时可将其作为来源。无勾选且未全选时，可通过 LibTorch 下拉框指定训练来源。全选删除目标不指定来源。多选权重后点击开始训练，提示“请选择想要继承/迁移的权重”并停止本次启动。
 
 执行 **Resume** 时，当前内存中已暂停的作业从下一轮继续。停止后可通过 Last 恢复同一模型行。历史项目已登记 Last 的暂停行仍可恢复。Core 读取 Checkpoint 的原始总 Epoch 和保存位置，并从下一轮恢复训练。
 
@@ -320,9 +320,9 @@ Annotation package import 显式提供接收 Task 的新类别和标注。它保
 
 ## 9. 模型与权重删除
 
-**勾选删除**：Inference 的删除按钮按勾选的 `model_id + weight_id` 清理 branch 及对应结果。勾选整行并删除全部权重时，同时删除该模型行。Training 使用自己的模型来源选择，删除按钮按勾选的格式单元格当前显示的 branch 操作。
+**勾选删除**。Training 与 Inference 按勾选的 `model_id + weight_id` 清理 branch 及对应结果。行首勾选覆盖整行权重，包括下拉框中未显示的 branch。部分勾选时行首显示半选。删除全部权重时同时删除该模型行。
 
-**顶部全选**：Training 和 Inference 的顶部“全选”作用于当前 TaskNode 的整个 ModelList。全选后点击删除并确认，会清除所有模型行（含空行）、全部 branch 及相关推理结果。修改单个 branch 的勾选后退出整表全选。Inference 修改行首勾选后也退出整表全选。
+**顶部全选**。Training 和 Inference 的顶部“全选”作用于当前 TaskNode 的整个 ModelList。全选后点击删除并确认，会清除所有模型行（含空行）、全部 branch 及相关推理结果。修改单个 branch 或行首勾选后退出整表全选。
 
 **右键删除**：模型名称和权重单元格均可打开右键菜单。删除单元格清理当前选中的 branch；删除整行清理该 ModelEntry 的全部 branch，有权重和无权重的模型行均支持整行删除。删除操作先确认，再复用既有资产和 inference 清理流程。
 

@@ -118,7 +118,6 @@ Keep local Qt, Torch, OpenCV and CUDA paths in an untracked
 ```powershell
 cmake --preset gpu-vs2022
 cmake --build --preset gpu-vs2022-release
-ctest --preset gpu-vs2022-release
 & .\scripts\verify_release_clean.ps1 -ReleaseDirectory .\MyDeepLearningQT\Release
 ```
 
@@ -172,21 +171,28 @@ under `<build>/src` and `<build>/test`, while the output paths above remain fixe
 
 ## Tests
 
-Keep long-term regression tests focused on business workflows, public interfaces,
-data contracts and algorithm correctness. Reuse the existing test executables.
-Use separate CTest cases when a scenario needs its own process or Qt application.
-Remove temporary diagnostics, completed acceptance checks without lasting value,
-and duplicate checks tied to obsolete implementations.
+New configurations default to `BUILD_TESTING=OFF`. With testing enabled, the
+test executables remain outside the default build. Build the target for the
+specific behavior under investigation, then select its cases by name. For
+example, to check ROI geometry and Task data integrity in the existing Studio
+build directory, run
 
-The existing test targets are part of the normal development build. Run them
-through the local test preset, or `ctest --test-dir <build> -C Release
---output-on-failure`. Keep test executables separate from product output.
+```powershell
+cmake --preset gpu-vs2022 -DBUILD_TESTING=ON
+cmake --build --preset gpu-vs2022-release --target dataset_visual_test task_workspace_service_test
+ctest --preset gpu-vs2022-release -R '^(rectangle_roi|task_workspace_domain|task_sample_scope)$' --output-on-failure
+```
 
-UI contract tests verify behavior, data ownership and result synchronization;
-layout proportions, control hierarchy and captions are not contracts. Tests do
-not write screenshots. Visual inspection is manual: run the application and
-inspect the pages at the target window size. See
-[annotation-tool-layering.md](docs/annotation-tool-layering.md).
+Keep persistent checks for high-impact failures such as lost annotations,
+cross-node writes or training data leakage. Reuse the existing targets.
+Remove one-off diagnostics after verification. Confirm requirements against
+the current product decisions and owning documents before interpreting a
+failure. Retire obsolete assertions without adding compatibility code to Studio.
+
+Use manual acceptance for layout, captions and routine interactions. Run the
+OD training, conversion and project reload scenarios only for dedicated
+integration checks. The available targets and case names are in
+[test/CMakeLists.txt](test/CMakeLists.txt).
 
 ## Startup and language
 

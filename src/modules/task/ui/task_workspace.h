@@ -13,12 +13,9 @@
 #include <functional>
 #include <memory>
 
-class QComboBox;
 class QLabel;
-class QListWidget;
 class QPushButton;
 class QStackedWidget;
-class QTabWidget;
 class QToolButton;
 
 namespace studio {
@@ -28,17 +25,12 @@ struct InferencePreview;
 
 class JobQueuePanel;
 class RuntimeReview;
-class SampleBrowser;
-class ClassificationAnnotationWidget;
-class DetectionAnnotationWidget;
+class AnnotationHost;
 class DatasetSelectionView;
 class DatasetSplitView;
 class InferenceWorkspace;
 class ResultsWorkspace;
-class SegmentationAnnotationWidget;
-class SegmentationClasses;
 class TrainingWorkspace;
-class ProjectModelBrowser;
 struct TrainingLaunchRequest;
 struct InferenceLaunchRequest;
 
@@ -48,6 +40,7 @@ public:
     enum class Step { Data = 0, Annotation, Split, Training, Inference, Results };
 
     explicit TaskWorkspace(QWidget* parent = nullptr);
+    ~TaskWorkspace() override;
     void bind(WorkflowGraph* graph, int node_id);
     void refresh_models();
     void clear();
@@ -87,13 +80,6 @@ public:
     std::function<void(const QString&)> status;
 
 private:
-    SampleBrowser* annotation_browser_ = nullptr;
-    QWidget* build_annotation_page();
-    void build_segmentation_classes();
-    void refresh_segmentation_classes(const std::string& class_id);
-    const AnnotationClass* selected_segmentation_class() const;
-    std::string add_annotation_class(const QString& name);
-    std::string choose_annotation_class();
     void refresh_annotation();
     void refresh_inference_result();
     void refresh_step_availability();
@@ -112,21 +98,11 @@ private:
     RuntimeReview* review_ = nullptr;
     QToolButton* back_ = nullptr;
     DatasetSelectionView* data_ = nullptr;
-    SegmentationAnnotationWidget* segmentation_ = nullptr;
-    ClassificationAnnotationWidget* classification_ = nullptr;
-    DetectionAnnotationWidget* detection_annotation_ = nullptr;
+    AnnotationHost* annotation_ = nullptr;
     DatasetSplitView* split_ = nullptr;
     TrainingWorkspace* training_ = nullptr;
     InferenceWorkspace* inference_ = nullptr;
     ResultsWorkspace* results_ = nullptr;
-    ProjectModelBrowser* annotation_models_ = nullptr;
-    QWidget* annotation_models_tab_ = nullptr;
-    QComboBox* annotation_weight_branch_ = nullptr;
-    QTabWidget* segmentation_inspector_ = nullptr;
-    QListWidget* segmentation_classes_ = nullptr;
-    SegmentationClasses* segmentation_class_editor_ = nullptr;
-    QTabWidget* classification_inspector_ = nullptr;
-    QTabWidget* detection_inspector_ = nullptr;
     std::array<QPushButton*, 6> step_buttons_{};
     Step active_step_ = Step::Data;
     bool runtime_busy_ = false;

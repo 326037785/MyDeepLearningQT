@@ -1,6 +1,8 @@
 #pragma once
 
 #include "modules/task/application/task_launch_requests.h"
+#include "modules/task/application/inference/task_inference.h"
+#include "modules/task/application/task_sample_policy.h"
 #include "modules/workflow/model/workflow.h"
 
 #include <checkpoint/checkpoint_catalog.h>
@@ -31,23 +33,6 @@ struct TaskDatasetStats {
     int unannotated = 0;
     int quality_issues = 0;
     int bucket_capacity = 1;
-};
-
-struct TaskSplitStats {
-    int train = 0;
-    int validation = 0;
-    int derived_validation = 0;
-    int shared_validation = 0;
-    int test = 0;
-    int unassigned = 0;
-};
-
-// Patch mode, size and stride recorded for one model when its run was submitted
-// to Core. Sizes follow Core and are ordered (height, width).
-struct ModelPatchSettings {
-    bool by_patch = false;
-    std::array<int, 2> patch_size{512, 512};
-    std::array<int, 2> step_size{512, 512};
 };
 
 // Application service for the single-Task product flow. Views consume this
@@ -97,6 +82,7 @@ public:
 
     void set_sample_selected(const std::string& sample_id, bool selected);
     void set_sample_split(const std::string& sample_id, const std::string& split);
+    void set_sample_splits(const std::vector<std::string>& sample_ids, const std::string& split);
     void restore_automatic_split(
         const std::string& sample_id,
         const std::vector<std::string>& sample_ids = {});

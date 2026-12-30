@@ -41,6 +41,8 @@ public:
 
     QStringList selected_model_ids() const;
 
+    bool multiple_weights_checked() const { return checked_weights_.size() > 1; }
+
     QString checked_model_id() const;
 
     const jocelin::model::ModelEntry* checked_model() const;
@@ -125,6 +127,7 @@ private:
     std::set<std::pair<QString, QString>> checked_weights_;
     bool branch_check_selection_ = false;
     bool model_check_selection_ = false;
+    QString dropdown_source_id_;
     bool all_models_selected_ = false;
     bool management_actions_enabled_ = true;
 };

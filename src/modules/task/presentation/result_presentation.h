@@ -56,7 +56,7 @@ inline QHash<int, QRgb> prediction_colors(
 inline QImage prediction_overlay_from_result(
     const jocelin::result::sg::SgResult& result,
     const std::vector<jocelin::model::ModelClass>& model_classes = {},
-    const std::vector<AnnotationClass>& task_classes = {}) {
+    const std::vector<AnnotationClass>& task_classes = {}, QRgb fallback_color = 0) {
     const cv::Mat color = result.render_interest_mask();
     QImage overlay(color.cols, color.rows, QImage::Format_ARGB32);
     for (int y = 0; y < color.rows; ++y) {
@@ -69,7 +69,7 @@ inline QImage prediction_overlay_from_result(
     }
     const auto colors = prediction_colors(model_classes, task_classes);
     for (const jocelin::result::sg::SgResult::Component& component : result.components) {
-        if (!component.interest || !colors.contains(component.label)) {
+        if (!component.interest || (!fallback_color && !colors.contains(component.label))) {
             continue;
         }
         for (const jocelin::geo::Run& run : component.region.vRun) {
@@ -80,7 +80,7 @@ inline QImage prediction_overlay_from_result(
             const int start = std::clamp(run.start, 0, overlay.width());
             const int end = std::clamp(run.end, 0, overlay.width());
             if (start < end) {
-                std::fill(pixels + start, pixels + end, colors.value(component.label));
+                std::fill(pixels + start, pixels + end, colors.value(component.label, fallback_color));
             }
         }
     }

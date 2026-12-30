@@ -1,6 +1,7 @@
 #include "modules/workflow/storage/workflow_document.h"
 
 #include "modules/task/application/task_dataset_binding.h"
+#include "modules/task/application/inference/result_task.h"
 #include "modules/task/application/catalog/model_spec_catalog.h"
 #include "modules/task/application/catalog/task_module_catalog.h"
 #include "modules/project/storage/project_storage.h"
@@ -328,6 +329,30 @@ QString region_file_name(int node_id, const std::string& sample_id) {
         QString::fromLatin1(QString::fromStdString(sample_id).toUtf8().toHex()) + ".regions.json";
 }
 
+QString sample_target_field(const std::string& task) {
+    if (task == "cls") { return "class_label"; }
+    if (task == "od") { return "bbox_comps"; }
+    if (task == "sg" || task == "ad") { return "region_file"; }
+    invalid_document("Task dataset_binding", "unknown task target");
+}
+
+QJsonObject box_to_json(const jocelin::meta::BboxComp& box) {
+    return {{"class_label", box.class_label},
+            {"x_center", box.box.cx()}, {"y_center", box.box.cy()},
+            {"width", box.box.w()}, {"height", box.box.h()}};
+}
+
+jocelin::meta::BboxComp box_from_json(const QJsonObject& box, const QString& context) {
+    const int label = required_integer(box, "class_label", context);
+    const double width = required_number(box, "width", context);
+    const double height = required_number(box, "height", context);
+    if (width <= 0 || height <= 0) {
+        invalid_document(context, "box dimensions must be positive");
+    }
+    return {label, {0.0, required_number(box, "x_center", context),
+                    required_number(box, "y_center", context), width, height}, std::nullopt};
+}
+
 QJsonObject binding_to_json(const TaskDatasetBinding& binding, const std::string& task, int node_id,
     std::vector<std::pair<QString, QByteArray>>& region_assets) {
     QJsonArray classes;
@@ -339,6 +364,7 @@ QJsonObject binding_to_json(const TaskDatasetBinding& binding, const std::string
             {"visible", value.visible},
             {"locked", value.locked}});
     }
+    const QString target_field = sample_target_field(task);
     QJsonArray samples;
     for (const auto& value : binding.samples) {
         QJsonObject sample{
@@ -373,26 +399,21 @@ QJsonObject binding_to_json(const TaskDatasetBinding& binding, const std::string
         if (!annuli.isEmpty()) {
             sample.insert("image_annuli", annuli);
         }
-        if (task == "cls") {
-            sample.insert("class_label", value.class_label);
-        } else if (task == "od") {
+        if (target_field == "class_label") {
+            sample.insert(target_field, value.class_label);
+        } else if (target_field == "bbox_comps") {
             QJsonArray boxes;
             for (const jocelin::meta::BboxComp& box : value.bbox_comps) {
-                boxes.append(QJsonObject{
-                    {"class_label", box.class_label},
-                    {"x_center", box.box.cx()},
-                    {"y_center", box.box.cy()},
-                    {"width", box.box.w()},
-                    {"height", box.box.h()}});
+                boxes.append(box_to_json(box));
             }
-            sample.insert("bbox_comps", boxes);
-        } else {
+            sample.insert(target_field, boxes);
+        } else if (target_field == "region_file") {
             QString file;
             if (!value.regions.empty()) {
                 file = region_file_name(node_id, value.sample_id);
                 region_assets.emplace_back(file, encode_segmentation_regions(value.regions));
             }
-            sample.insert("region_file", file);
+            sample.insert(target_field, file);
         }
         samples.append(sample);
     }
@@ -512,6 +533,7 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
         invalid_document(context, "SG Class List requires a locked background at index 0 and at most 256 entries");
     }
 
+    const QString target_field = sample_target_field(task);
     std::set<std::string> sample_ids;
     int sample_index = 0;
     for (const auto& entry :
@@ -523,7 +545,6 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
                 sample_context, "must be an object");
         const auto value = entry.toObject();
         auto fields = value;
-        const char* target_field = task == "cls" ? "class_label" : task == "od" ? "bbox_comps" : "region_file";
         if (!fields.contains(target_field)) {
             invalid_document(sample_context, "missing task target");
         }
@@ -587,9 +608,9 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
             required_string(
                 value, "training_mask_path",
                 sample_context).toStdString();
-        if (task == "cls") {
+        if (target_field == "class_label") {
             sample.class_label = required_integer(value, "class_label", sample_context);
-        } else if (task == "od") {
+        } else if (target_field == "bbox_comps") {
             const QJsonArray boxes = required_array(value, "bbox_comps", sample_context);
             for (const QJsonValue& entry : boxes) {
                 if (!entry.isObject()) {
@@ -597,20 +618,13 @@ TaskDatasetBinding binding_from_json(const QJsonObject& object, const std::strin
                 }
                 const QJsonObject box = entry.toObject();
                 require_exact_fields(box, {"class_label", "x_center", "y_center", "width", "height"}, sample_context);
-                const int class_label = required_integer(box, "class_label", sample_context);
-                if (class_label < 0 || static_cast<size_t>(class_label) >= binding.classes.size()) {
+                jocelin::meta::BboxComp target = box_from_json(box, sample_context);
+                if (target.class_label < 0 || static_cast<size_t>(target.class_label) >= binding.classes.size()) {
                     invalid_document(sample_context, "OD box class_label does not reference a Task class");
                 }
-                const double width = required_number(box, "width", sample_context);
-                const double height = required_number(box, "height", sample_context);
-                if (width <= 0 || height <= 0) {
-                    invalid_document(sample_context, "OD box dimensions must be positive");
-                }
-                sample.bbox_comps.push_back({class_label, {0.0,
-                    required_number(box, "x_center", sample_context),
-                    required_number(box, "y_center", sample_context), width, height}, std::nullopt});
+                sample.bbox_comps.push_back(std::move(target));
             }
-        } else {
+        } else if (target_field == "region_file") {
             const QString file = required_string(value, "region_file", sample_context);
             if (!file.isEmpty()) {
                 if (node_asset_root.isEmpty() || file != region_file_name(node_id, sample.sample_id))
@@ -660,7 +674,7 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime) {
     for (const auto& set : runtime.results) {
         QJsonArray samples;
         for (const auto& value : set.samples) {
-            const auto payload = std::visit([](const auto& result) {
+            const QJsonObject payload = std::visit([](const auto& result) {
                 using Result = std::decay_t<decltype(result)>;
                 QJsonObject data{{"image_path", QString::fromStdString(result.image_path)}};
                 if constexpr (!std::is_same_v<Result, jocelin::result::od::OdResult>) {
@@ -737,14 +751,12 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime) {
                         {"confusion_matrix", matrix}});
                     data.insert("mask_path", QString::fromStdString(result.mask_path));
                     data.insert("visualization_path", QString::fromStdString(result.visualization_path));
-                } else {
+                } else if constexpr (std::is_same_v<Result, jocelin::result::od::OdResult>) {
                     QJsonArray detections;
                     for (const jocelin::meta::BboxComp& detection : result.detections) {
-                        detections.append(QJsonObject{
-                            {"class_label", detection.class_label},
-                            {"x_center", detection.box.cx()}, {"y_center", detection.box.cy()},
-                            {"width", detection.box.w()}, {"height", detection.box.h()},
-                            {"score", static_cast<double>(detection.score.value())}});
+                        QJsonObject box = box_to_json(detection);
+                        box.insert("score", static_cast<double>(detection.score.value()));
+                        detections.append(box);
                     }
                     data.insert("source_width", result.source_size.width);
                     data.insert("source_height", result.source_size.height);
@@ -770,9 +782,9 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime) {
             }, value.result);
             QJsonObject sample_object{
                 {"source_sample_id", QString::fromStdString(value.source_sample_id)},
-                {"task", std::holds_alternative<jocelin::result::ad::AdResult>(value.result) ? "ad" :
-                    std::holds_alternative<jocelin::result::cls::ClsResult>(value.result) ? "cls" :
-                    std::holds_alternative<jocelin::result::sg::SgResult>(value.result) ? "sg" : "od"},
+                {"task", std::visit([](const auto& result) {
+                    return QString::fromLatin1(result_task<std::decay_t<decltype(result)>>());
+                }, value.result)},
                 {"result", payload}};
             if (value.inference_time_ms) {
                 sample_object.insert("inference_time_ms", *value.inference_time_ms);
@@ -869,13 +881,13 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
             if (task.toStdString() != task_name)
                 invalid_document(sample_context, "result task does not match the Task node");
             const auto data = required_object(sample, "result", sample_context);
-            if (task == "ad") {
+            if (task == result_task<jocelin::result::ad::AdResult>()) {
                 result.result = jocelin::result::ad::AdResult{};
-            } else if (task == "cls") {
+            } else if (task == result_task<jocelin::result::cls::ClsResult>()) {
                 result.result = jocelin::result::cls::ClsResult{};
-            } else if (task == "sg") {
+            } else if (task == result_task<jocelin::result::sg::SgResult>()) {
                 result.result = jocelin::result::sg::SgResult{};
-            } else if (task == "od") {
+            } else if (task == result_task<jocelin::result::od::OdResult>()) {
                 result.result = jocelin::result::od::OdResult{};
             } else {
                 invalid_document(sample_context, "unknown result task");
@@ -1031,7 +1043,7 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                         }
                         value.components.push_back(std::move(component));
                     }
-                } else {
+                } else if constexpr (std::is_same_v<Result, jocelin::result::od::OdResult>) {
                     QJsonObject od_fields = data;
                     od_fields.remove("evaluation");
                     require_exact_fields(od_fields, {"image_path", "source_width", "source_height", "detections",
@@ -1055,16 +1067,13 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                         }
                         const QJsonObject box = entry.toObject();
                         require_exact_fields(box, {"class_label", "x_center", "y_center", "width", "height", "score"}, sample_context);
-                        const int class_label = required_integer(box, "class_label", sample_context);
-                        const double width = required_number(box, "width", sample_context);
-                        const double height = required_number(box, "height", sample_context);
+                        jocelin::meta::BboxComp detection = box_from_json(box, sample_context);
                         const double score = required_number(box, "score", sample_context);
-                        if (class_label < 0 || width <= 0 || height <= 0 || score < 0 || score > 1) {
-                            invalid_document(sample_context, "invalid OD detection dimensions, class or score");
+                        if (detection.class_label < 0 || score < 0 || score > 1) {
+                            invalid_document(sample_context, "invalid OD detection class or score");
                         }
-                        value.detections.push_back({class_label, {0.0,
-                            required_number(box, "x_center", sample_context),
-                            required_number(box, "y_center", sample_context), width, height}, static_cast<float>(score)});
+                        detection.score = static_cast<float>(score);
+                        value.detections.push_back(std::move(detection));
                     }
                     if (data.contains("evaluation")) {
                         const auto evaluation = required_object(data, "evaluation", sample_context);

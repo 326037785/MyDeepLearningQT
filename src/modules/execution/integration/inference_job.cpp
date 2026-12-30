@@ -91,23 +91,8 @@ void InferenceJob::start(jocelin::inference::InferenceRequest request, jocelin::
                         (*task)(report);
                         // Read only the newly appended CPU record on the single writer.
                         // The queued event owns its data independently of report reallocation.
-                        InferencePreview preview;
-                        std::visit([&preview](const auto& batch) {
-                            const auto& record = batch.samples.back();
-                            using Record = std::decay_t<decltype(record)>;
-                            preview.image_path = QString::fromStdString(record.image_path);
-                            if constexpr (std::is_same_v<Record, jocelin::result::ad::AdResult>) {
-                                preview.heatmap_path = QString::fromStdString(record.heatmap_path);
-                                preview.predicted_class = record.ng ? 1 : 0;
-                            } else if constexpr (std::is_same_v<Record, jocelin::result::sg::SgResult>) {
-                                preview.mask_path = QString::fromStdString(record.mask_path);
-                            } else if constexpr (std::is_same_v<Record, jocelin::result::cls::ClsResult>) {
-                                preview.heatmap_path = QString::fromStdString(record.heatmap_path);
-                                preview.predicted_class = record.predicted_class;
-                            } else {
-                                preview.detection_size = QSize(record.source_size.width, record.source_size.height);
-                                preview.detections = record.detections;
-                            }
+                        InferencePreview preview = std::visit([](const auto& batch) {
+                            return make_preview(batch.samples.back());
                         }, report);
                         QMetaObject::invokeMethod(this, [this, preview = std::move(preview)]() mutable {
                             if (preview_ready) { preview_ready(std::move(preview)); }

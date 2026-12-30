@@ -10,23 +10,14 @@
 #include <functional>
 #include <vector>
 
-class QCheckBox;
-class QComboBox;
-class QDoubleSpinBox;
-class QFrame;
 class QLabel;
-class QLineEdit;
-class QProgressBar;
-class QPushButton;
-class QScrollArea;
-class QSpinBox;
-class QSplitter;
 
 namespace studio {
 
 struct TrainingProgress;
 
-class LossChart;
+class TrainingMonitor;
+class TrainingSettingsPanel;
 class ProjectModelBrowser;
 class TaskWorkspaceService;
 
@@ -56,64 +47,15 @@ public:
     std::function<void()> changed;
 
 private:
-    void commit_model_spec();
-    void populate_model_options();
     void populate_models();
     const jocelin::model::ModelEntry* controlled_model() const;
     void update_model_compatibility();
-    void update_advanced_presentation();
-    void update_training_content_height();
-    void refresh_patch_controls();
     TaskWorkspaceService* service_ = nullptr;
     bool training_busy_ = false;
-    QComboBox* model_index_ = nullptr;
-    QComboBox* model_scale_ = nullptr;
-    QSpinBox* image_width_ = nullptr;
-    QSpinBox* image_height_ = nullptr;
-    QLabel* image_size_separator_ = nullptr;
-    QComboBox* image_size_preset_ = nullptr;
-    QWidget* image_size_ = nullptr;
-    QLabel* size_label_ = nullptr;
-    QLabel* patch_size_label_ = nullptr;
-    QLabel* step_size_label_ = nullptr;
-    QWidget* patch_size_row_ = nullptr;
-    QWidget* step_size_row_ = nullptr;
-    QCheckBox* by_patch_ = nullptr;
-    QSpinBox* patch_height_ = nullptr;
-    QSpinBox* patch_width_ = nullptr;
-    QSpinBox* step_height_ = nullptr;
-    QSpinBox* step_width_ = nullptr;
-    QSpinBox* batch_size_ = nullptr;
-    QSpinBox* epochs_ = nullptr;
-    QSpinBox* save_interval_ = nullptr;
-    QDoubleSpinBox* learning_rate_ = nullptr;
-    QCheckBox* use_gpu_ = nullptr;
-    QLineEdit* output_directory_ = nullptr;
-    QSpinBox* workers_ = nullptr;
-    QDoubleSpinBox* weight_decay_ = nullptr;
-    QComboBox* optimizer_ = nullptr;
-    QComboBox* scheduler_ = nullptr;
-    QPushButton* augmentation_button_ = nullptr;
-    QPushButton* advanced_toggle_ = nullptr;
-    QFrame* advanced_panel_ = nullptr;
-    QScrollArea* workspace_scroll_ = nullptr;
-    QSplitter* workspace_splitter_ = nullptr;
-    QWidget* settings_panel_ = nullptr;
-    QFrame* models_panel_ = nullptr;
+    TrainingSettingsPanel* settings_ = nullptr;
+    TrainingMonitor* monitor_ = nullptr;
     ProjectModelBrowser* model_browser_ = nullptr;
     QLabel* source_status_ = nullptr;
-    QPushButton* start_ = nullptr;
-    QPushButton* stop_ = nullptr;
-    QPushButton* pause_ = nullptr;
-    QPushButton* resume_ = nullptr;
-    QLabel* state_ = nullptr;
-    QLabel* epoch_ = nullptr;
-    QLabel* loss_ = nullptr;
-    QLabel* validation_loss_ = nullptr;
-    QLabel* metric_ = nullptr;
-    QProgressBar* progress_ = nullptr;
-    LossChart* chart_ = nullptr;
-    QPushButton* run_details_ = nullptr;
     std::vector<jocelin::model::ModelEntry> models_;
     QString model_compatibility_severity_;
     bool rebuilding_ = false;

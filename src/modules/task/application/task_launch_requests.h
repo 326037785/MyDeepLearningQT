@@ -8,7 +8,7 @@
 namespace studio {
 
 struct TrainingLaunchRequest {
-    QString mode = "new";
+    QString mode;
     QString model_id;
 };
 

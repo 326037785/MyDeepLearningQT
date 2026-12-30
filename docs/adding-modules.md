@@ -1,5 +1,7 @@
 # DeepLearning Studio module rules
 
+For Task-specific Qt work, start with the [Task architecture and migration plan](task-architecture.md), [component inventory](platform-components.md) and [Task integration checklist](adding-task.md). These describe how to assemble the existing pages and where each Task supplies behavior.
+
 A Studio module consumes Core task data and exposes it through the owning TaskNode. Core defines computation and typed task structures. Qt defines Project persistence, interaction and presentation.
 
 The system definitions are in [project-overview.md](project-overview.md). Backend module rules are in [Core adding-modules.md](../../MyLibtorchLearning/docs/adding-modules.md).

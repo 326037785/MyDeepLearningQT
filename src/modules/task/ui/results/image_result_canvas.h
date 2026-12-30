@@ -9,6 +9,7 @@
 #include <QWidget>
 
 namespace studio {
+struct PreviewLayers;
 
 // Read-only image and prediction display. It owns no annotation target or edit history.
 class ImageResultCanvas final : public QWidget {
@@ -16,6 +17,7 @@ public:
     explicit ImageResultCanvas(QWidget* parent = nullptr);
     bool load(const QString& image_path, QString* error);
     void clear();
+    void set_prediction(PreviewLayers layers);
     void set_prediction_overlay(const QImage& image);
     void set_annotation_visible(bool visible) { annotation_visible_ = visible; update(); }
     void set_annotation_overlay(const QImage& image) { annotation_overlay_ = image; update(); }

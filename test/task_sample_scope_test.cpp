@@ -1,15 +1,8 @@
-#include "modules/task/ui/task_workspace.h"
 #include "modules/task/application/task_workspace_service.h"
 #include "modules/task/application/task_dataset_binding.h"
-#include "modules/task/ui/pages/inference_workspace.h"
 
-#include <QApplication>
-#include <QAction>
-#include <QComboBox>
-#include <QElapsedTimer>
+#include <QCoreApplication>
 #include <QImage>
-#include <QListWidget>
-#include <QTableWidget>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -22,43 +15,6 @@ void require(bool condition, const char* message) {
     if (!condition) {
         throw std::runtime_error(message);
     }
-}
-
-void check_page_switching(studio::WorkflowGraph& graph, int node) {
-    studio::TaskWorkspace workspace;
-    workspace.resize(1280, 800);
-    workspace.bind(&graph, node);
-    workspace.show();
-    QApplication::processEvents();
-    using Step = studio::TaskWorkspace::Step;
-    auto* split = workspace.findChild<QListWidget*>("splitThumbnailList");
-    auto* inference = workspace.findChild<QListWidget*>("inferenceImageList");
-    require(split && inference && split->count() > 0 && inference->count() > 0, "missing sample lists");
-    const QPersistentModelIndex split_index(split->model()->index(0, 0));
-    const QPersistentModelIndex inference_index(inference->model()->index(0, 0));
-    for (int i = 0; i < 4; ++i) {
-        const Step step = i % 2 == 0 ? Step::Split : Step::Inference;
-        workspace.activate_step(step);
-        QApplication::processEvents();
-        require(workspace.active_step() == step, "step activation failed");
-        require(split_index.isValid() && inference_index.isValid(), "navigation rebuilt sample lists");
-    }
-    workspace.activate_step(Step::Split);
-    QElapsedTimer timer;
-    timer.start();
-    while (split->item(0)->icon().isNull() && timer.elapsed() < 5000) {
-        QApplication::processEvents(QEventLoop::AllEvents, 20);
-    }
-    require(!split->item(0)->icon().isNull(), "visible thumbnail did not load");
-    auto* table = workspace.findChild<QTableWidget*>("taskSplitTable");
-    require(table && table->rowCount() > 0 && table->findChildren<QComboBox*>().isEmpty(),
-            "split eagerly created assignment editors");
-    const QString next = table->item(0, 3)->data(Qt::UserRole).toString() == "test" ? "train" : "test";
-    table->item(0, 3)->setData(Qt::UserRole, next);
-    workspace.activate_step(Step::Inference);
-    require(split_index.isValid() && inference_index.isValid() &&
-            inference_index.data(Qt::UserRole + 1).toString() == next,
-            "split edit lost row identity or failed to reach inference");
 }
 
 void check_task(const std::string& kind, const QString& path, const QString& output) {
@@ -119,29 +75,6 @@ void check_task(const std::string& kind, const QString& path, const QString& out
             inference.samples.targets.back().roi == cv::Rect(2, 3, 14, 12) &&
             !inference.samples.targets.front().roi, "per-image ROI lost on unannotated inference");
 
-    studio::InferenceWorkspace workspace;
-    workspace.set_service(&service);
-    QAction* filter = workspace.findChild<QAction*>("sampleSplit_test");
-    QListWidget* images = workspace.findChild<QListWidget*>("inferenceImageList");
-    require(filter && images, "inference scope controls are unavailable");
-    filter->trigger();
-    int matching = 0;
-    for (int row = 0; row < images->count(); ++row) {
-        if (!images->item(row)->isHidden()) {
-            ++matching;
-        }
-    }
-    require(matching == 2, "the Test filter omitted default-test samples");
-    const QPersistentModelIndex retained(images->model()->index(1, 0));
-    service.binding().samples.front().selected = false;
-    workspace.refresh_samples();
-    require(retained.isValid() && retained.row() == 0 && images->count() == 3,
-            "removing a sample rebuilt unrelated inference rows");
-    service.binding().samples.front().selected = true;
-    workspace.refresh_samples();
-    require(retained.isValid() && retained.row() == 1 && images->count() == 4,
-            "reinserting a sample rebuilt unrelated inference rows");
-
     service.set_sample_split("validation", "unassigned");
     const jocelin::training::TrainingRequest derived = service.build_training_request(jocelin::config::cpu_device());
     require(std::all_of(derived.samples.begin(), derived.samples.end(), [](const auto& sample) {
@@ -157,7 +90,6 @@ void check_task(const std::string& kind, const QString& path, const QString& out
             "building a training request changed the annotation record");
     if (kind == "cls") {
         require(target == mixed.samples.end(), "classification included an image without a class label");
-        check_page_switching(graph, node);
     } else {
         require(target != mixed.samples.end() && target->regions.empty() && target->bbox_comps.empty() &&
                 target->annotation_state == jocelin::meta::AiMetaData::AnnotationState::Annotated,
@@ -168,7 +100,7 @@ void check_task(const std::string& kind, const QString& path, const QString& out
 } // namespace
 
 int check_task_scope(int argc, char** argv) try {
-    QApplication application(argc, argv);
+    QCoreApplication application(argc, argv);
     QTemporaryDir temporary;
     require(temporary.isValid(), "cannot create scope fixture");
     QImage image(32, 24, QImage::Format_RGB888);

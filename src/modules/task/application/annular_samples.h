@@ -12,6 +12,9 @@ namespace jocelin::inference { struct InferenceTarget; }
 namespace studio {
 using TrainingRings = std::unordered_map<std::string, jocelin::geo::Annulus>;
 
+struct TaskNodeConfig;
+TrainingRings training_rings(const TaskNodeConfig& task);
+
 // One shared geometry per sequential job. Callbacks keep it alive across batches.
 struct AnnularMaps;
 using AnnularCache = std::shared_ptr<AnnularMaps>;

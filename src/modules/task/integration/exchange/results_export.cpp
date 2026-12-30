@@ -1,4 +1,5 @@
 #include "modules/task/integration/exchange/results_export.h"
+#include "modules/task/presentation/results_presentation.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -101,7 +102,7 @@ QString class_name(const ResultsExportRequest& request, int index) {
     return QString{};
 }
 
-void write_performance(const ResultsExportRequest& request, const QDir& root) {
+void write_performance(const ResultsExportRequest& request, const TaskResultsSpec& spec, const QDir& root) {
     QSaveFile file(root.filePath("performance.csv"));
     open_csv(file, {"metric", "value", "unit"});
     const auto add = [&file](const QString& key, const QString& value, const QString& unit = QString{}) {
@@ -117,18 +118,7 @@ void write_performance(const ResultsExportRequest& request, const QDir& root) {
     size_t timed = 0;
     double total_ms = 0;
     for (const ResultsExportRow& row : request.rows) {
-        evaluated += std::visit([](const auto& value) {
-            using Result = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
-                return false;
-            } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
-                return value.target_class.has_value();
-            } else if constexpr (std::is_same_v<Result, jocelin::result::sg::SgResult>) {
-                return value.metrics.available;
-            } else {
-                return value.evaluation.has_value();
-            }
-        }, row.reference.result);
+        evaluated += is_evaluated(row.reference);
         if (row.reference.inference_time_ms) {
             ++timed;
             total_ms += *row.reference.inference_time_ms;
@@ -138,39 +128,22 @@ void write_performance(const ResultsExportRequest& request, const QDir& root) {
     add("timed_images", QString::number(static_cast<qulonglong>(timed)), "images");
     add("mean_time_ms", timed ? number(total_ms / timed) : QString{}, "ms");
     add("time_definition", "Per-image batch average recorded at inference; not an individually measured image latency.");
-    std::visit([&](const auto& metric) {
-        using Metric = std::decay_t<decltype(metric)>;
-        if constexpr (std::is_same_v<Metric, jocelin::result::ad::AdMetrics>) {
-            if (metric.image_auroc) { add("image_auroc", number(metric.image_auroc)); }
-        } else if constexpr (std::is_same_v<Metric, jocelin::metric::cls::ClsScopeMetrics>) {
-            add("accuracy", metric.available ? number(metric.accuracy) : QString{});
-            add("precision", metric.available ? number(metric.precision) : QString{});
-            add("recall", metric.available ? number(metric.recall) : QString{});
-            add("f1", metric.available ? number(metric.f1) : QString{});
-        } else if constexpr (std::is_same_v<Metric, jocelin::metric::sg::SgMetrics>) {
-            add("mean_iou", metric.available ? number(metric.mean_iou) : QString{});
-            add("precision", metric.available ? number(metric.precision) : QString{});
-            add("recall", metric.available ? number(metric.recall) : QString{});
-            add("f1", metric.available ? number(metric.f1) : QString{});
-            add("foreground_ratio", number(metric.prediction.foreground_ratio()));
-            add("mean_confidence", number(metric.prediction.mean_confidence()));
-            for (size_t index = 0; index < metric.per_class_iou.size(); ++index) {
-                add(QString("class_%1_iou").arg(static_cast<qulonglong>(index)), number(metric.per_class_iou[index]));
-                add(QString("class_%1_name").arg(static_cast<qulonglong>(index)), class_name(request, static_cast<int>(index)));
-            }
-        } else {
-            const auto overall = metric.overall();
-            const jocelin::metric::PRF prf = jocelin::metric::compute_prf({overall.tp, overall.fp, overall.fn});
-            add("precision", metric.available() ? number(prf.precision) : QString{});
-            add("recall", metric.available() ? number(prf.recall) : QString{});
-            add("f1", metric.available() ? number(prf.f1) : QString{});
-            add("true_positives", metric.available() ? QString::number(static_cast<qulonglong>(overall.tp)) : QString{});
-            add("false_positives", metric.available() ? QString::number(static_cast<qulonglong>(overall.fp)) : QString{});
-            add("false_negatives", metric.available() ? QString::number(static_cast<qulonglong>(overall.fn)) : QString{});
-            add("mean_matched_iou", metric.available() ? number(overall.mean_matched_iou()) : QString{});
-            add("false_positives_per_negative_image", metric.available() ? number(metric.false_positives_per_negative_image()) : QString{});
+    const ResultPerformance values = present_performance(request.metrics, {request.classes});
+    for (int index = 0; index < spec.quality_count; ++index) {
+        const ResultMetricSpec& field = spec.metrics[index];
+        csv_row(file, {field.key, values.value(field.key).value, field.unit});
+    }
+    // The delivery format includes additional metrics that are not cards.
+    if (const auto* sg = std::get_if<jocelin::metric::sg::SgMetrics>(&request.metrics)) {
+        for (size_t index = 0; index < sg->per_class_iou.size(); ++index) {
+            add(QString("class_%1_iou").arg(static_cast<qulonglong>(index)), number(sg->per_class_iou[index]));
+            add(QString("class_%1_name").arg(static_cast<qulonglong>(index)), class_name(request, static_cast<int>(index)));
         }
-    }, request.metrics);
+    } else if (const auto* ad = std::get_if<jocelin::result::ad::AdMetrics>(&request.metrics)) {
+        if (ad->image_auroc) {
+            add("image_auroc", number(ad->image_auroc));
+        }
+    }
     commit(file);
 }
 
@@ -180,6 +153,12 @@ QString export_results_package(const ResultsExportRequest& request, const QStrin
     if (request.rows.empty()) {
         throw std::runtime_error("No inference results match the export scope.");
     }
+    const TaskResultsSpec spec = find_results_spec(request.task);
+    const ResultExportSpec& options = spec.exports;
+    if (spec.task.isEmpty() || (request.predictions && options.prediction_title.isEmpty()) ||
+        (request.visualizations && options.visualization_title.isEmpty())) {
+        throw std::invalid_argument("Unsupported Results task or export option.");
+    }
     QTemporaryDir staging(QDir(parent_directory).filePath(".results-export-XXXXXX"));
     if (!staging.isValid()) {
         throw std::runtime_error(staging.errorString().toStdString());
@@ -188,13 +167,9 @@ QString export_results_package(const ResultsExportRequest& request, const QStrin
     QSaveFile results(root.filePath("results.csv"));
     QStringList headers = {"image_id", "sample_id", "image_name", "model_id", "weight_id"};
     headers.append(request.columns);
-    if (request.task == "cls") {
-        headers.append({"predicted_class_id", "target_class_id"});
-    }
-    if (request.predictions && request.task == "sg") {
-        headers.append("mask_path");
-    } else if (request.predictions && request.task == "ad") {
-        headers.append("map_path");
+    headers.append(options.result_columns);
+    if (request.predictions && !options.prediction_field.isEmpty()) {
+        headers.append(options.prediction_field);
     }
     if (request.visualizations) {
         headers.append("visualization_path");
@@ -203,9 +178,8 @@ QString export_results_package(const ResultsExportRequest& request, const QStrin
         open_csv(results, headers);
     }
     QSaveFile predictions(root.filePath("predictions.csv"));
-    if (request.predictions && request.task == "od") {
-        open_csv(predictions, {"image_id", "sample_id", "image_name", "detection_index", "class_id", "class_name", "confidence",
-            "center_x_px", "center_y_px", "width_px", "height_px", "angle_radians", "image_width_px", "image_height_px"});
+    if (request.predictions && !options.prediction_columns.isEmpty()) {
+        open_csv(predictions, options.prediction_columns);
     }
     QJsonArray images;
     for (const ResultsExportRow& row : request.rows) {
@@ -229,43 +203,18 @@ QString export_results_package(const ResultsExportRequest& request, const QStrin
                 parameters.insert("max_component_area", QString::number(value.max_component_area));
                 parameters.insert("aspect_ratio_range", QJsonArray{value.aspect_ratio_range.low, value.aspect_ratio_range.high});
                 parameters.insert("min_component_confidence", value.min_component_confidence);
-                if (request.predictions) {
-                    const QString path = copy_artifact(root, QString::fromStdString(value.mask_path), "masks", row.image_id);
-                    values.append(path);
-                    image.insert("mask_path", path);
-                }
-                if (request.visualizations) {
-                    const QString path = copy_artifact(root, QString::fromStdString(value.visualization_path), "visualizations", row.image_id);
-                    values.append(path);
-                    image.insert("visualization_path", path);
-                }
             } else if constexpr (std::is_same_v<Result, jocelin::result::cls::ClsResult>) {
                 values.append(value.predicted_class);
                 values.append(value.target_class ? QVariant(*value.target_class) : QVariant{});
-                if (request.visualizations) {
-                    const QString path = copy_artifact(root, QString::fromStdString(value.heatmap_path), "visualizations", row.image_id);
-                    values.append(path);
-                    image.insert("visualization_path", path);
-                    if (value.heatmap_class) {
-                        image.insert("heatmap_class_id", *value.heatmap_class);
-                    }
+                if (request.visualizations && value.heatmap_class) {
+                    image.insert("heatmap_class_id", *value.heatmap_class);
                 }
             } else if constexpr (std::is_same_v<Result, jocelin::result::ad::AdResult>) {
                 parameters.insert("threshold", value.threshold);
                 parameters.insert("strategy", int(value.strategy));
                 image.insert("ng", value.ng);
                 image.insert("score", value.anomaly_score);
-                if (request.predictions) {
-                    const QString path = copy_artifact(root, QString::fromStdString(value.map_path), "maps", row.image_id);
-                    values.append(path);
-                    image.insert("map_path", path);
-                }
-                if (request.visualizations) {
-                    const QString path = copy_artifact(root, QString::fromStdString(value.heatmap_path), "visualizations", row.image_id);
-                    values.append(path);
-                    image.insert("visualization_path", path);
-                }
-            } else {
+            } else if constexpr (std::is_same_v<Result, jocelin::result::od::OdResult>) {
                 image.insert("image_width", value.source_size.width);
                 image.insert("image_height", value.source_size.height);
                 parameters.insert("nms_iou_threshold", value.nms_iou_threshold ? QJsonValue(*value.nms_iou_threshold) : QJsonValue(QJsonValue::Null));
@@ -283,6 +232,17 @@ QString export_results_package(const ResultsExportRequest& request, const QStrin
             }
             image.insert("recorded_parameters", parameters);
         }, row.reference.result);
+        const ResultExportAssets assets = resolve_export_assets(row.reference);
+        if (request.predictions && !options.prediction_field.isEmpty()) {
+            const QString path = copy_artifact(root, assets.prediction, options.prediction_directory, row.image_id);
+            values.append(path);
+            image.insert(options.prediction_field, path);
+        }
+        if (request.visualizations) {
+            const QString path = copy_artifact(root, assets.visualization, "visualizations", row.image_id);
+            values.append(path);
+            image.insert("visualization_path", path);
+        }
         if (request.results) {
             csv_row(results, values);
         }
@@ -293,11 +253,11 @@ QString export_results_package(const ResultsExportRequest& request, const QStrin
     if (request.results) {
         commit(results);
     }
-    if (request.predictions && request.task == "od") {
+    if (request.predictions && !options.prediction_columns.isEmpty()) {
         commit(predictions);
     }
     if (request.performance) {
-        write_performance(request, root);
+        write_performance(request, spec, root);
     }
     if (request.predictions || request.visualizations) {
         if (!root.mkpath("meta")) {
@@ -308,21 +268,16 @@ QString export_results_package(const ResultsExportRequest& request, const QStrin
             classes.append(QJsonObject{{"index", static_cast<int>(index)},
                 {"name", QString::fromStdString(request.classes[index].name)}});
         }
-        QJsonObject mapping{{"classes", classes}};
-        if (request.task == "sg") {
-            mapping.insert("background_index", 0);
-            mapping.insert("mask_encoding", "8-bit single-channel PNG; pixel value is the class index after component filtering, in original-image coordinates.");
-        } else if (request.task == "cls") {
-            mapping.insert("rejected_prediction_index", -1);
-        }
+        QJsonObject mapping = options.class_metadata;
+        mapping.insert("classes", classes);
         write_json(root.filePath("meta/classes.json"), mapping);
         QJsonObject metadata{{"schema_version", 1}, {"task", request.task}, {"model_name", request.model_name},
             {"model_id", request.model_id}, {"weight_id", request.weight_id}, {"weight_format", request.weight_format},
             {"scope", request.scope}, {"filters", request.filters}, {"images", images},
             {"parameters_note", "Recorded per-image parameters only. Results may originate from multiple inference runs."},
             {"time_definition", "Per-image batch average recorded at inference, in milliseconds."}};
-        if (request.task == "od") {
-            metadata.insert("coordinates", "Original image pixels, origin at top-left, x right, y down; center/width/height with angle in radians. Zero detections produce no prediction rows; images lists every exported image.");
+        if (!options.coordinates.isEmpty()) {
+            metadata.insert("coordinates", options.coordinates);
         }
         write_json(root.filePath("meta/inference.json"), metadata);
     }

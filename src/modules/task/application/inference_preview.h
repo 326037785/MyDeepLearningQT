@@ -3,18 +3,46 @@
 #include <common/meta/bbox_comp.h>
 #include <QString>
 #include <QSize>
+#include <variant>
 #include <vector>
+
+namespace jocelin::result {
+namespace cls { struct ClsResult; }
+namespace sg { struct SgResult; }
+namespace od { struct OdResult; }
+namespace ad { struct AdResult; }
+}
 
 namespace studio {
 
-// Created only after the sample writer has closed its files. No owned image buffers.
-struct InferencePreview {
-    QString image_path;
-    QString mask_path;
+struct ClsPreview {
+    int predicted_class;
     QString heatmap_path;
-    int predicted_class = -1;
-    QSize detection_size;
+};
+
+struct SgPreview {
+    QString mask_path;
+};
+
+struct OdPreview {
+    QSize source_size;
     std::vector<jocelin::meta::BboxComp> detections;
 };
+
+struct AdPreview {
+    bool ng;
+    QString heatmap_path;
+};
+
+// Queued after the writer closes the files. Never borrow from the growing report.
+struct InferencePreview {
+    QString image_path;
+    std::variant<ClsPreview, SgPreview, OdPreview, AdPreview> payload;
+};
+
+InferencePreview make_preview(const jocelin::result::cls::ClsResult& record);
+InferencePreview make_preview(const jocelin::result::sg::SgResult& record);
+InferencePreview make_preview(const jocelin::result::od::OdResult& record);
+InferencePreview make_preview(const jocelin::result::ad::AdResult& record);
 
 } // namespace studio
