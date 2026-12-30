@@ -23,7 +23,8 @@ InferencePreview make_preview(const jocelin::result::od::OdResult& record) {
 
 InferencePreview make_preview(const jocelin::result::ad::AdResult& record) {
     return {QString::fromStdString(record.image_path),
-            AdPreview{record.ng, QString::fromStdString(record.heatmap_path)}};
+            AdPreview{record.ng, record.anomaly_score, QString::fromStdString(record.mask_path),
+                      QString::fromStdString(record.heatmap_path)}};
 }
 
 } // namespace studio

@@ -73,12 +73,7 @@ TaskSplitStats TaskSamplePolicy::split_stats(const TaskDatasetBinding& binding) 
 }
 
 void TaskSamplePolicy::refresh_target(const TaskDatasetBinding& binding, TaskSampleBinding& sample) const {
-    if (anomaly_) {
-        if (sample.class_label < 0 && sample.regions.empty()) {
-            sample.class_label = 0;
-            sample.annotation_state = "annotated";
-        }
-    } else if (target_ == Target::Image) {
+    if (target_ == Target::Image) {
         refresh_classification_annotation(binding.classes, sample);
     } else if (target_ == Target::Regions) {
         refresh_segmentation_annotation(binding.classes, sample);
@@ -95,14 +90,6 @@ std::vector<int> TaskSamplePolicy::filterable_classes(std::size_t class_count) c
     return labels;
 }
 
-int TaskSamplePolicy::image_label(const TaskSampleBinding& sample) const {
-    // AD persists region_file. A defect region identifies NG even without an image label.
-    if (anomaly_ && !sample.regions.empty()) {
-        return 1;
-    }
-    return sample.class_label;
-}
-
 // Filtering can stop on the first hit. Smart Split collects all distinct labels.
 template<class Visitor>
 bool TaskSamplePolicy::visit_labels(const TaskSampleBinding& sample, Visitor visit) const {
@@ -111,7 +98,7 @@ bool TaskSamplePolicy::visit_labels(const TaskSampleBinding& sample, Visitor vis
     }
     switch (target_) {
     case Target::Image: {
-        const int label = image_label(sample);
+        const int label = sample.class_label;
         return label >= 0 && visit(label);
     }
     case Target::Boxes:
@@ -156,7 +143,7 @@ std::string TaskSamplePolicy::split_stratum(const TaskSampleBinding& sample) con
         throw std::invalid_argument("Unsupported sample task");
     }
     if (target_ == Target::Image) {
-        const int label = image_label(sample);
+        const int label = sample.class_label;
         return label < 0 ? "unannotated" : "class:" + std::to_string(label);
     }
     if (sample.annotation_state != "annotated") {
@@ -186,7 +173,7 @@ SplitEligibility TaskSamplePolicy::split_eligibility(const TaskSampleBinding& sa
     if (target_ == Target::Unsupported) {
         return {{false, false, false}, QObject::tr("Unsupported sample task.")};
     }
-    if (anomaly_ && (sample.annotation_state != "annotated" || image_label(sample) != 0)) {
+    if (anomaly_ && sample.annotation_state == "annotated" && sample.class_label != 0) {
         return {{false, false, true}, QObject::tr("AD train and val require OK samples. Check %1 (%2).")
             .arg(QString::fromStdString(sample.sample_id),
                  sample.image_paths.empty() ? QString{} : QString::fromStdString(sample.image_paths.front()))};

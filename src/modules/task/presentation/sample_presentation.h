@@ -30,6 +30,11 @@ inline QString annotation_label(const TaskSampleBinding& sample) {
 }
 
 
+inline QString image_target_label(const TaskDatasetBinding& binding, const TaskSampleBinding& sample) {
+    if (sample.class_label < 0) { return QObject::tr("Not annotated"); }
+    return QObject::tr("Target: %1").arg(QString::fromStdString(binding.classes.at(sample.class_label).name));
+}
+
 inline QString image_display_name(
     int sample_index,
     const TaskSampleBinding& sample)

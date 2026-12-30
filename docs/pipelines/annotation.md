@@ -4,7 +4,7 @@
 
 [接入清单](../adding-task.md) · [工具分层](../annotation-tool-layering.md) · [类别与标注规范](../annotation_spec.md)
 
-输入为当前 TaskNode 的样本、图像、类别及已有目标。输出为已确认的目标与标注状态。可用性由 Task 声明，AD 沿用隐藏标注入口的行为。
+输入为当前 TaskNode 的样本、图像、类别及已有目标。输出为已确认的目标与标注状态。可用性由 Task 声明，[AD](../ad-inference.md) 固定 OK、NG，清除后回到未标注。
 
 | 阶段 | 平台 | Task 与阶段输出 |
 |---|---|---|
@@ -18,4 +18,4 @@
 
 **接入入口**。在 [TaskAnnotationSpec](../../src/modules/task/ui/annotation/annotation_editor.cpp) 声明可用性和工厂。[AnnotationHost](../../src/modules/task/ui/annotation/annotation_host.cpp) 负责挂载与共享交互。参考 [CL](../../src/modules/task/ui/annotation/cls/classification_editor.cpp)、[SG](../../src/modules/task/ui/annotation/sg/segmentation_editor.cpp)、[OD](../../src/modules/task/ui/annotation/od/detection_editor.cpp) 绑定样本、提交和只读预测。
 
-**验收**。验证 CL 选类、SG 未完成空目标与确认纯背景、OD 确认空框、AD 隐藏入口。切换样本时核对取消、撤销、ROI 和只读预测互不污染。
+**验收**。验证 CL 选类、SG 未完成空目标与确认纯背景、OD 确认空框、AD 多选赋值与清除。切换样本时核对取消、撤销、ROI 和只读预测互不污染。

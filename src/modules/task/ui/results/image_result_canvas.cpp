@@ -1,12 +1,14 @@
 #include "modules/task/ui/results/image_result_canvas.h"
 
 #include "modules/task/presentation/preview_layers.h"
+#include "common/ui/ui_metrics.h"
 #include <QImageReader>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <utility>
 
 namespace studio {
 
@@ -60,8 +62,8 @@ bool ImageResultCanvas::load(const QString& image_path, QString* error) {
     image_ = image.convertToFormat(QImage::Format_RGB888);
     annotation_overlay_ = {};
     annotation_boxes_.clear();
-    prediction_overlay_ = {};
-    set_result_items({}, {});
+    annotation_text_.clear();
+    set_prediction({});
     viewport_.reset();
     pan_.end();
     update();
@@ -72,16 +74,19 @@ void ImageResultCanvas::clear() {
     image_ = {};
     annotation_overlay_ = {};
     annotation_boxes_.clear();
-    prediction_overlay_ = {};
-    set_result_items({}, {});
+    annotation_text_.clear();
+    set_prediction({});
     viewport_.reset();
     pan_.end();
     update();
 }
 
 void ImageResultCanvas::set_prediction(PreviewLayers layers) {
-    Q_ASSERT(layers.mask.isNull() || layers.heatmap.isNull());
-    set_prediction_overlay(layers.mask.isNull() ? layers.heatmap : layers.mask);
+    status_color_ = layers.status_color;
+    status_ = layers.prediction;
+    score_ = layers.score;
+    prediction_overlay_ = std::move(layers.mask);
+    heatmap_ = std::move(layers.heatmap);
     set_result_items(std::move(layers.boxes), layers.source_size);
 }
 
@@ -127,6 +132,10 @@ void ImageResultCanvas::paintEvent(QPaintEvent*) {
     const QRectF target = image_rect();
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     painter.drawImage(target, image_);
+    if (heatmap_visible_ && !heatmap_.isNull()) {
+        painter.setOpacity(overlay_opacity_);
+        painter.drawImage(target, heatmap_);
+    }
     if (annotation_visible_ && !annotation_overlay_.isNull()) {
         painter.setOpacity(overlay_opacity_);
         painter.drawImage(target, annotation_overlay_);
@@ -151,6 +160,40 @@ void ImageResultCanvas::paintEvent(QPaintEvent*) {
         };
         if (annotation_visible_) { draw(annotation_boxes_, false); }
         if (prediction_visible_) { draw(result_items_, true); }
+    }
+
+    // Screen-space labels stay anchored while the image is zoomed or panned.
+    painter.setClipping(false);
+    painter.setOpacity(1.0);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const int pad = ThemeTokens::Space3;
+    QFont label = font();
+    label.setBold(true);
+    const QFontMetrics small(label);
+    if (annotation_visible_ && !annotation_text_.isEmpty()) {
+        painter.setFont(label);
+        const QRect tag(pad, pad, small.horizontalAdvance(annotation_text_) + 2 * pad, small.height() + pad);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor("#18292D"));
+        painter.drawRoundedRect(tag, 6, 6);
+        painter.setPen(Qt::white);
+        painter.drawText(tag, Qt::AlignCenter, annotation_text_);
+    }
+    if (prediction_visible_ && status_color_.isValid() && !status_.isEmpty()) {
+        QFont headline = label;
+        headline.setPixelSize(std::clamp(width() / 14, 36, 64));
+        const QFontMetrics large(headline);
+        const int w = std::max(large.horizontalAdvance(status_), small.horizontalAdvance(score_)) + 2 * pad;
+        const QRect tag(width() - pad - w, pad, w, large.height() + small.height() + 2 * pad);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor("#18292D"));
+        painter.drawRoundedRect(tag, 8, 8);
+        painter.setFont(headline);
+        painter.setPen(status_color_);
+        painter.drawText(tag.adjusted(0, pad / 2, 0, -small.height() - pad), Qt::AlignCenter, status_);
+        painter.setFont(label);
+        painter.setPen(Qt::white);
+        painter.drawText(tag.adjusted(0, large.height() + pad, 0, -pad), Qt::AlignCenter, score_);
     }
 }
 

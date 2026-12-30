@@ -6,6 +6,7 @@
 
 class QLabel;
 class QListWidget;
+class QMenu;
 class QPushButton;
 
 namespace studio {
@@ -13,7 +14,8 @@ namespace studio {
 class ClassAssignmentPanel final : public QFrame {
 public:
     ClassAssignmentPanel(QWidget* parent, const QString& hint, const QString& empty_text,
-                         const QString& assign_text);
+                         const QString& assign_text, bool fixed_classes = false);
+    QMenu* append_class_actions(QMenu& menu, int current_label);
 
     QListWidget* classes;
     QLabel* empty_hint;

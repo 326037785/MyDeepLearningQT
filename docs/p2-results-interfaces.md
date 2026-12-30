@@ -30,7 +30,7 @@ Results 页面负责把任意已支持 Task 的结果组织成表格、指标卡
 | CL（cls） | prediction、target、confidence、accuracy | accuracy、precision、recall、f1 |
 | SG | mean_iou、precision、recall、f1、area、confidence | mean_iou、precision、recall、f1、foreground_ratio、mean_confidence |
 | OD | detections、true_positives、false_positives、false_negatives、precision、recall、f1、mean_matched_iou | precision、recall、f1、mean_matched_iou、true_positives、false_positives、false_negatives、false_positives_per_negative_image |
-| AD | prediction、score、threshold、recommended | 当前无卡片，允许为空 |
+| AD | prediction、target、score、threshold、recommended | image_auroc |
 
 ### 2. 解释单条结果
 
@@ -47,11 +47,11 @@ struct ResultCell {
 
 ### 3. 解释汇总指标
 
-`is_evaluated(record)` 判断是否具备评价依据。CL 看 target_class，SG 看 metrics.available，OD 看 evaluation，AD 当前返回 false。页面和导出共用该判断，各自先确定统计集合。
+`is_evaluated(record)` 判断是否具备评价依据。CL 看 target_class，SG 看 metrics.available，OD 看 evaluation，AD 看 target_class。页面和导出共用该判断，各自先确定统计集合。
 
 `present_performance(metrics, context)` 将 Core 汇总映射为按 Key 对应的 `ResultMetricValue`，组成 `ResultPerformance`。平台在已有卡片组中补充 result_count、supervised_count 和 mean_time_ms。平均耗时只统计有计时的记录。继续调用 [TaskWorkspaceService](../src/modules/task/application/task_workspace_service.cpp) 的 metrics 或适用的 full_metrics，禁止对单图分数求平均来替代 Core 汇总。
 
-**AD 保持现状。** 当前服务返回空 AdMetrics，Results 保留单图表格和现有导出能力。P2 不新增 AUROC 计算、占位指标或空卡片组。
+[AD](ad-inference.md) 仅用已标注样本计算图像 AUROC，缺少任一类别时指标为空。
 
 ### 4. 声明导出内容
 
@@ -62,7 +62,7 @@ struct ResultCell {
 | CL | 预测已含在 results.csv 中 | heatmap_path |
 | SG | mask_path 对应的类别索引图 | visualization_path |
 | OD | 由检测记录生成 predictions.csv，零框图片保留结果行 | 无 |
-| AD | map_path 对应的异常图 | heatmap_path |
+| AD | map_path 对应的异常图和 mask_path 对应的二值图 | heatmap_path |
 
 四个 Task 均保留 results.csv 和 performance.csv。继续使用 [ResultsExportRequest](../src/modules/task/integration/exchange/results_export.h) 和 [export_results_package](../src/modules/task/integration/exchange/results_export.cpp)。集成层负责格式编码、元数据、复制前复查、临时目录与完整发布。所选资产缺失时明确阻止该项导出。详见[导出规范](results-export.md)。
 
@@ -88,7 +88,7 @@ struct ResultCell {
 |---|---|---|
 | P2.1 | configure_table 和 rebuild_performance_cards 的字段声明 | 四套字段的 Key、标题、顺序和数值属性一致，未知任务明确拒绝 |
 | P2.2 | collect_rows 的 Task 取值，衔接 sort_rows、refresh_table、Metric Filter | 同一原值供排序、筛选和 CSV 使用。验证零值、缺失值、精度、同名图片及排序后跳转 |
-| P2.3 | refresh_performance 和导出中的评价判定 | 对照三种范围、缺失计时、无标注记录和 AD 无卡片状态 |
+| P2.3 | refresh_performance 和导出中的评价判定 | 对照三种范围、缺失计时、无标注记录和 AD 单类别时指标为空 |
 | P2.4 | export_results 的内容选择与资产解析，核对 results_export.cpp | 两种导出范围、缺失资产、空检测和快照稳定性符合原协议 |
 | P2.5 | 清理页面内重复分派，更新组件目录和本文的实际入口 | 切换模型、权重、空分支无残留。保持页面布局、交互、计算方式、导出格式、Core 与项目协议。构建 Qt，单独记录人工验收结果 |
 

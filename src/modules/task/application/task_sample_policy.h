@@ -42,7 +42,6 @@ private:
     enum class Target { Image, Regions, Boxes, Unsupported };
     Target target_ = Target::Unsupported;
     bool anomaly_ = false;
-    int image_label(const TaskSampleBinding& sample) const;
 
     template<class Visitor>
     bool visit_labels(const TaskSampleBinding& sample, Visitor visit) const;

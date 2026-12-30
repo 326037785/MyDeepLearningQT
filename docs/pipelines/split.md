@@ -12,7 +12,7 @@
 | Validate | 核对范围、完整性和目标值 | 检查每个候选值是否符合 Task 约束 |
 | Commit | 完整通过后经服务应用并刷新统计 | TaskSamplePolicy 按选中样本统计，保留 AD 独立派生验证集和其他任务共享验证集的语义 |
 
-**[P3 策略契约](../p3-sample-policy.md)**。从 [样本浏览与筛选](../../src/modules/task/ui/samples)、[划分页面](../../src/modules/task/ui/pages/dataset_split_view.cpp)、[服务](../../src/modules/task/application/task_workspace_service.cpp)及[交换校验](../../src/modules/task/application/split_exchange.cpp)追踪。AD 导入对 Train、Val 要求已标注、类别 0 且没有区域，Test 可接收 OK 和 NG。手动、智能、导入和训练请求共用该准入条件，保留各操作自己的范围与额外校验。
+**[P3 策略契约](../p3-sample-policy.md)**。从 [样本浏览与筛选](../../src/modules/task/ui/samples)、[划分页面](../../src/modules/task/ui/pages/dataset_split_view.cpp)、[服务](../../src/modules/task/application/task_workspace_service.cpp)及[交换校验](../../src/modules/task/application/split_exchange.cpp)追踪。AD 标注与划分没有先后顺序。手动划分、智能划分和导入均允许未标注样本进入任一集合，已标注的 NG 仅可进入 Test。启动训练时检查本次选中的 Train 和 Validation 样本，只有全部标为 OK 才能训练。
 
 ## 外部交换
 

@@ -46,7 +46,7 @@ P0 文档已建立。[P1 推理展示](p1-inference-interfaces.md)已通过旧�
 | P1 [Inference](pipelines/inference.md) | InferenceJob、InferencePreviewIndex、InferenceWorkspace、RuntimeReview | 四个 Task 的实时与回看共享结果解释，页面不按任务名二选一切画布，空结果清理正确 |
 | P2 [Results](pipelines/results.md) | ResultsWorkspace、results_export | Task 提供指标字段、列、行和导出差异，公共页面保持排序、联动和范围语义 |
 | P3 [Sample 与 Split](pipelines/split.md) | SampleBrowser、SampleFilter、DatasetSelectionView、DatasetSplitView、split_exchange | 共用浏览与划分流程，准入规则有明确归属，各入口无意外行为变化 |
-| P4 [Annotation](pipelines/annotation.md) | TaskWorkspace 和现有标注编辑器 | 显式挂载编辑器与工具，保留编辑历史、类别与 ROI 语义，AD 无标注页 |
+| P4 [Annotation](pipelines/annotation.md) | TaskWorkspace 和现有标注编辑器 | 显式挂载编辑器与工具，保留编辑历史、类别与 ROI 语义，AD 复用图像级赋值 |
 | P5 [Training 与模型](pipelines/training.md) | TrainingWorkspace、model_actions、请求构造 | 区分 Task 与模型差异，保持权重选择、调度及暂停恢复 |
 | P6 应用与集成收尾 | TaskWorkspaceService、交换模块、workflow_document | 归拢剩余规则和类型适配，旧项目可读，分支关联及节点隔离不变 |
 

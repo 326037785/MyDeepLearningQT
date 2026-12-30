@@ -55,7 +55,8 @@ RuntimeReview::RuntimeReview(TaskWorkspaceService& service, const QString& sampl
     caption_->setTextFormat(Qt::PlainText);
     images_ = new QComboBox(view);
     auto* overlay = new QCheckBox(tr("Annotations"), view);
-    overlay->setChecked(true);
+    const bool independent = separate_heatmap(service_.task().task);
+    overlay->setChecked(!independent);
     bar->addWidget(new QLabel(tr("Read only"), view));
     bar->addWidget(caption_, 1);
     bar->addWidget(images_);
@@ -65,18 +66,28 @@ RuntimeReview::RuntimeReview(TaskWorkspaceService& service, const QString& sampl
     layout->addWidget(canvas_, 1);
     label_ = new QLabel(view);
     label_->setTextFormat(Qt::RichText);
+    canvas_->set_annotation_visible(overlay->isChecked());
+    label_->setVisible(overlay->isChecked());
     label_->setWordWrap(true);
     layout->addWidget(label_);
     prediction_ = new QLabel(view);
     prediction_->setTextFormat(Qt::PlainText);
     layout->addWidget(prediction_);
-    prediction_->setVisible(previews_ != nullptr);
+    prediction_->setVisible(previews_ && !independent);
     if (previews_) {
-        auto* toggle = new QCheckBox(tr("Inference"), view);
+        auto* toggle = new QCheckBox(independent ? tr("Prediction") : tr("Inference"), view);
         toggle->setChecked(true);
         bar->addWidget(toggle);
         connect(toggle, &QCheckBox::toggled, canvas_, &ImageResultCanvas::set_prediction_visible);
-        connect(toggle, &QCheckBox::toggled, prediction_, &QWidget::setVisible);
+        if (independent) {
+            auto* heatmap = new QCheckBox(tr("Heatmap"), view);
+            bar->addWidget(heatmap);
+            connect(heatmap, &QCheckBox::toggled, canvas_, &ImageResultCanvas::set_heatmap_visible);
+        } else {
+            canvas_->set_heatmap_visible(true);
+            connect(toggle, &QCheckBox::toggled, canvas_, &ImageResultCanvas::set_heatmap_visible);
+            connect(toggle, &QCheckBox::toggled, prediction_, &QWidget::setVisible);
+        }
     }
     connect(overlay, &QCheckBox::toggled, canvas_, &ImageResultCanvas::set_annotation_visible);
     connect(overlay, &QCheckBox::toggled, label_, &QWidget::setVisible);
@@ -193,6 +204,8 @@ void RuntimeReview::show_image(int image_index) {
                 boxes.append(present_detection(box, classes, binding.classes));
             }
             canvas_->set_annotation_boxes(std::move(boxes));
+        } else if (separate_heatmap(task)) {
+            canvas_->set_annotation_text(image_target_label(binding, sample));
         } else if (task == "cls") {
             const auto* value = find_annotation_class_by_label(binding, sample.class_label);
             label_->setText(value ? QString::fromStdString(value->name).toHtmlEscaped() : tr("Unassigned"));

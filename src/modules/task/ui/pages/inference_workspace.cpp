@@ -11,6 +11,7 @@
 #include "modules/task/integration/storage/model_weight_assets.h"
 #include "modules/task/presentation/sample_presentation.h"
 #include "modules/task/ui/results/inference_canvas_host.h"
+#include "modules/task/ui/results/inference_canvas_spec.h"
 #include "modules/task/ui/models/project_model_browser.h"
 #include "modules/task/ui/monitoring/resource_monitor.h"
 #include "modules/task/ui/filters/inference_filter_panel.h"
@@ -214,7 +215,11 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     overlay_layer_ = new QCheckBox(tr("Inference"), layers_panel);
     overlay_layer_->setObjectName("inferenceOverlayLayerCheck");
     overlay_layer_->setChecked(true);
+    annotation_layer_ = new QCheckBox(tr("Annotations"), layers_panel);
+    heatmap_layer_ = new QCheckBox(tr("Heatmap"), layers_panel);
+    layers->addWidget(annotation_layer_);
     layers->addWidget(overlay_layer_);
+    layers->addWidget(heatmap_layer_);
     layers->addStretch();
     viewport_layout->addWidget(layers_panel);
     canvas_ = new InferenceCanvasHost(viewport);
@@ -406,6 +411,9 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     connect(images_, &QListWidget::currentRowChanged, this, [this](int) {
         refresh_canvas();
     });
+    canvas_->set_annotation_visible(false);
+    connect(annotation_layer_, &QCheckBox::toggled, canvas_, &InferenceCanvasHost::set_annotation_visible);
+    connect(heatmap_layer_, &QCheckBox::toggled, canvas_, &InferenceCanvasHost::set_heatmap_visible);
     canvas_->set_prediction_visible(overlay_layer_->isChecked());
     connect(overlay_layer_, &QCheckBox::toggled, canvas_, &InferenceCanvasHost::set_prediction_visible);
     connect(start_, &QPushButton::clicked, this, [this] { request_start(); });
@@ -496,7 +504,10 @@ void InferenceWorkspace::refresh() {
     const auto& task = service_->task();
     const bool supported = canvas_->bind(task.task);
     overlay_layer_->setEnabled(supported);
-    overlay_layer_->setText(canvas_->layer_title());
+    const bool independent = separate_heatmap(task.task);
+    annotation_layer_->setVisible(independent);
+    heatmap_layer_->setVisible(independent);
+    overlay_layer_->setText(independent ? tr("Prediction") : canvas_->layer_title());
     available_devices_ = jocelin::runtime::available_compute_devices();
     update_models();
     batch_size_->setValue(task.inference_batch_size);
@@ -520,7 +531,7 @@ void InferenceWorkspace::refresh_samples() {
     const QPersistentModelIndex previous = images_->currentIndex();
     update_sample_rows(false);
     update_command_presentation();
-    if (!previous.isValid() || previous != images_->currentIndex()) {
+    if (separate_heatmap(service_->task().task) || !previous.isValid() || previous != images_->currentIndex()) {
         refresh_canvas();
     }
 }
@@ -767,6 +778,11 @@ void InferenceWorkspace::refresh_canvas() {
     const QListWidgetItem* item = images_->currentItem();
     const QString path = item->data(Qt::UserRole).toString();
     if (canvas_->show_image(path)) {
+        if (separate_heatmap(service_->task().task)) {
+            const auto& binding = service_->binding();
+            const auto& sample = binding.samples.at(item->data(Qt::UserRole + 5).toInt());
+            canvas_->set_annotation_text(image_target_label(binding, sample));
+        }
         canvas_->set_prediction(previews_.lookup(*service_, path, item->data(Qt::UserRole + 2).toString()));
     }
 }

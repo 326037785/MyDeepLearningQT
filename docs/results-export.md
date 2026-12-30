@@ -2,6 +2,8 @@
 
 Results > Export delivers analysis tables and optional prediction artifacts for the current TaskNode and Model/Weight branch. Open Folder continues to open the internal inference directory. Project persistence and Model Export retain their existing responsibilities.
 
+For [AD](ad-inference.md), exporting predictions includes the floating-point TIFF in `maps/` and a binary PNG in `masks/`. Each image entry in `meta/inference.json` references both files. Visualization export includes the heatmap.
+
 ## Scope
 
 The default scope is **Current filtered results**: every row matching the Results Sample Filter and Metric Filter, in the current table order. The highlighted table row does not restrict export. **All results for this Model/Weight** bypasses these filters within the same branch. Empty scopes cannot be exported.

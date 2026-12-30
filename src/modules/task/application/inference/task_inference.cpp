@@ -1,6 +1,7 @@
 #include "modules/task/application/inference/task_inference.h"
 
 #include <segmentation/sg_preprocessor.h>
+#include <metric/ad/ad_metric.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -55,7 +56,16 @@ void configure_inference_output(jocelin::inference::InferenceRequest& request,
 
 jocelin::inference::InferenceMetric scope_metrics(const std::string& task,
     const jocelin::model::ModelEntry* model, const std::vector<const ResultReference*>& selected) {
-    if (task == "ad") { return jocelin::result::ad::AdMetrics{}; }
+    if (task == "ad") {
+        std::vector<std::pair<double, int>> observations;
+        for (const auto* entry : selected) {
+            const auto& result = std::get<jocelin::result::ad::AdResult>(entry->result);
+            if (result.target_class) {
+                observations.emplace_back(result.anomaly_score, *result.target_class);
+            }
+        }
+        return jocelin::result::ad::AdMetrics{jocelin::metric::ad::auroc(std::move(observations))};
+    }
     if (task == "cls") {
         if (!model || model->classes.empty() || selected.empty()) {
             return jocelin::metric::cls::ClsScopeMetrics{};

@@ -25,6 +25,8 @@ public:
     void set_result_items(QVector<ResultPresentationItem> items, const QSize& source_size);
     bool has_prediction_overlay() const { return !prediction_overlay_.isNull() || !result_items_.isEmpty(); }
     void set_prediction_visible(bool visible);
+    void set_heatmap_visible(bool visible) { heatmap_visible_ = visible; update(); }
+    void set_annotation_text(const QString& text) { annotation_text_ = text; update(); }
     void set_overlay_opacity(double opacity) { overlay_opacity_ = opacity; update(); }
 
 protected:
@@ -39,6 +41,12 @@ private:
     QRectF image_rect() const;
     QImage image_;
     QImage prediction_overlay_;
+    QImage heatmap_;
+    bool heatmap_visible_ = false;
+    QString annotation_text_;
+    QString status_;
+    QString score_;
+    QColor status_color_;
     QVector<ResultPresentationItem> result_items_;
     QPointer<QMenu> result_popup_;
     ImageViewportTransform viewport_;

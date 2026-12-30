@@ -812,7 +812,7 @@ void TaskWorkspaceService::refresh_quality() {
 }
 
 void TaskWorkspaceService::refresh_supervision(std::map<std::string, const TaskSampleBinding*> samples) {
-    if (task().task == "ad" || task().runtime.results.empty()) {
+    if (task().runtime.results.empty()) {
         return;
     }
     if (samples.empty()) {
@@ -836,6 +836,11 @@ void TaskWorkspaceService::refresh_supervision(std::map<std::string, const TaskS
             }
             const auto& sample = *found->second;
             set.full_metrics.reset();
+            if (auto* ad = std::get_if<jocelin::result::ad::AdResult>(&entry.result)) {
+                ad->target_class.reset();
+                if (sample.annotation_state == "annotated") { ad->target_class = sample.class_label; }
+                continue;
+            }
             auto target = labels ? inference_target(sample, *labels) : jocelin::inference::InferenceTarget{};
             if (auto* cls = std::get_if<jocelin::result::cls::ClsResult>(&entry.result)) {
                 cls->target_class.reset();
@@ -1032,8 +1037,8 @@ void TaskWorkspaceService::set_class_for_sample(
     const std::string& sample_id,
     const std::string& class_id)
 {
-    const int label = annotation_class_label(binding(), class_id);
-    if (label < 0) {
+    const int label = class_id.empty() ? -1 : annotation_class_label(binding(), class_id);
+    if (label < 0 && !class_id.empty()) {
         throw std::runtime_error("Annotation class does not exist");
     }
     TaskSampleBinding& sample = require_sample(sample_id);

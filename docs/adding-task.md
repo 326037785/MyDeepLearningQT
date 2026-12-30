@@ -12,7 +12,7 @@
 
 | 接入点 | 需要回答的问题 | 可参考 |
 |---|---|---|
-| [Annotation](pipelines/annotation.md) | 有无编辑器，选择哪些工具，如何确认空目标 | OD 的框、SG 的区域、AD 隐藏入口 |
+| [Annotation](pipelines/annotation.md) | 有无编辑器，选择哪些工具，如何确认空目标 | OD 的框、SG 的区域、AD 固定 OK/NG 赋值 |
 | [Split](pipelines/split.md) | 样本如何分层，哪些集合允许进入 | AD 的 OK/NG |
 | [Training](pipelines/training.md) | 哪些参数和模型有关，如何控制训练 | 两种 AD 训练方式 |
 | [Inference](pipelines/inference.md) | 如何筛选、解释并展示运行中与已保存的结果 | Filter 注册、OD 展示项 |

@@ -87,6 +87,8 @@ private:
     QLineEdit* sample_search_ = nullptr;
     InferenceCanvasHost* canvas_ = nullptr;
     QCheckBox* overlay_layer_ = nullptr;
+    QCheckBox* heatmap_layer_ = nullptr;
+    QCheckBox* annotation_layer_ = nullptr;
     QComboBox* device_type_ = nullptr;
     QComboBox* device_ = nullptr;
     QLabel* checked_target_ = nullptr;

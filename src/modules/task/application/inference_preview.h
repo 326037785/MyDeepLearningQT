@@ -31,6 +31,8 @@ struct OdPreview {
 
 struct AdPreview {
     bool ng;
+    double score;
+    QString mask_path;
     QString heatmap_path;
 };
 

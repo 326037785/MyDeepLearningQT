@@ -139,10 +139,6 @@ void write_performance(const ResultsExportRequest& request, const TaskResultsSpe
             add(QString("class_%1_iou").arg(static_cast<qulonglong>(index)), number(sg->per_class_iou[index]));
             add(QString("class_%1_name").arg(static_cast<qulonglong>(index)), class_name(request, static_cast<int>(index)));
         }
-    } else if (const auto* ad = std::get_if<jocelin::result::ad::AdMetrics>(&request.metrics)) {
-        if (ad->image_auroc) {
-            add("image_auroc", number(ad->image_auroc));
-        }
     }
     commit(file);
 }
@@ -214,6 +210,9 @@ QString export_results_package(const ResultsExportRequest& request, const QStrin
                 parameters.insert("strategy", int(value.strategy));
                 image.insert("ng", value.ng);
                 image.insert("score", value.anomaly_score);
+                if (request.predictions) {
+                    image.insert("mask_path", copy_artifact(root, QString::fromStdString(value.mask_path), "masks", row.image_id));
+                }
             } else if constexpr (std::is_same_v<Result, jocelin::result::od::OdResult>) {
                 image.insert("image_width", value.source_size.width);
                 image.insert("image_height", value.source_size.height);

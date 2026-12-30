@@ -2,6 +2,21 @@
 <TS version="2.1" language="zh_CN" sourcelanguage="en">
   <context>
     <name>QObject</name>
+    <message><source>Assigned %1 sample(s) to %2.</source><translation>已将 %1 个样本划分至 %2。</translation></message>
+    <message><source>Image AUROC</source><translation>图像级 AUROC</translation></message>
+    <message><source>Anomaly maps and masks</source><translation>异常分数图与二值图</translation></message>
+    <message><source>Not annotated</source><translation>未标注</translation></message>
+    <message><source>Target: %1</source><translation>标注：%1</translation></message>
+    <message><source>Target</source><translation>标注</translation></message>
+    <message><source>Prediction</source><translation>预测</translation></message>
+    <message><source>Score</source><translation>分数</translation></message>
+    <message><source>Threshold</source><translation>阈值</translation></message>
+    <message><source>Recommended</source><translation>推荐阈值</translation></message>
+    <message><source>Annotations</source><translation>标注</translation></message>
+    <message><source>Heatmap</source><translation>热力图</translation></message>
+    <message><source>Choose a class, then assign it to the selected images.</source><translation>选择类别后，为选中的图像赋类。</translation></message>
+    <message><source>Assign to selected images</source><translation>应用到选中图像</translation></message>
+    <message><source>Classes</source><translation>类别</translation></message>
     <message>
         <source>No enabled split accepts sample %1. Enable Test or change the sample scope.</source>
         <translation>样本 %1 无法分配到已启用的集合。请将测试集比例设为正数或调整样本范围。</translation>
@@ -81,6 +96,10 @@
     <message>
         <source>Sample %1 requires train, val, test or exclude.</source>
         <translation>样本 %1 的 split 须填为 train、val、test 或 exclude。</translation>
+    </message>
+    <message>
+        <source>Sample %1 (%2) is not annotated. AD training and validation require confirmed OK samples.</source>
+        <translation>样本 %1（%2）尚未标注。异常检测的训练集和验证集只能使用已确认的 OK 样本。</translation>
     </message>
     <message>
         <source>AD train and val require OK samples. Check %1 (%2).</source>
@@ -862,6 +881,14 @@ Cancel keeps Project data unchanged; unavailable weights cannot be used for trai
   </context>
   <context>
     <name>QWidget</name>
+    <message><source>Annotations</source><translation>标注</translation></message>
+    <message><source>Heatmap</source><translation>热力图</translation></message>
+    <message><source>Prediction</source><translation>预测</translation></message>
+    <message><source>Image score</source><translation>图像评分</translation></message>
+    <message><source>NG threshold</source><translation>NG 阈值</translation></message>
+    <message><source>Max</source><translation>最大值</translation></message>
+    <message><source>Top 1% mean</source><translation>前 1% 均值</translation></message>
+    <message><source>Integral</source><translation>积分</translation></message>
     <message>
         <source>Export split template</source>
         <translation>导出划分模板</translation>
@@ -989,5 +1016,17 @@ Cancel keeps Project data unchanged; unavailable weights cannot be used for trai
     <name>DatasetImportDialog</name>
     <message><source>Pseudocolor</source><translation>伪彩色</translation></message>
     <message><source>Pseudocolor range</source><translation>伪彩色范围</translation></message>
+  </context>
+  <context>
+    <name>QFrame</name>
+    <message><source>Assign class</source><translation>设置类别</translation></message>
+    <message><source>Clear annotation</source><translation>清除标注</translation></message>
+    <message><source>CLASSES</source><translation>类别</translation></message>
+  </context>
+  <context>
+    <name>QSplitter</name>
+    <message><source>Annotations</source><translation>标注</translation></message>
+    <message><source>Heatmap</source><translation>热力图</translation></message>
+    <message><source>Prediction</source><translation>预测</translation></message>
   </context>
 </TS>

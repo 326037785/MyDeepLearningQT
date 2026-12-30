@@ -71,7 +71,7 @@ SampleBrowser::SampleBrowser(QWidget* parent) : QListWidget(parent) {
         if (!clicked) {
             return;
         }
-        if (export_button_) {
+        if (annotation_selection_) {
             if (!clicked->isSelected()) {
                 clearSelection();
                 clicked->setSelected(true);
@@ -83,7 +83,7 @@ SampleBrowser::SampleBrowser(QWidget* parent) : QListWidget(parent) {
         }
 
         const auto ids = selected_sample_ids();
-        if ((!export_button_ && currentItem() != clicked) || ids.empty()) {
+        if ((!annotation_selection_ && currentItem() != clicked) || ids.empty()) {
             return;
         }
         QMenu menu(this);
@@ -97,8 +97,9 @@ SampleBrowser::SampleBrowser(QWidget* parent) : QListWidget(parent) {
     });
 }
 
-void SampleBrowser::enable_annotation_export() {
-    if (export_button_) {
+void SampleBrowser::enable_annotation_actions(bool allow_export) {
+    annotation_selection_ = true;
+    if (!allow_export || export_button_) {
         return;
     }
     export_button_ = new QToolButton(filter_);
@@ -119,11 +120,11 @@ void SampleBrowser::enable_annotation_export() {
 
 void SampleBrowser::mousePressEvent(QMouseEvent* event) {
     selection_press_ = false;
-    if (export_button_ && event->button() == Qt::RightButton) {
+    if (annotation_selection_ && event->button() == Qt::RightButton) {
         selection_press_ = true;
         return;
     }
-    if (export_button_ && event->button() == Qt::LeftButton) {
+    if (annotation_selection_ && event->button() == Qt::LeftButton) {
         QListWidgetItem* hit = itemAt(event->pos());
         const int target = hit ? row(hit) : -1;
         const bool ctrl = event->modifiers().testFlag(Qt::ControlModifier);
@@ -164,7 +165,7 @@ void SampleBrowser::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void SampleBrowser::keyPressEvent(QKeyEvent* event) {
-    if (export_button_ && hasFocus() && event->matches(QKeySequence::SelectAll)) {
+    if (annotation_selection_ && hasFocus() && event->matches(QKeySequence::SelectAll)) {
         for (int i = 0; i < count(); ++i) {
             item(i)->setSelected(!isRowHidden(i));
         }
@@ -337,8 +338,8 @@ void SampleBrowser::apply_filter(bool notify) {
     }
     if (export_button_) {
         export_button_->setEnabled(any_visible);
-        selection_anchor_ = -1;
     }
+    selection_anchor_ = -1;
     if (focus_row >= 0 || previous < 0 || isRowHidden(previous)) {
         int next = focus_row;
         if (next < 0) {

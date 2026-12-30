@@ -4,7 +4,7 @@
 ## 强制验收条件
 
 1. 同一有效预测的实时与历史解码可以不同，输出的类别、几何、颜色、透明背景、热力图及状态语义必须等价。
-2. PreviewLayers 分开提供 QImage mask、QImage heatmap、boxes、source_size 和图像级 prediction。CL 使用热力图和类别，SG 使用掩码，OD 使用框和原图尺寸，AD 使用热力图和 OK/NG。当前四种任务每次至多提供一种栅格图。不引入独立图层管理系统。
+2. PreviewLayers 分开提供 QImage mask、QImage heatmap、boxes、source_size 和图像级 prediction。CL 使用热力图和类别，SG 使用掩码，OD 使用框和原图尺寸，[AD](ad-inference.md) 同时提供二值掩码、热力图、判定颜色与分数。不引入独立图层管理系统。
 3. 每次完整替换预测，空结果覆盖旧预测并关闭失效属性菜单。已完成但无预测与未收到实时记录必须区分。
 4. 未知 Task 必须清空并明确拒绝，禁止自动选择默认画布。Host 只管理页面上的画布生命周期，Task 只提供展示数据。
 5. 保留 Workflow、Node、model_id + weight_id、sample_id 和图片路径的既有查询规则，实时索引仍按运行分支和路径定位。
@@ -27,7 +27,7 @@
 | ClsResult | ClsPreview，predicted_class 和 heatmap_path | 无图不改写类别含义，标签沿用现有有效性约定 |
 | SgResult | SgPreview，mask_path | 缺图不显示旧 Mask |
 | OdResult | OdPreview，source_size 和 detections | 空向量表示已完成且无框 |
-| AdResult | AdPreview，ng 和 heatmap_path | 保留布尔状态，不借用 CL 的类别字段表达传输语义 |
+| AdResult | AdPreview，ng、score、mask_path 和 heatmap_path | 保留布尔状态，不借用 CL 的类别字段表达传输语义 |
 
 按样本记录的实际类型构造负载，避免先默认构造为某个 Task 再逐项赋值。生产者与消费者应显式覆盖所有变体，新增类型漏接时在编译期暴露。实时缓存按键插入或替换。保持预览轻量，不复制完整历史报告。
 
@@ -57,7 +57,7 @@ PresentationContext 只借用模型类别快照和当前节点类别，生命周
 
 | 操作 | 约定 |
 |---|---|
-| bind(task_id) | 绑定展示方式并提供现有图层标题。CL 使用 ClassificationCanvas 和 Heatmap，SG、OD、AD 显式选择 ImageResultCanvas 和 Inference。未知任务清空并报告不支持 |
+| bind(task_id) | 绑定展示方式并提供现有图层标题。CL 使用 ClassificationCanvas 和 Heatmap，SG、OD、AD 选择 ImageResultCanvas，AD 可独立控制 Prediction 和 Heatmap。未知任务清空并报告不支持 |
 | show_image(path) | 返回加载是否成功。保留路径、修改时间、大小和任务组成的缓存键。同图切换权重只更新预测，加载失败清空并允许重试 |
 | set_prediction(layers) | 一次替换全部预测。通用画布同时更新叠加图和结果项，分类画布更新热力图。空值也要传递 |
 | set_prediction_visible(visible) | 保留开关状态，隐藏时关闭属性菜单并禁止预测命中 |

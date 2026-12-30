@@ -46,6 +46,7 @@ struct TaskAnnotationSpec {
 };
 
 const TaskAnnotationSpec* find_task_annotation(const std::string& task);
+AnnotationEditor create_anomaly_editor(QWidget* parent, const AnnotationContext& context);
 AnnotationEditor create_classification_editor(QWidget* parent, const AnnotationContext& context);
 AnnotationEditor create_segmentation_editor(QWidget* parent, const AnnotationContext& context);
 AnnotationEditor create_detection_editor(QWidget* parent, const AnnotationContext& context);

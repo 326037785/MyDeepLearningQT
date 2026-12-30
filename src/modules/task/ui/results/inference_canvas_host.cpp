@@ -90,6 +90,18 @@ void InferenceCanvasHost::set_prediction_visible(bool visible) {
     classification_->set_heatmap_visible(visible);
 }
 
+void InferenceCanvasHost::set_heatmap_visible(bool visible) {
+    image_->set_heatmap_visible(visible);
+}
+
+void InferenceCanvasHost::set_annotation_visible(bool visible) {
+    image_->set_annotation_visible(visible);
+}
+
+void InferenceCanvasHost::set_annotation_text(const QString& text) {
+    image_->set_annotation_text(text);
+}
+
 void InferenceCanvasHost::clear() {
     image_key_.clear();
     image_->clear();

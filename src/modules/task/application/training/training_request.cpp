@@ -47,6 +47,12 @@ jocelin::meta::SampleSet prepare_training_samples(
         if (split != "train" && split != "validation") {
             continue;
         }
+        if (tool_type == jocelin::config::ToolType::Ad && sample_binding.annotation_state != "annotated") {
+            throw std::invalid_argument(QObject::tr("Sample %1 (%2) is not annotated. AD training and validation require confirmed OK samples.")
+                .arg(QString::fromStdString(sample_binding.sample_id),
+                     sample_binding.image_paths.empty() ? QString{} : QString::fromStdString(sample_binding.image_paths.front()))
+                .toStdString());
+        }
         sample_policy.split_eligibility(sample_binding).require(split);
         if (!sample_binding.quality_issues.empty()) {
             malformed.push_back(sample_binding.sample_id);

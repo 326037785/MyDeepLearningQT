@@ -19,6 +19,9 @@ public:
     bool show_image(const QString& path);
     void set_prediction(PreviewLayers layers);
     void set_prediction_visible(bool visible);
+    void set_heatmap_visible(bool visible);
+    void set_annotation_visible(bool visible);
+    void set_annotation_text(const QString& text);
     void clear();
 
 private:

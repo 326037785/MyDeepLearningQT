@@ -5,6 +5,7 @@
 #include "modules/task/ui/annotation/shared/annotation_class_dialog.h"
 #include "modules/task/ui/annotation/shared/annotation_panels.h"
 #include "modules/task/ui/samples/sample_browser.h"
+#include "modules/task/presentation/sample_presentation.h"
 #include "modules/task/ui/models/project_model_browser.h"
 #include "common/ui/ui_metrics.h"
 
@@ -90,6 +91,9 @@ void AnnotationHost::bind(TaskWorkspaceService& service, SampleFilterState& filt
             return;
         }
         changed();
+        if (status) {
+            status(QObject::tr("Assigned %1 sample(s) to %2.").arg(sample_ids.size()).arg(split_label(split)));
+        }
     };
     editor_ = spec_->create(this, {service, changed, reload, status,
                                    [this] { return choose_annotation_class(); }, assign_sample_split});
@@ -104,7 +108,7 @@ void AnnotationHost::bind(TaskWorkspaceService& service, SampleFilterState& filt
         connect_classes(editor_.classes);
     }
     build_models_tab();
-    browser()->enable_annotation_export();
+    browser()->enable_annotation_actions(service.task().task != "ad");
     browser()->bind_filter(&service, &filter);
     browser()->filter()->before_change = [this] { return confirm_transition(); };
 }

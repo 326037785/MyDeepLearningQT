@@ -543,14 +543,8 @@ void ClassificationAnnotationWidget::show_class_menu(const QPoint& global_positi
 }
 
 void ClassificationAnnotationWidget::append_class_actions(QMenu& menu) {
-    auto* class_menu = menu.addMenu(tr("Assign class"));
+    QMenu* class_menu = assignment_->append_class_actions(menu, class_labels_.value(current_row_, -1));
     if (!class_names_.isEmpty()) {
-        for (int index = 0; index < class_names_.size(); ++index) {
-            auto* action = class_menu->addAction(classes_->item(index)->icon(), class_names_[index]);
-            action->setCheckable(true);
-            action->setChecked(class_labels_.value(current_row_, -1) == index);
-            connect(action, &QAction::triggered, this, [this, index] { assign_selected(index); });
-        }
         class_menu->addSeparator();
     }
     auto* add = class_menu->addAction(

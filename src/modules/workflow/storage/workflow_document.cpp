@@ -330,9 +330,9 @@ QString region_file_name(int node_id, const std::string& sample_id) {
 }
 
 QString sample_target_field(const std::string& task) {
-    if (task == "cls") { return "class_label"; }
+    if (task == "cls" || task == "ad") { return "class_label"; }
     if (task == "od") { return "bbox_comps"; }
-    if (task == "sg" || task == "ad") { return "region_file"; }
+    if (task == "sg") { return "region_file"; }
     invalid_document("Task dataset_binding", "unknown task target");
 }
 
@@ -686,6 +686,8 @@ QJsonObject runtime_to_json(const TaskRuntimeState& runtime) {
                     data.insert("score", result.anomaly_score);
                     data.insert("threshold", result.threshold);
                     data.insert("strategy", int(result.strategy));
+                    if (result.target_class) { data.insert("target_class", *result.target_class); }
+                    data.insert("mask_path", QString::fromStdString(result.mask_path));
                     data.insert("map_path", QString::fromStdString(result.map_path));
                     data.insert("heatmap_path", QString::fromStdString(result.heatmap_path));
                     if (result.recommended_threshold) {
@@ -907,6 +909,10 @@ TaskRuntimeState runtime_from_json(const QJsonObject& object, const std::string&
                     const int strategy = required_integer(data, "strategy", sample_context);
                     if (strategy < 0 || strategy > 2) { invalid_document(sample_context, "invalid AD score"); }
                     value.strategy = static_cast<jocelin::config::AdScore>(strategy);
+                    if (data.contains("target_class")) {
+                        value.target_class = required_integer(data, "target_class", sample_context);
+                    }
+                    value.mask_path = required_string(data, "mask_path", sample_context).toStdString();
                     value.map_path = required_string(data, "map_path", sample_context).toStdString();
                     value.heatmap_path = required_string(data, "heatmap_path", sample_context).toStdString();
                     if (data.contains("recommended_threshold")) {
