@@ -9,7 +9,11 @@
 #include "modules/task/application/task_workspace_service.h"
 #include "modules/workflow/ui/workflow_scene.h"
 #include <QAction>
+#include "common/ui/ui_metrics.h"
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDockWidget>
+#include <QScreen>
 #include <QFrame>
 #include <QGraphicsView>
 #include <QGridLayout>
@@ -35,6 +39,32 @@
 
 namespace studio {
 namespace {
+bool confirm_node_change(QWidget* parent, const QString& title, const QString& message,
+                         const QString& action) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    const int width = qMax(440, dialog.fontMetrics().horizontalAdvance(title) + ThemeTokens::Space5 * 4);
+    const QScreen* screen = dialog.screen();
+    dialog.setFixedWidth(screen ? qMin(width, screen->availableGeometry().width() * 9 / 10) : width);
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(ThemeTokens::Space4, ThemeTokens::Space4, ThemeTokens::Space4, ThemeTokens::Space4);
+    layout->setSpacing(ThemeTokens::Space3);
+    auto* detail = new QLabel(message, &dialog);
+    detail->setWordWrap(true);
+    layout->addWidget(detail);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+    QPushButton* confirm = buttons->addButton(action, QDialogButtonBox::AcceptRole);
+    confirm->setProperty("destructive", true);
+    confirm->setAutoDefault(false);
+    QPushButton* cancel = buttons->button(QDialogButtonBox::Cancel);
+    cancel->setDefault(true);
+    cancel->setFocus();
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    return dialog.exec() == QDialog::Accepted;
+}
+
 void clear_workflow_nodes(WorkflowDocument& document) {
     while (!document.graph.nodes().empty()) document.graph.remove_node(document.graph.nodes().begin()->first);
     document.positions.clear();
@@ -494,8 +524,7 @@ bool WorkflowModule::before_nodes_removed(const std::vector<int>& nodes) {
     }
     if (!tasks.isEmpty()) {
         const QString message = tr("Delete Task %1 and its connections?").arg(tasks.join(", "));
-        if (QMessageBox::question(&shell_, tr("Delete Task"), message,
-                                  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) {
+        if (!confirm_node_change(&shell_, tr("Delete Task"), message, tr("Delete"))) {
             return false;
         }
     }
@@ -687,10 +716,10 @@ bool WorkflowModule::confirmDatasetChange(const std::vector<int>& sources, bool 
     const auto detail = owners.empty() ? tr("No Tasks are currently connected.") :
         tr("Clear Annotation, sample selection/splits, training-mask associations and all Inference results for connected Tasks: %1.")
             .arg(owners.join(", "));
-    return QMessageBox::question(&shell_, tr("Delete / replace Dataset"),
+    return confirm_node_change(&shell_, tr("Delete / replace Dataset"),
         detail + "\n\n" + tr("Task settings, classes, ModelList and weights are retained. Detached Tasks are unaffected.") +
         (importing_annotations ? "\n\n" + tr("The annotation package explicitly supplies the receiving Task's new classes and annotations.") : QString{}) +
-        "\n\n" + tr("Continue?"), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes;
+        "\n\n" + tr("Continue?"), tr("Continue"));
 }
 
 bool WorkflowModule::replaceDataset(int source, DatasetConfig dataset, int annotation_owner, const TaskDatasetBinding* imported) {

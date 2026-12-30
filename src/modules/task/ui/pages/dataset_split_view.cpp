@@ -1,4 +1,3 @@
-#include "modules/task/ui/samples/sample_rows.h"
 #include "modules/task/ui/pages/dataset_split_view.h"
 
 #include "common/ui/ui_metrics.h"
@@ -8,77 +7,26 @@
 #include "modules/task/ui/samples/sample_browser.h"
 #include "modules/task/ui/pages/task_page_ui.h"
 
-#include <QAbstractItemView>
-#include <QComboBox>
+#include "common/ui/icon_provider.h"
+#include "modules/task/ui/results/image_result_canvas.h"
+
+#include <QToolButton>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QHeaderView>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QSplitter>
-#include <QTableWidget>
-#include <QSignalBlocker>
-#include <QStyledItemDelegate>
-#include <QStyle>
 #include <QVBoxLayout>
 
-#include <algorithm>
+#include <vector>
 #include <utility>
 
 namespace studio {
 
 using task_page::metric_card;
-
-namespace {
-class AssignmentDelegate final : public QStyledItemDelegate {
-public:
-    explicit AssignmentDelegate(QObject* parent) : QStyledItemDelegate(parent) {}
-
-    QWidget* createEditor(QWidget* parent, const QStyleOptionViewItem&,
-                          const QModelIndex&) const override {
-        auto* field = new QComboBox(parent);
-        field->setProperty("compact", true);
-        field->addItem(DatasetSplitView::tr("Automatic"), "auto");
-        field->addItem(DatasetSplitView::tr("Train"), "train");
-        field->addItem(DatasetSplitView::tr("Validation"), "validation");
-        field->addItem(DatasetSplitView::tr("Test"), "test");
-        auto* delegate = const_cast<AssignmentDelegate*>(this);
-        connect(field, qOverload<int>(&QComboBox::activated), delegate, [delegate, field] {
-            Q_EMIT delegate->commitData(field);
-            Q_EMIT delegate->closeEditor(field);
-        });
-        return field;
-    }
-
-    void setEditorData(QWidget* editor, const QModelIndex& index) const override {
-        auto* field = static_cast<QComboBox*>(editor);
-        field->setItemText(0, index.data(Qt::UserRole + 1).toString());
-        field->setCurrentIndex(field->findData(index.data(Qt::UserRole)));
-    }
-
-    void setModelData(QWidget* editor, QAbstractItemModel* model,
-                      const QModelIndex& index) const override {
-        model->setData(index, static_cast<QComboBox*>(editor)->currentData(), Qt::UserRole);
-    }
-
-    void paint(QPainter* painter, const QStyleOptionViewItem& option,
-               const QModelIndex& index) const override {
-        QStyledItemDelegate::paint(painter, option, index);
-        QStyleOption arrow;
-        arrow.rect = QRect(option.rect.right() - 16, option.rect.center().y() - 5, 10, 10);
-        arrow.state = option.state;
-        arrow.palette = option.palette;
-        option.widget->style()->drawPrimitive(QStyle::PE_IndicatorArrowDown, &arrow, painter);
-    }
-
-    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
-        return QStyledItemDelegate::sizeHint(option, index) + QSize(22, 0);
-    }
-};
-} // namespace
 
 DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
     auto* root = new QVBoxLayout(this);
@@ -148,60 +96,85 @@ DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
     auto* thumbnail_layout = new QVBoxLayout(thumbnail_panel);
     thumbnail_layout->setContentsMargins(ThemeTokens::Space2, ThemeTokens::Space2,
                                          ThemeTokens::Space2, ThemeTokens::Space2);
-    auto* thumbnail_title = new QLabel(tr("SAMPLES"), thumbnail_panel);
-    thumbnail_title->setProperty("eyebrow", true);
-    thumbnail_layout->addWidget(thumbnail_title);
     thumbnails_ = new SampleBrowser(thumbnail_panel);
     thumbnails_->setObjectName("splitThumbnailList");
     thumbnails_->setIconSize(QSize(72, 54));
-    thumbnail_layout->addWidget(thumbnails_->filter());
     thumbnail_layout->addWidget(thumbnails_, 1);
 
-    table_ = new QTableWidget(content);
-    table_->setObjectName("taskSplitTable");
-    table_->setColumnCount(5);
-    table_->setItemDelegateForColumn(3, new AssignmentDelegate(table_));
-    connect(table_, &QTableWidget::cellClicked, this, [this](int row, int column) {
-        if (column == 3) {
-            table_->editItem(table_->item(row, column));
-            if (auto* field = qobject_cast<QComboBox*>(table_->focusWidget())) {
-                field->showPopup();
+    auto* toolbar = new QHBoxLayout;
+    auto* count = new QLabel(this);
+    count->setProperty("eyebrow", true);
+    toolbar->addWidget(count);
+    auto* select_all = new QPushButton(tr("Select all"), this);
+    select_all->setProperty("compact", true);
+    toolbar->addWidget(select_all);
+    connect(select_all, &QPushButton::clicked, thumbnails_, &QListWidget::selectAll);
+    toolbar->addStretch();
+    toolbar->addWidget(thumbnails_->filter());
+    auto* settings = new QPushButton(tr("Smart split"), this);
+    settings->setCheckable(true);
+    settings->setProperty("primary", true);
+    toolbar->addWidget(settings);
+    connect(settings, &QPushButton::toggled, generator, &QWidget::setVisible);
+    generator->hide();
+    root->insertLayout(1, toolbar);
+
+    auto* panel = new QFrame(content);
+    panel->setProperty("sectionPanel", true);
+    auto* preview = new QVBoxLayout(panel);
+    preview->setContentsMargins(ThemeTokens::Space2, ThemeTokens::Space2,
+                                ThemeTokens::Space2, ThemeTokens::Space2);
+    preview->addWidget(new QLabel(tr("Scroll to zoom · Middle-drag to pan"), panel));
+    auto* canvas = new ImageResultCanvas(panel);
+    preview->addWidget(canvas, 1);
+    auto* navigation = new QHBoxLayout;
+    auto* info = new QLabel(panel);
+    info->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    navigation->addWidget(info, 1);
+    auto* previous = new QToolButton(panel);
+    auto* next = new QToolButton(panel);
+    IconProvider::configure(previous, "previous", tr("Previous sample"), 16);
+    IconProvider::configure(next, "next", tr("Next sample"), 16);
+    auto* position = new QLabel(panel);
+    navigation->addWidget(previous);
+    navigation->addWidget(position);
+    navigation->addWidget(next);
+    preview->addLayout(navigation);
+    connect(previous, &QToolButton::clicked, this, [this] { thumbnails_->move_visible(-1); });
+    connect(next, &QToolButton::clicked, this, [this] { thumbnails_->move_visible(1); });
+
+    auto* assignment = new QHBoxLayout;
+    assignment->addWidget(new QLabel(tr("Current sample"), panel));
+    QList<QToolButton*> buttons;
+    for (const QString& key : {QStringLiteral("train"), QStringLiteral("validation"),
+                               QStringLiteral("test"), QStringLiteral("auto")}) {
+        auto* button = new QToolButton(panel);
+        button->setProperty("panelCommand", true);
+        button->setText(key == "auto" ? tr("Automatic") : split_label(key.toStdString()));
+        button->setCheckable(true);
+        buttons.append(button);
+        assignment->addWidget(button);
+        connect(button, &QToolButton::clicked, this, [this, key] {
+            const std::string id = thumbnails_->current_sample_id().toStdString();
+            if (!service_ || id.empty()) {
+                return;
             }
-        }
-    });
-    connect(table_, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
-        if (rebuilding_ || !service_ || item->column() != 3) {
-            return;
-        }
-        const std::string id = table_->item(item->row(), 0)->data(Qt::UserRole).toString().toStdString();
-        const QString value = item->data(Qt::UserRole).toString();
-        if (value == "auto") {
-            std::vector<std::string> scope = visible_sample_ids();
-            if (scope.empty()) {
-                scope.push_back(id);
+            if (key == "auto") {
+                service_->restore_automatic_split(id, thumbnails_->visible_sample_ids());
+            } else {
+                service_->set_sample_split(id, key.toStdString());
             }
-            service_->restore_automatic_split(id, scope);
-        } else {
-            service_->set_sample_split(id, value.toStdString());
-        }
-        refresh_assignments();
-        if (changed) {
-            changed();
-        }
-    });
-    table_->setHorizontalHeaderLabels(
-        {tr("Sample"), tr("Images"), tr("Annotation"), tr("Assignment"), tr("Source")});
-    table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    table_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    table_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-    table_->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
-    table_->verticalHeader()->hide();
-    table_->setAlternatingRowColors(true);
-    table_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+            refresh_assignments();
+            if (changed) {
+                changed();
+            }
+        });
+    }
+    assignment->addStretch();
+    preview->addLayout(assignment);
     content->addWidget(thumbnail_panel);
-    content->addWidget(table_);
+    content->addWidget(panel);
+    content->setCollapsible(1, false);
     content->setCollapsible(0, false);
     content->setStretchFactor(0, 0);
     content->setStretchFactor(1, 1);
@@ -209,10 +182,10 @@ DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
     root->addWidget(content, 1);
     connect(apply, &QPushButton::clicked, this, [this] { apply_smart_split(); });
     connect(reset, &QPushButton::clicked, this, [this] {
-        if (!service_) return;
-        const std::vector<std::string> scope = visible_sample_ids();
+        if (!service_) { return; }
+        const std::vector<std::string> scope = thumbnails_->visible_sample_ids();
         if (scope.empty()) {
-            if (status) status(tr("No visible samples to reset."));
+            if (status) { status(tr("No visible samples to reset.")); }
             return;
         }
         const auto settings = service_->binding().split_settings;
@@ -220,38 +193,74 @@ DatasetSplitView::DatasetSplitView(QWidget* parent) : QWidget(parent) {
             settings.train_percent, settings.validation_percent,
             settings.test_percent, settings.seed, true, scope);
         refresh_assignments();
-        if (changed) changed();
-        if (status) status(
+        if (changed) { changed(); }
+        if (status) {
+            status(
             tr("Manual split overrides were reset for %1 visible sample(s) and the smart split was recalculated.")
                 .arg(static_cast<qulonglong>(scope.size())));
+        }
     });
-    thumbnails_->visibility_changed = [this] {
-        const QSignalBlocker blocker(table_);
-        table_->clearSelection();
-        for (int row = 0; row < table_->rowCount(); ++row) {
-            table_->setRowHidden(row, thumbnails_->isRowHidden(row));
+    const auto show_current = [this, canvas, info, previous, next, position, count, buttons, select_all] {
+        const int row = thumbnails_->currentRow();
+        int visible = 0;
+        int index = 0;
+        for (int i = 0; i < thumbnails_->count(); ++i) {
+            if (!thumbnails_->isRowHidden(i)) {
+                ++visible;
+                if (i == row) {
+                    index = visible;
+                }
+            }
         }
-        if (thumbnails_->currentRow() >= 0) {
-            table_->selectRow(thumbnails_->currentRow());
-        } else {
-            table_->setCurrentCell(-1, -1);
+        count->setText(tr("Samples  %1 / %2").arg(visible).arg(thumbnails_->count()));
+        select_all->setEnabled(visible > 0);
+        previous->setEnabled(index > 1);
+        next->setEnabled(index > 0 && index < visible);
+        position->setText(tr("%1 / %2").arg(index).arg(visible));
+        const int source = thumbnails_->current_source_index();
+        const bool valid = service_ && index > 0 && source >= 0 &&
+            source < static_cast<int>(service_->binding().samples.size());
+        for (QToolButton* button : buttons) {
+            button->setEnabled(valid);
+            button->setChecked(false);
         }
+        if (!valid) {
+            canvas->clear();
+            preview_path_.clear();
+            info->clear();
+            info->setToolTip({});
+            return;
+        }
+        const TaskSampleBinding& sample = service_->binding().samples.at(source);
+        const std::string split = normalized_split(sample.split);
+        buttons[split == "train" ? 0 : split == "validation" ? 1 : 2]->setChecked(true);
+        buttons[3]->setChecked(!sample.split_manual);
+        const QString path = sample.image_paths.empty() ? QString{} :
+            QString::fromStdString(sample.image_paths.front());
+        QString error;
+        if (path.isEmpty() || path != preview_path_) {
+            canvas->clear();
+            preview_path_.clear();
+            if (!path.isEmpty() && canvas->load(path, &error)) {
+                preview_path_ = path;
+            }
+        }
+        const QString name = image_display_name(source, sample);
+        info->setText(error.isEmpty() ? tr("%1 · %2").arg(name, annotation_label(sample)) : error);
+        info->setToolTip(thumbnails_->item(row)->toolTip());
     };
-    thumbnails_->current_requested = [this](int row, const QString&) {
-        if (row >= 0 && row < table_->rowCount()) table_->selectRow(row);
+    show_current();
+    thumbnails_->visibility_changed = show_current;
+    thumbnails_->current_requested = [show_current](int, const QString&) {
+        show_current();
         return true;
     };
-    connect(table_, &QTableWidget::currentCellChanged, this,
-            [this](int row, int, int, int) {
-        if (row >= 0 && row < thumbnails_->count())
-            thumbnails_->set_current_source_index(row);
-    });
     thumbnails_->split_requested = [this](const std::vector<std::string>& ids,
                                            const std::string& value) {
-        if (!service_) return;
+        if (!service_) { return; }
         for (const auto& id : ids) service_->set_sample_split(id, value);
         refresh_assignments();
-        if (changed) changed();
+        if (changed) { changed(); }
     };
     UiMetrics::apply_semantic_metrics(this);
 }
@@ -270,13 +279,14 @@ void DatasetSplitView::refresh() {
 }
 
 void DatasetSplitView::refresh_assignments(bool split_only) {
-    rebuilding_ = true;
-    const QSignalBlocker blocker(table_);
+    if (!split_only) {
+        preview_path_.clear();
+    }
     std::vector<SampleBrowserEntry> browser_entries;
     if (!service_) {
-        table_->setRowCount(0);
         thumbnails_->set_entries(browser_entries);
-        rebuilding_ = false;
+        thumbnails_->visibility_changed();
+        warning_->hide();
         refresh_stats();
         return;
     }
@@ -287,27 +297,20 @@ void DatasetSplitView::refresh_assignments(bool split_only) {
     test_percent_->setValue(split_settings.test_percent);
     seed_->setValue(static_cast<int>(split_settings.seed));
     const auto& samples = service_->binding().samples;
-    QStringList selected_ids;
     int malformed = 0;
-    for (const auto& sample : samples) {
-        if (!sample.selected) continue;
-        selected_ids.append(QString::fromStdString(sample.sample_id));
-        if (sample.split == "train" || sample.split == "validation") {
-            malformed += sample.quality_issues.empty() ? 0 : 1;
-        }
-    }
-    const QPersistentModelIndex anchor = reconcile_sample_rows(table_, selected_ids, Qt::UserRole);
-    int row = 0;
     for (int sample_index = 0;
          sample_index < static_cast<int>(samples.size());
          ++sample_index) {
         const auto& sample = samples[static_cast<size_t>(sample_index)];
-        if (!sample.selected) continue;
+        if (!sample.selected) {
+            continue;
+        }
+        if ((sample.split == "train" || sample.split == "validation") && !sample.quality_issues.empty()) {
+            ++malformed;
+        }
         const QString display_name = image_display_name(sample_index, sample);
         const QString annotation_text = annotation_label(sample);
-        const QString tooltip = split_only && table_->item(row, 0)
-            ? table_->item(row, 0)->toolTip()
-            : sample_image_tooltip(display_name, sample, annotation_text);
+        const QString tooltip = sample_image_tooltip(display_name, sample, annotation_text);
         SampleBrowserEntry browser_entry;
         browser_entry.sample_id = sample.sample_id;
         browser_entry.image_path = sample.image_paths.empty()
@@ -317,42 +320,17 @@ void DatasetSplitView::refresh_assignments(bool split_only) {
         browser_entry.annotation_state = annotation_text;
         browser_entry.split_state = split_label(normalized_split(sample.split));
         browser_entry.tooltip = tooltip;
-        browser_entry.source_index = row;
+        browser_entry.source_index = sample_index;
         browser_entries.push_back(std::move(browser_entry));
-        const auto cell = [this, row](int column, const QString& text) {
-            QTableWidgetItem* item = table_->item(row, column);
-            if (!item) {
-                item = new QTableWidgetItem;
-                if (column != 3) {
-                    item->setFlags(item->flags() & ~Qt::ItemIsEditable);
-                }
-                table_->setItem(row, column, item);
-            }
-            item->setText(text);
-            return item;
-        };
-        QTableWidgetItem* id = cell(0, display_name);
-        id->setData(Qt::UserRole, selected_ids[row]);
-        id->setToolTip(tooltip);
-        cell(1, QString::number(sample.image_paths.size()))->setToolTip(tooltip);
-        cell(2, annotation_text);
-        const std::string split = normalized_split(sample.split);
-        const QString label = split_label(split);
-        const QString automatic = tr("Automatic · %1").arg(label);
-        QTableWidgetItem* assignment = cell(3, sample.split_manual ? label : automatic);
-        assignment->setData(Qt::UserRole, sample.split_manual
-            ? QString::fromStdString(split == "unassigned" ? "test" : split) : QStringLiteral("auto"));
-        assignment->setData(Qt::UserRole + 1, automatic);
-        cell(4, sample.split_manual ? tr("Manual") : tr("Automatic"));
-        ++row;
     }
     thumbnails_->set_entries(browser_entries);
-    restore_sample_anchor(table_, anchor);
+    if (service_->source_node_id() == 0) {
+        thumbnails_->visibility_changed();
+    }
     warning_->setVisible(malformed > 0);
     warning_->setText(
         tr("%1 sample(s) have quality issues that must be fixed or deselected before training.")
             .arg(malformed));
-    rebuilding_ = false;
     refresh_stats();
 }
 
@@ -373,33 +351,12 @@ void DatasetSplitView::refresh_stats() {
     test_value_->setText(QString::number(stats.test));
 }
 
-std::vector<std::string> DatasetSplitView::visible_sample_ids() const {
-    std::vector<std::string> ids;
-    if (!table_) {
-        return ids;
-    }
-    for (int row = 0; row < table_->rowCount(); ++row) {
-        if (table_->isRowHidden(row)) {
-            continue;
-        }
-        const QTableWidgetItem* item = table_->item(row, 0);
-        if (!item) {
-            continue;
-        }
-        const QString id = item->data(Qt::UserRole).toString();
-        if (!id.isEmpty()) {
-            ids.push_back(id.toStdString());
-        }
-    }
-    return ids;
-}
-
 void DatasetSplitView::apply_smart_split() {
-    if (!service_) return;
+    if (!service_) { return; }
     try {
-        const std::vector<std::string> scope = visible_sample_ids();
+        const std::vector<std::string> scope = thumbnails_->visible_sample_ids();
         if (scope.empty()) {
-            if (status) status(tr("No visible samples to split."));
+            if (status) { status(tr("No visible samples to split.")); }
             return;
         }
         const int seed = static_cast<int>(seed_->value());
@@ -407,10 +364,12 @@ void DatasetSplitView::apply_smart_split() {
             train_percent_->value(), validation_percent_->value(),
             test_percent_->value(), static_cast<std::uint32_t>(seed), false, scope);
         refresh_assignments();
-        if (changed) changed();
-        if (status) status(
+        if (changed) { changed(); }
+        if (status) {
+            status(
             tr("Smart split applied to %1 visible sample(s) with seed %2; manual overrides were preserved.")
                 .arg(static_cast<qulonglong>(scope.size())).arg(seed));
+        }
     } catch (const std::exception& error) {
         QMessageBox::warning(this, tr("Cannot apply split"), QString::fromUtf8(error.what()));
     }

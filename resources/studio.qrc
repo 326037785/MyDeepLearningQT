@@ -47,6 +47,7 @@
     <file alias="recent-projects.svg">icons/recent-projects.svg</file>
     <file alias="settings.svg">icons/settings.svg</file>
     <file alias="dataset.svg">icons/dataset.svg</file>
+    <file alias="task-ad.svg">icons/task-ad.svg</file>
     <file alias="task-cls.svg">icons/task-cls.svg</file>
     <file alias="task-sg.svg">icons/task-sg.svg</file>
     <file alias="task-od.svg">icons/task-od.svg</file>

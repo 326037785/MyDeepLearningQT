@@ -1125,7 +1125,7 @@ void TrainingWorkspace::commit_model_spec() {
     if (model_index_->currentIndex() >= 0)
         service_->task().model_index = model_index_->currentData().toInt();
     if (service_->task().task == "ad") {
-        const bool fit = service_->task().model_index != 0;
+        const bool fit = service_->task().model_scale == "s";
         if (fit) { epochs_->setValue(1); }
         epochs_->setEnabled(!fit);
     }
@@ -1141,7 +1141,7 @@ void TrainingWorkspace::refresh() {
     model_scale_->clear();
     for (const auto& option : model_spec_options) {
         if (task.task != option.task || model_scale_->findData(option.scale) >= 0) continue;
-        model_scale_->addItem(model_scale_label(option.scale), option.scale);
+        model_scale_->addItem(model_scale_label(option.scale, task.task), option.scale);
     }
     model_scale_->setCurrentIndex(
         std::max(0, model_scale_->findData(QString::fromStdString(task.model_scale))));
@@ -1164,7 +1164,7 @@ void TrainingWorkspace::refresh() {
     image_size_preset_->setCurrentIndex(image_size_preset_->findData(
         task.training.image_width == task.training.image_height ? task.training.image_width : 0));
     batch_size_->setValue(task.training.batch_size);
-    epochs_->setValue(task.task == "ad" && task.model_index != 0 ? 1 : task.training.epochs);
+    epochs_->setValue(task.task == "ad" && task.model_scale == "s" ? 1 : task.training.epochs);
     save_interval_->setValue(task.training.save_interval);
     learning_rate_->setValue(task.training.learning_rate);
     workers_->setValue(task.training.workers);
@@ -1246,7 +1246,7 @@ void TrainingWorkspace::set_busy(bool busy) {
     stop_->setVisible(busy);
     const QString status = state_->property("runtimeState").toString();
     stop_->setEnabled(busy && status != "stopping");
-    const bool fit = model && model->task == jocelin::config::ToolType::Ad && model->model_index != 0;
+    const bool fit = model && model->task == jocelin::config::ToolType::Ad && model->model_scale == jocelin::config::ModelScale::S;
     const bool can_pause = !fit && busy && status == "running";
     const bool can_resume = !fit && (busy ? status == "paused" : model && !ModelWeightAssets::training_resume_path(*model).isEmpty());
     pause_->setEnabled(can_pause);
@@ -1273,7 +1273,7 @@ void TrainingWorkspace::set_busy(bool busy) {
         widget->setEnabled(!settings_locked);
     }
     if (service_ && service_->task().task == "ad") {
-        epochs_->setEnabled(!settings_locked && service_->task().model_index == 0);
+        epochs_->setEnabled(!settings_locked && service_->task().model_scale == "n");
         learning_rate_->setEnabled(false);
         advanced_panel_->setEnabled(false);
         augmentation_button_->setEnabled(false);

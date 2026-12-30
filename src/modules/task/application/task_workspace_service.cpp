@@ -1282,7 +1282,7 @@ std::vector<jocelin::model::ModelClass> TaskWorkspaceService::training_classes()
 
 const jocelin::model::ModelWeight* TaskWorkspaceService::training_source_weight(
     const jocelin::model::ModelEntry& model) const {
-    if (task().task == "ad" && (task().model_index != 0 || model.model_index != 0 ||
+    if (task().task == "ad" && (task().model_scale != "n" || task().model_index != 0 || model.model_index != 0 ||
         model.model_scale != jocelin::config::ModelScale::N || model.task != jocelin::config::ToolType::Ad ||
         model.creation_mode == jocelin::model::ModelCreationMode::Import || !training_class_space_matches(model))) {
         return nullptr;
@@ -1582,7 +1582,7 @@ jocelin::training::TrainingRequest TaskWorkspaceService::build_training_request(
     backend.batch_size = config.training.batch_size;
     backend.bucket_capacity = std::max(1, source_dataset().bucket_capacity);
     backend.num_classes = static_cast<int>(classes.size());
-    backend.num_epochs = config.task == "ad" && config.model_index != 0 ? 1 : config.training.epochs;
+    backend.num_epochs = config.task == "ad" && config.model_scale == "s" ? 1 : config.training.epochs;
     if (config.task == "ad") {
         backend.ad_score = config.inference_config.ad_score;
     }

@@ -5,12 +5,9 @@
 #include <QWidget>
 
 #include <functional>
-#include <string>
-#include <vector>
 
 class QLabel;
 class QSpinBox;
-class QTableWidget;
 
 namespace studio {
 
@@ -30,10 +27,9 @@ public:
 private:
     void refresh_assignments(bool split_only = true);
     void refresh_stats();
-    std::vector<std::string> visible_sample_ids() const;
     TaskWorkspaceService* service_ = nullptr;
     SampleBrowser* thumbnails_ = nullptr;
-    QTableWidget* table_ = nullptr;
+    QString preview_path_;
     QSpinBox* train_percent_ = nullptr;
     QSpinBox* validation_percent_ = nullptr;
     QSpinBox* test_percent_ = nullptr;
@@ -42,7 +38,6 @@ private:
     QLabel* validation_value_ = nullptr;
     QLabel* test_value_ = nullptr;
     QLabel* warning_ = nullptr;
-    bool rebuilding_ = false;
 };
 
 } // namespace studio

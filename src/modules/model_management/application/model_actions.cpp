@@ -335,8 +335,10 @@ void ModelActions::import_model(int node_id) {
         }
         if (manifest_spec) {
             config.tool_type = jocelin::config::tool_type_from_string(object.value("task").toString().toStdString());
-            config.model_scale = jocelin::config::model_scale_from_string(object.value("model_scale").toString().toStdString());
+            std::string stored_scale = object.value("model_scale").toString().toStdString();
             config.model_index = object.value("model_index").toInt(-1);
+            migrate_ad_spec(object.value("task").toString().toStdString(), stored_scale, config.model_index);
+            config.model_scale = jocelin::config::model_scale_from_string(stored_scale);
             config.image_width = object.value("image_width").toInt(config.image_width);
             config.image_height = object.value("image_height").toInt(config.image_height);
         }

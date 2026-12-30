@@ -24,9 +24,17 @@ inline constexpr std::array<ModelSpecOption, 13> model_spec_options{{
     {"od", "n", 0, true},
     {"od", "n", 1},
     {"ad", "n", 0},
-    {"ad", "n", 1},
-    {"ad", "n", 2},
+    {"ad", "s", 0},
+    {"ad", "s", 1},
 }};
+
+// Normalize the two original PatchCore identifiers only when reading persisted data.
+inline void migrate_ad_spec(const std::string& task, std::string& scale, int& index) {
+    if (task == "ad" && scale == "n" && (index == 1 || index == 2)) {
+        scale = "s";
+        --index;
+    }
+}
 
 inline const ModelSpecOption* find_model_spec(const std::string& task, const std::string& scale, int index) {
     for (const ModelSpecOption& option : model_spec_options) {

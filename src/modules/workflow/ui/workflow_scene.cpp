@@ -300,6 +300,7 @@ void NodeItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) {
 
 void NodeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event) {
     QMenu menu;
+    menu.setObjectName("workflowNodeMenu");
     auto* open = menu.addAction(QObject::tr("Open node workspace"));
     QAction* train = nullptr;
     QAction* infer = nullptr;
@@ -311,7 +312,7 @@ void NodeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event) {
         infer = menu.addAction(QObject::tr("Infer..."));
     }
     menu.addSeparator();
-    QAction* remove = menu.addAction(QObject::tr("Delete"));
+    QAction* remove = menu.addAction(IconProvider::icon("trash"), QObject::tr("Delete"));
     QAction* selected = menu.exec(event->screenPos());
     auto* workflow_scene = static_cast<WorkflowScene*>(scene());
     if (selected == open) {

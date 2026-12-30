@@ -54,7 +54,7 @@ QWidget* task_editor(WorkflowGraph* graph, int node_id, std::function<void()> ch
     model_scale->setObjectName("propertiesTaskModelScale");
     for (const auto& option : model_spec_options) {
         if (config.task != option.task || model_scale->findData(option.scale) >= 0) continue;
-        model_scale->addItem(model_scale_label(option.scale), option.scale);
+        model_scale->addItem(model_scale_label(option.scale, config.task), option.scale);
     }
     model_scale->setCurrentIndex(model_scale->findData(QString::fromStdString(config.model_scale)));
     auto* model_index = new QComboBox(model_group);

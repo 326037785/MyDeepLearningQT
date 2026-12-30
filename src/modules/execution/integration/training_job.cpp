@@ -140,7 +140,7 @@ TrainingOutcome TrainingJob::run(jocelin::training::TrainingRequest& request, in
                 return false;
             }
         };
-        if (request.config.tool_type == jocelin::config::ToolType::Ad && request.config.model_index != 0) {
+        if (request.config.tool_type == jocelin::config::ToolType::Ad && request.config.model_scale == jocelin::config::ModelScale::S) {
             const auto stop_requested = [this] {
                 const std::lock_guard<std::mutex> lock(command_mutex_);
                 return command_ == Command::Stop;

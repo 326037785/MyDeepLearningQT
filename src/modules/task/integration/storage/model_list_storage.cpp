@@ -146,8 +146,9 @@ jocelin::model::ModelList ModelListStorage::load(
             model.task = jocelin::config::tool_type_from_string(
                 object.value("task").toString().toStdString());
             model.model_index = object.value("model_index").toInt();
-            model.model_scale = jocelin::config::model_scale_from_string(
-                object.value("model_scale").toString().toStdString());
+            std::string stored_scale = object.value("model_scale").toString().toStdString();
+            migrate_ad_spec(object.value("task").toString().toStdString(), stored_scale, model.model_index);
+            model.model_scale = jocelin::config::model_scale_from_string(stored_scale);
             model.image_width = object.value("image_width").toInt();
             model.image_height = object.value("image_height").toInt();
             model.asset_directory = ProjectStorage::runtime_path(

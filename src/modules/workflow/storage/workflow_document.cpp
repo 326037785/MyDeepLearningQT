@@ -1396,6 +1396,7 @@ void config_from_json(Node& node, const QJsonObject& object, const QString& node
             required_string(
                 object, "model_scale",
                 context).toStdString();
+        migrate_ad_spec(config.task, config.model_scale, config.model_index);
         if (!supports_model_spec(config.task, config.model_scale, config.model_index)) {
             invalid_document(context, "unregistered Task model specification");
         }
