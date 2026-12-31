@@ -71,6 +71,7 @@ public:
     std::function<void(const QString&, const QString&)> run_details_requested;
     std::function<void(int node_id)> import_model_requested;
     std::function<void(int node_id, const QString&)> export_model_requested;
+    std::function<void(int node_id, const QString&)> rename_model_requested;
     std::function<void(int node_id, const QStringList&)> delete_models_requested;
     std::function<void(int node_id, const ModelWeightSelection&)> delete_model_weights_requested;
     std::function<void(int node_id, const QString&, const QString&)> delete_model_weight_requested;

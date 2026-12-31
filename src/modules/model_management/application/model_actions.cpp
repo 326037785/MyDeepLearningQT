@@ -16,6 +16,8 @@
 #include <QComboBox>
 #include <QCheckBox>
 #include <QHeaderView>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QTableWidget>
 #include <QPushButton>
 #include <QUuid>
@@ -178,6 +180,7 @@ ModelActions::ModelActions(ProjectManager& project, QWidget* parent)
 void ModelActions::mount(NodeWorkspace& workspace) {
     workspace.import_model_requested = [this](int id) { import_model(id); };
     workspace.export_model_requested = [this](int id, const QString& model) { export_model(id, model); };
+    workspace.rename_model_requested = [this](int id, const QString& model) { rename_model(id, model); };
     workspace.delete_models_requested = [this](int id, const QStringList& models) { delete_models(id, models); };
     workspace.delete_model_weights_requested = [this](int id, const ModelWeightSelection& weights) {
         delete_models(id, {}, {}, weights);
@@ -655,6 +658,44 @@ void ModelActions::export_model(int node_id, const QString& model_id) {
     } catch (const std::exception& error) {
         QMessageBox::warning(
             dialog_parent_, tr("Cannot export model"), QString::fromUtf8(error.what()));
+    }
+}
+
+void ModelActions::rename_model(int node_id, const QString& model_id) {
+    TaskWorkspaceService service(project_.active_workflow().document.graph, node_id);
+    const auto* current = service.find_model(model_id);
+    if (!current) {
+        return;
+    }
+    bool accepted = false;
+    const QString name = QInputDialog::getText(
+        dialog_parent_, tr("Rename model"), tr("Model name"), QLineEdit::Normal,
+        QString::fromStdString(current->name), &accepted).trimmed();
+    if (!accepted) {
+        return;
+    }
+    if (name.isEmpty()) {
+        QMessageBox::warning(dialog_parent_, tr("Rename model"), tr("Model name cannot be empty."));
+        return;
+    }
+
+    auto* model = service.find_model(model_id);
+    if (!model || name == QString::fromStdString(model->name)) {
+        return;
+    }
+    const std::string previous = model->name;
+    model->name = name.toStdString();
+    try {
+        const QString node_directory = QFileInfo(project_.node_models_directory(node_id)).absolutePath();
+        ModelListStorage::save(ModelListStorage::serialize(service.task().model_list, project_.root_directory()),
+                               node_directory);
+    } catch (const std::exception& error) {
+        model->name = previous;
+        QMessageBox::warning(dialog_parent_, tr("Cannot rename model"), QString::fromUtf8(error.what()));
+        return;
+    }
+    if (models_changed) {
+        models_changed();
     }
 }
 

@@ -40,6 +40,7 @@ public:
     std::function<void(const QString&, const QString&)> run_details_requested;
     std::function<void()> import_model_requested;
     std::function<void(const QString&)> export_model_requested;
+    std::function<void(const QString&)> rename_model_requested;
     std::function<void(const QStringList&)> delete_models_requested;
     std::function<void(const ModelWeightSelection&)> delete_model_weights_requested;
     std::function<void(const QString&, const QString&)> delete_model_weight_requested;

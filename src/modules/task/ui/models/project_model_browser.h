@@ -77,6 +77,7 @@ public:
     std::function<void()> weight_checks_changed;
     std::function<void()> import_requested;
     std::function<void(const QString&)> export_requested;
+    std::function<void(const QString&)> rename_requested;
     std::function<void(const QStringList&)> delete_models_requested;
     std::function<void(const ModelWeightSelection&)> delete_model_weights_requested;
     std::function<void(const QString&, const QString&)> delete_model_weight_requested;
@@ -119,6 +120,7 @@ private:
     QMenu* management_menu_ = nullptr;
     QAction* import_ = nullptr;
     QAction* export_ = nullptr;
+    QAction* rename_ = nullptr;
     QAction* delete_ = nullptr;
     QAction* delete_cell_ = nullptr;
     QAction* delete_row_ = nullptr;

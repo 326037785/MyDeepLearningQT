@@ -61,6 +61,9 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     model_browser_->export_requested = [this](const QString& id) {
         if (export_model_requested) { export_model_requested(id); }
     };
+    model_browser_->rename_requested = [this](const QString& id) {
+        if (rename_model_requested) { rename_model_requested(id); }
+    };
     model_browser_->delete_models_requested = [this](const QStringList& ids) {
         if (delete_models_requested) { delete_models_requested(ids); }
     };

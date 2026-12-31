@@ -14,6 +14,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QToolButton>
@@ -58,6 +59,8 @@ ProjectModelBrowser::ProjectModelBrowser(QWidget* parent) : QWidget(parent) {
     header->insertWidget(header->count() - 1, import_button_);
     export_ = management_menu_->addAction(tr("Export model…"));
     export_->setObjectName("projectModelExportAction");
+    rename_ = management_menu_->addAction(QCoreApplication::translate("studio::ProjectModelBrowser", "Rename model…"));
+    rename_->setObjectName("projectModelRenameAction");
     delete_ = new QAction(tr("Delete checked Weights…"), this);
     delete_->setObjectName("projectModelDeleteAction");
     delete_->setIcon(IconProvider::icon("trash"));
@@ -109,6 +112,7 @@ ProjectModelBrowser::ProjectModelBrowser(QWidget* parent) : QWidget(parent) {
     detail_layout->setContentsMargins(12, 10, 12, 10);
     detail_layout->setSpacing(6);
     model_name_ = new QLabel(tr("No model selected"), detail_);
+    model_name_->setTextFormat(Qt::PlainText);
     model_name_->setProperty("workspaceTitle", true);
     model_name_->setMinimumWidth(0);
     model_name_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
@@ -223,6 +227,7 @@ ProjectModelBrowser::ProjectModelBrowser(QWidget* parent) : QWidget(parent) {
         delete_row_->setData(model_id);
         delete_row_->setEnabled(deletable);
         export_->setData(model_id);
+        rename_->setData(model_id);
         export_->setEnabled(model != models_.end() && !model->weights.empty());
         delete_cell_->setVisible(cell.column() > 0 && !weight_id.isEmpty());
         management_menu_->exec(table_->viewport()->mapToGlobal(position));
@@ -238,6 +243,19 @@ ProjectModelBrowser::ProjectModelBrowser(QWidget* parent) : QWidget(parent) {
         const QString model_id = export_->data().toString();
         if (export_requested && !model_id.isEmpty()) {
             export_requested(model_id);
+        }
+    });
+    connect(rename_, &QAction::triggered, this, [this] {
+        if (rename_requested) {
+            rename_requested(rename_->data().toString());
+        }
+    });
+    auto* rename_shortcut = new QShortcut(QKeySequence(Qt::Key_F2), table_);
+    rename_shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(rename_shortcut, &QShortcut::activated, this, [this] {
+        const QString id = current_model_id();
+        if (management_actions_enabled_ && rename_requested && !id.isEmpty()) {
+            rename_requested(id);
         }
     });
     connect(delete_, &QAction::triggered, this, [this] {

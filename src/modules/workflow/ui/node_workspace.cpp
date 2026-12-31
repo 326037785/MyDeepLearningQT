@@ -333,6 +333,9 @@ QWidget* NodeWorkspace::task_page() {
     task_workspace_->export_model_requested = [this](int node_id, const QString& model_id) {
         if (export_model_requested) export_model_requested(node_id, model_id);
     };
+    task_workspace_->rename_model_requested = [this](int node_id, const QString& model_id) {
+        if (rename_model_requested) { rename_model_requested(node_id, model_id); }
+    };
     task_workspace_->delete_models_requested = [this](int node_id, const QStringList& model_ids) {
         if (delete_models_requested) delete_models_requested(node_id, model_ids);
     };

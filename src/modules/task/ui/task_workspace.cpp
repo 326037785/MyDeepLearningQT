@@ -180,6 +180,9 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
     training_->export_model_requested = [this](const QString& model_id) {
         if (export_model_requested) export_model_requested(node_id_, model_id);
     };
+    training_->rename_model_requested = [this](const QString& model_id) {
+        if (rename_model_requested) { rename_model_requested(node_id_, model_id); }
+    };
     training_->delete_models_requested = [this](const QStringList& model_ids) {
         if (delete_models_requested) delete_models_requested(node_id_, model_ids);
     };
@@ -201,6 +204,9 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
     };
     inference_->export_model_requested = [this](const QString& model_id) {
         if (export_model_requested) export_model_requested(node_id_, model_id);
+    };
+    inference_->rename_model_requested = [this](const QString& model_id) {
+        if (rename_model_requested) { rename_model_requested(node_id_, model_id); }
     };
     inference_->delete_models_requested = [this](const QStringList& model_ids) {
         if (delete_models_requested) delete_models_requested(node_id_, model_ids);

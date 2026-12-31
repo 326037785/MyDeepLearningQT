@@ -436,7 +436,15 @@
     </message>
   </context>
   <context>
+    <name>studio::ProjectModelBrowser</name>
+    <message><source>Rename model…</source><translation>重命名模型…</translation></message>
+</context>
+<context>
     <name>studio::ModelActions</name>
+    <message><source>Rename model</source><translation>重命名模型</translation></message>
+    <message><source>Model name</source><translation>模型名称</translation></message>
+    <message><source>Model name cannot be empty.</source><translation>模型名称不能为空。</translation></message>
+    <message><source>Cannot rename model</source><translation>无法重命名模型</translation></message>
     <message><source>Deleting models…</source><translation>正在删除模型…</translation></message>
     <message><source>Deleting weights…</source><translation>正在删除权重…</translation></message>
     <message><source>Clearing models…</source><translation>正在清空模型列表…</translation></message>
