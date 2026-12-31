@@ -32,8 +32,12 @@ target_compile_definitions(StudioSplitCodec PRIVATE QT_NO_KEYWORDS NOMINMAX)
 
 add_library(DeepLearningStudioLib STATIC ${STUDIO_INTERNAL_SOURCES} common/ui/studio_theme.qrc)
 target_include_directories(DeepLearningStudioLib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+set(studio_core DeepLearning::Core)
+if(TARGET DeepLearning::Integration)
+    set(studio_core "$<IF:$<CONFIG:Integration>,DeepLearning::Integration,DeepLearning::Core>")
+endif()
 target_link_libraries(DeepLearningStudioLib PUBLIC
-    DeepLearning::Core
+    ${studio_core}
     Qt5::Widgets
     Qt5::Concurrent
     Qt5::Svg

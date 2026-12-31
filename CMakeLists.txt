@@ -85,9 +85,12 @@ endif()
 find_package(DeepLearning CONFIG REQUIRED)
 if(MSVC AND "Integration" IN_LIST CMAKE_CONFIGURATION_TYPES)
     # The Core build must provide matching libraries and debug information.
-    foreach(core_target DeepLearning::Core DeepLearning::Geometry DeepLearning::Image)
+    foreach(core_target DeepLearning::Core DeepLearning::Geometry DeepLearning::Image DeepLearning::Statistics)
         set_property(TARGET ${core_target} PROPERTY MAP_IMPORTED_CONFIG_INTEGRATION Integration)
     endforeach()
+    if(TARGET DeepLearning::Integration)
+        set_property(TARGET DeepLearning::Integration PROPERTY MAP_IMPORTED_CONFIG_INTEGRATION Integration)
+    endif()
 endif()
 
 get_filename_component(LIBTORCH_INSTALL_PREFIX "${Torch_DIR}/../../.." ABSOLUTE)

@@ -121,38 +121,28 @@ cmake --build --preset gpu-vs2022-release
 & .\scripts\verify_release_clean.ps1 -ReleaseDirectory .\MyDeepLearningQT\Release
 ```
 
-For Studio/Core joint debugging, set `CMAKE_CONFIGURATION_TYPES` to
-`Release;Integration` in both local presets. Build Core's `DeepLearningIntegration`
-target in Integration first, then configure and build Studio so its executable
-and runtime dependencies are deployed to Core's Integration directory:
+### Debug Core from the workbench
+
+On this workstation the local preset retains its historical name `gpu-vs2022`
+and generates a Visual Studio 2026 solution. For initial setup, run these commands
+in `MyLibtorchLearning-workbench`, then repeat them in `MyDeepLearningQT`.
 
 ```powershell
-# Core
 cmake --preset gpu-vs2022
-cmake --build --preset gpu-vs2022-integration
-
-# Studio
-cmake --preset gpu-vs2022
-cmake --build --preset gpu-vs2022-integration
+cmake --build --preset integration
 ```
 
-Open `DeepLearningStudio.sln`, select `Integration | x64` and run
-`DeepLearningStudio` with F5. Core's `DeepLearningIntegration` project also uses
-`DeepLearningStudio.exe` in that directory as its Visual Studio debug command, so
-Core can be debugged by pressing F5 on `DeepLearningIntegration`. Stop Studio
-before rebuilding Core's DLL. After the first Studio Integration build, changes
-to Core sources only require rebuilding `DeepLearningIntegration` in Core and
-starting Studio again; Studio does not need to be rebuilt. Rebuild Studio after
-changes to the binary interface, shared inline code, templates or class layouts.
+Open `MyLibtorchLearning-workbench/DeepLearningCore/DeepLearning.slnx`.
+Select `Integration | x64` and set `DeepLearningIntegration` as the startup
+project if Visual Studio remembers another selection. Set a breakpoint in Core
+and press F5. Visual Studio builds the DLL and launches the Studio executable
+in the same Integration directory. Trigger the relevant operation in Studio.
+For a loss breakpoint, start training with that loss.
 
-Studio's Integration executable and PDB are in `<Core build>/Integration`,
-together with `DeepLearningIntegration.dll` and its PDB. Studio does not copy
-`DeepLearningIntegration.dll`. Integration uses `/Od /Zi /DNDEBUG`,
-`/DEBUG:FULL`, the `/MD` runtime and Release third-party SDK libraries; Core's
-static libraries, tests and examples are excluded from its Integration default
-build. For an optimized build, configure both repositories with the
-`gpu-vs2022-integration-o2` local preset (`/O2 /Zi /DNDEBUG`) and reconfigure with
-`gpu-vs2022` to restore `/Od`; both variants retain debug symbols.
+Stop debugging before editing and pressing F5 again. For changes inside Core
+.cpp files, reuse the existing Studio host. Rebuild the host after changing
+the ABI, shared inline or template code, static dependencies linked into Studio,
+or the UI. Release links Core statically and needs a relink to pick up changes.
 
 For manual configuration, use `cmake -S . -B <approved-build-directory>` and set
 `STUDIO_REQUIRED_BUILD_DIRECTORY`, `Qt5_DIR`, `DeepLearning_DIR`, `Torch_DIR` and
