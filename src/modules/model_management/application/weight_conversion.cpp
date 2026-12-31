@@ -5,6 +5,10 @@
 #include <infer_network/ov/od/od_native_export.h>
 #include <infer_network/ov/common/openvino_runtime.h>
 #include <infer_network/ov/sg/sg_native_export.h>
+#ifdef STUDIO_HAS_TENSORRT
+#include <infer_network/trt/common/native_export.h>
+#include <runtime/inference_route.h>
+#endif
 #include <QFileInfo>
 
 namespace studio {
@@ -24,6 +28,13 @@ bool can_convert_weight(const jocelin::model::ModelEntry& model, const jocelin::
     if (target == WeightType::Onnx) {
         return jocelin::infer_network::conversion::onnx::supports_native_export(config);
     }
+#ifdef STUDIO_HAS_TENSORRT
+    if (target == WeightType::TensorRt) {
+        return jocelin::Trt::supports_network(config) &&
+            jocelin::runtime::runtime_supports_device(target, jocelin::config::DeviceType::Gpu,
+                                                      jocelin::runtime::available_runtime_capabilities());
+    }
+#endif
     return target == WeightType::OpenVino && jocelin::Ov::cpu_runtime_available() &&
         (jocelin::Ov::supports_sg_network(config) || jocelin::Ov::supports_cls_network(config) ||
          jocelin::Ov::supports_od_network(config));

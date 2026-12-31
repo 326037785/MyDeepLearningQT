@@ -1,3 +1,4 @@
+#include "model_grid_interaction.h"
 #include "modules/execution/application/execution_module.h"
 #include "modules/model_management/application/model_actions.h"
 #include "modules/task/integration/storage/model_weight_assets.h"
@@ -9,6 +10,7 @@
 #include "modules/model_management/ui/weight_conversion_popup.h"
 
 #include <checkpoint/checkpoint_catalog.h>
+#include <common/processor/mat_processing.h>
 #include <classification/cls_model_factory.h>
 #include <inference/inference_service.h>
 #include <segmentation/sg_model_factory.h>
@@ -79,13 +81,21 @@ void require_same_result(const jocelin::inference::InferenceReport& expected,
                 "segmentation did not produce a result for the input image");
         const auto& source = segmentation.samples.front();
         const auto& result = converted.samples.front();
-        require(!source.label_mask.empty() && source.label_mask.size() == result.label_mask.size() &&
-                source.label_mask.type() == result.label_mask.type() &&
-                cv::norm(source.label_mask, result.label_mask, cv::NORM_INF) == 0.0,
-                "segmentation changed the mask in original image coordinates");
-        require(!source.confidence_map.empty() && source.confidence_map.size() == result.confidence_map.size() &&
-                cv::norm(source.confidence_map, result.confidence_map, cv::NORM_INF) < 1e-4,
-                "segmentation confidence changed");
+        // Whole-image inference saves the mask and releases both dense matrices.
+        const cv::Mat original = jocelin::processor::read_image_file(source.mask_path, cv::IMREAD_UNCHANGED);
+        const cv::Mat restored = jocelin::processor::read_image_file(result.mask_path, cv::IMREAD_UNCHANGED);
+        require(!original.empty() && original.size() == restored.size() && original.type() == restored.type(),
+                "segmentation masks are missing or have different dimensions");
+        const int different = cv::countNonZero(original != restored);
+        std::cout << "Differing labels: " << different << "/" << original.total()
+                  << ", mean confidence error: " << std::abs(source.mean_confidence - result.mean_confidence) << std::endl;
+        require(different == 0, "segmentation changed the mask in original image coordinates");
+        require(std::abs(source.mean_confidence - result.mean_confidence) < 1e-4 &&
+                source.components.size() == result.components.size(), "segmentation components or confidence changed");
+        for (size_t i = 0; i < source.components.size(); ++i) {
+            require(std::abs(source.components[i].confidence - result.components[i].confidence) < 1e-4,
+                    "segmentation component confidence changed");
+        }
     }
 }
 
@@ -124,13 +134,20 @@ int main(int argc, char** argv) try {
     const auto gpu = std::find_if(capabilities.devices.begin(), capabilities.devices.end(), [](const auto& device) {
         return jocelin::config::is_gpu(device);
     });
+    const bool tensorrt_available = jocelin::runtime::runtime_supports_device(
+        WeightType::TensorRt, jocelin::config::DeviceType::Gpu, capabilities);
     const bool cuda_available = gpu != capabilities.devices.end() &&
         jocelin::runtime::runtime_supports_device(WeightType::Onnx, gpu->type, capabilities);
+    if (app.arguments().contains("--tensorrt")) {
+        require(tensorrt_available && gpu != capabilities.devices.end(), "TensorRT GPU unavailable");
+        scenarios = {{ToolType::Sg, 1, ModelScale::M, true, false, WeightType::TensorRt}};
+    }
     for (const auto& scenario : scenarios) {
         const bool normalize = scenario.normalize;
         const bool classification = scenario.task == ToolType::Cls;
         const bool openvino = scenario.target == WeightType::OpenVino;
-        const std::string base_weight_id = openvino ? "openvino_fp32" : "onnx_fp32";
+        const bool tensorrt = scenario.target == WeightType::TensorRt;
+        const std::string base_weight_id = jocelin::config::to_string(scenario.target) + "_fp32";
         const std::string repeated_id = base_weight_id + (openvino ? "_3" : "_2");
         const QString format_name = QString::fromStdString(jocelin::config::to_string(scenario.target));
         QTemporaryDir temporary;
@@ -254,7 +271,7 @@ int main(int argc, char** argv) try {
         QEventLoop completed;
         execution.changed = [&] { completed.quit(); };
         workspace.edit_node(&graph, node, {});
-        if (scenario.project_actions) {
+        if (scenario.project_actions || tensorrt) {
             host.resize(1280, 800);
             workspace.resize(1280, 800);
             host.show();
@@ -264,17 +281,14 @@ int main(int argc, char** argv) try {
 
             QWidget* training = workspace.findChild<QWidget*>("trainingProjectModelBrowser");
             QWidget* browser = workspace.findChild<QWidget*>("inferenceProjectModelBrowser");
-            require(training && browser && !training->findChild<QToolButton*>("projectModelConvertButton"),
-                    "conversion appeared outside the inference browser");
+            require(training && browser, "model browser missing");
             QTreeWidget* list = browser->findChild<QTreeWidget*>("projectModelBrowserList");
             require(list && list->topLevelItemCount() == 1, "model row is missing");
-            QWidget* cell = list->itemWidget(list->topLevelItem(0), 1);
-            QComboBox* branches = cell->findChild<QComboBox*>("projectModelWeightBranch");
-            QToolButton* convert = cell->findChild<QToolButton*>("projectModelConvertButton");
-            require(branches && convert && branches->findData("alternate") >= 0, "source branches are missing");
-            const int alternate = branches->findData("alternate");
-            branches->setCurrentIndex(alternate);
-            QMetaObject::invokeMethod(branches, "activated", Qt::DirectConnection, Q_ARG(int, alternate));
+            QToolButton* convert = browser->findChild<QToolButton*>("projectModelConvertButton");
+            model_grid::click(list, 0, 1, Qt::NoModifier, "alternate");
+            require(convert && !convert->isEnabled(), "conversion available on a Cell");
+            model_grid::click(list, 0, 0);
+            require(convert->isEnabled(), "conversion unavailable on a Row");
             bool card_ok = false;
             QTimer::singleShot(0, [&] {
                 QDialog* popup = qobject_cast<QDialog*>(QApplication::activePopupWidget());
@@ -292,9 +306,18 @@ int main(int argc, char** argv) try {
                     popup->reject();
                     return;
                 }
-                card_ok = onnx->isChecked() && devices->isHidden() && confirm->isEnabled();
+                card_ok = tensorrt || (onnx->isChecked() && devices->isHidden() && confirm->isEnabled());
                 trt->click();
-                card_ok = card_ok && !devices->isHidden() && !cpu->isEnabled() && gpu->isChecked() && !confirm->isEnabled();
+                card_ok = card_ok && !devices->isHidden() && cpu->isHidden() && gpu->isChecked() &&
+                    confirm->isEnabled() == tensorrt_available;
+                if (tensorrt) {
+                    if (card_ok && confirm->isEnabled()) {
+                        confirm->click();
+                    } else {
+                        popup->reject();
+                    }
+                    return;
+                }
                 ov->click();
                 card_ok = card_ok && !devices->isHidden() && cpu->isChecked() && !cpu->isEnabled() &&
                     gpu->isHidden() && confirm->isEnabled() == openvino_available;
@@ -327,7 +350,7 @@ int main(int argc, char** argv) try {
                 result->normalization->mean[0] == config.mean[0] && result->normalization->std[2] == config.std[2] &&
                 result->parent_weight_id == "alternate" &&
                 result->role == jocelin::model::WeightRole::Inference &&
-                result->format == scenario.target && (openvino || result->onnx_opset == 18) &&
+                result->format == scenario.target && (scenario.target != WeightType::Onnx || result->onnx_opset == 18) &&
                 jocelin::model::find_training_weight(*current) &&
                 jocelin::model::find_training_weight(*current)->id == "libtorch_fp32" &&
                 studio::ModelWeightAssets::missing(*result).isEmpty(),
@@ -345,16 +368,13 @@ int main(int argc, char** argv) try {
             QPushButton* infer = workspace.findChild<QPushButton*>("inferenceStartButton");
             QWidget* browser = workspace.findChild<QWidget*>("inferenceProjectModelBrowser");
             QTreeWidget* list = browser ? browser->findChild<QTreeWidget*>("projectModelBrowserList") : nullptr;
-            QWidget* cell = list && list->topLevelItemCount() == 1
-                ? list->itemWidget(list->topLevelItem(0), openvino ? 3 : 2) : nullptr;
-            QCheckBox* check = cell ? cell->findChild<QCheckBox*>("projectModelWeightDeleteCheckBox") : nullptr;
-            require(device_type && infer && check && device_type->findData("cpu") >= 0, "CPU inference is unavailable");
+            require(device_type && infer && list && device_type->findData("cpu") >= 0, "CPU inference is unavailable");
             if (cuda_available) {
                 const int gpu_index = device_type->findData("gpu");
                 require(gpu_index >= 0, "CUDA is absent from the device choices");
                 device_type->setCurrentIndex(gpu_index);
             }
-            check->click();
+            model_grid::click(list, 0, openvino ? 3 : 2);
             if (openvino) {
                 require(device_type->currentData().toString() == "cpu" && device_type->findData("gpu") < 0 && infer->isEnabled(),
                         "OpenVINO did not select CPU and enable Infer after CUDA was selected");
@@ -374,23 +394,14 @@ int main(int argc, char** argv) try {
             const auto first_contents = studio::ProjectStorage::read(first_path);
 
             workspace.show_inference();
-            cell = list->itemWidget(list->topLevelItem(0), openvino ? 3 : 2);
-            check = cell->findChild<QCheckBox*>("projectModelWeightDeleteCheckBox");
-            require(check && check->isChecked(), "finished inference lost its branch check");
-            check->click();
+            require(list->selectionModel()->isSelected(list->model()->index(0, openvino ? 3 : 2)),
+                    "finished inference lost the selected branch");
+            model_grid::key(list, Qt::Key_Escape);
             if (cuda_available) {
                 require(device_type->currentData().toString() == "gpu" && jocelin::config::is_gpu(service.task().device),
                         "running the converted branch changed the user's CUDA preference");
             }
-            QWidget* libtorch = list->itemWidget(list->topLevelItem(0), 1);
-            QComboBox* branches = libtorch->findChild<QComboBox*>("projectModelWeightBranch");
-            QCheckBox* libtorch_check = libtorch->findChild<QCheckBox*>("projectModelWeightDeleteCheckBox");
-            require(branches && libtorch_check, "LibTorch branch controls are missing");
-            const int alternate = branches->findData("alternate");
-            require(alternate >= 0, "alternate LibTorch branch is missing");
-            branches->setCurrentIndex(alternate);
-            QMetaObject::invokeMethod(branches, "activated", Qt::DirectConnection, Q_ARG(int, alternate));
-            libtorch_check->click();
+            model_grid::click(list, 0, 1, Qt::NoModifier, "alternate");
             require(device_type->currentData().toString() == "cpu" && device_type->findData("gpu") < 0 && infer->isEnabled(),
                     "CPU-only LibTorch branch did not select CPU and enable Infer");
             infer->click();
@@ -425,7 +436,7 @@ int main(int argc, char** argv) try {
         }
         const jocelin::model::ModelWeight* saved_weight = saved
             ? jocelin::model::find_weight(*saved, base_weight_id) : nullptr;
-        require(saved_weight && saved_weight->parent_weight_id == "alternate" && (openvino || saved_weight->onnx_opset == 18) &&
+        require(saved_weight && saved_weight->parent_weight_id == "alternate" && (scenario.target != WeightType::Onnx || saved_weight->onnx_opset == 18) &&
                 saved_weight->normalization && saved_weight->normalization->normalize == normalize &&
                 saved_weight->normalization->mean == converted.normalization->mean &&
                 saved_weight->normalization->std == converted.normalization->std,
@@ -439,6 +450,15 @@ int main(int argc, char** argv) try {
                     "converted inference did not use the selected device");
             return report;
         };
+        if (tensorrt) {
+            require(!saved_weight->target_architecture.empty() &&
+                    QFileInfo(QString::fromStdString(saved_weight->path)).suffix() == "engine",
+                    "TensorRT engine or architecture missing");
+            const auto gpu_report = infer_restored(*gpu, "tensorrt_cuda");
+            require_same_result(source_report, gpu_report);
+            std::cout << "TensorRT conversion, reopen and CUDA inference passed for " << config.model_spec() << std::endl;
+            continue;
+        }
         const auto cpu_report = infer_restored(jocelin::config::cpu_device(), "converted_cpu");
         require_same_result(source_report, cpu_report);
         if (cuda_available && !openvino) {
@@ -494,18 +514,22 @@ int main(int argc, char** argv) try {
                 message->accept();
             }
         });
-        const auto export_bundle = [&](studio::ModelActions& actions, const QString& directory) {
+        const auto export_bundle = [&](studio::ModelActions& actions, const studio::ProjectModel& entry, const QString& directory) {
             require(QDir().mkpath(directory), "cannot create model export directory");
             selected_path = directory;
             dialog_error.clear();
             file_dialogs.start(5);
-            actions.export_model(node, model_id);
+            studio::ModelWeightSelection selected_weights;
+            for (const auto& weight : entry.weights) {
+                selected_weights.emplace_back(model_id, QString::fromStdString(weight.id));
+            }
+            actions.export_model(node, selected_weights);
             file_dialogs.stop();
             const QStringList bundles = QDir(directory).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
             require(dialog_error.isEmpty() && bundles.size() == 1, "model bundle export failed");
             return QDir(QDir(directory).filePath(bundles.front())).filePath("model.json");
         };
-        selected_path = export_bundle(models, temporary.filePath("exports"));
+        selected_path = export_bundle(models, *service.find_model(model_id), temporary.filePath("exports"));
         file_dialogs.start(5);
         models.import_model(node);
         file_dialogs.stop();
@@ -627,7 +651,7 @@ int main(int argc, char** argv) try {
 
             studio::ModelActions independent_actions(independent, &host);
             independent_actions.status = [](const QString&, int) {};
-            selected_path = export_bundle(independent_actions, temporary.filePath("independent_exports"));
+            selected_path = export_bundle(independent_actions, *independent_model, temporary.filePath("independent_exports"));
             file_dialogs.start(5);
             independent_actions.import_model(node);
             file_dialogs.stop();

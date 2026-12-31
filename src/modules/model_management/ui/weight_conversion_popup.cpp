@@ -49,8 +49,8 @@ QPushButton[primary=true] { text-align: center; }
     devices->setObjectName("weightConversionDevices");
     QHBoxLayout* device_layout = new QHBoxLayout(devices);
     device_layout->setContentsMargins(0, 0, 0, 0);
-    QPushButton* cpu = new QPushButton(tr("CPU"), devices);
-    QPushButton* gpu = new QPushButton(tr("GPU"), devices);
+    QPushButton* cpu = new QPushButton(tr("CPU / FP32"), devices);
+    QPushButton* gpu = new QPushButton(tr("GPU / FP32"), devices);
     cpu->setObjectName("weightConversionCpu");
     gpu->setObjectName("weightConversionGpu");
     cpu->setCheckable(true);
@@ -76,13 +76,15 @@ QPushButton[primary=true] { text-align: center; }
 
     using jocelin::config::WeightType;
     const bool onnx_supported = can_convert_weight(model, source, WeightType::Onnx);
+    const bool tensorrt_supported = can_convert_weight(model, source, WeightType::TensorRt);
     const bool openvino_supported = can_convert_weight(model, source, WeightType::OpenVino);
     const QString unavailable = tr("Conversion is not available for this model or format.");
     onnx->setEnabled(jocelin::model::find_weights(model, WeightType::Onnx).empty());
     openvino->setEnabled(jocelin::model::find_weights(model, WeightType::OpenVino).empty());
     tensorrt->setEnabled(jocelin::model::find_weights(model, WeightType::TensorRt).empty());
     for (QPushButton* button : {onnx, tensorrt, openvino}) {
-        const bool supported = (button == onnx && onnx_supported) || (button == openvino && openvino_supported);
+        const bool supported = (button == onnx && onnx_supported) || (button == openvino && openvino_supported) ||
+            (button == tensorrt && tensorrt_supported);
         if (!button->isEnabled() || !supported) {
             button->setProperty("conversionUnavailable", true);
         }
@@ -97,24 +99,27 @@ QPushButton[primary=true] { text-align: center; }
         target_format_ = use_openvino ? WeightType::OpenVino :
             (use_tensorrt ? WeightType::TensorRt : WeightType::Onnx);
         devices->setVisible(use_openvino || use_tensorrt);
-        cpu->setText(use_openvino ? tr("CPU / FP32") : tr("CPU"));
+        cpu->setVisible(use_openvino);
         gpu->setVisible(use_tensorrt);
         if (use_openvino) {
             cpu->setChecked(true);
         } else if (use_tensorrt) {
             gpu->setChecked(true);
         }
-        convert->setEnabled((onnx->isChecked() && onnx_supported) || (use_openvino && openvino_supported));
+        convert->setEnabled((onnx->isChecked() && onnx_supported) || (use_openvino && openvino_supported) ||
+                            (use_tensorrt && tensorrt_supported));
         convert->setToolTip(group->checkedButton() && !convert->isEnabled() ? unavailable : QString{});
         adjustSize();
     };
     connect(group, qOverload<QAbstractButton*>(&QButtonGroup::buttonClicked), this,
         [update](QAbstractButton*) { update(); });
     connect(convert, &QPushButton::clicked, this, &QDialog::accept);
-    if (onnx->isEnabled()) {
+    if (onnx->isEnabled() && onnx_supported) {
         onnx->setChecked(true);
-    } else if (openvino->isEnabled()) {
+    } else if (openvino->isEnabled() && openvino_supported) {
         openvino->setChecked(true);
+    } else if (tensorrt->isEnabled() && tensorrt_supported) {
+        tensorrt->setChecked(true);
     }
     update();
 }

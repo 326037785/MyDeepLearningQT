@@ -330,8 +330,10 @@ QWidget* NodeWorkspace::task_page() {
     task_workspace_->import_model_requested = [this](int node_id) {
         if (import_model_requested) import_model_requested(node_id);
     };
-    task_workspace_->export_model_requested = [this](int node_id, const QString& model_id) {
-        if (export_model_requested) export_model_requested(node_id, model_id);
+    task_workspace_->export_model_requested = [this](int node_id, const ModelWeightSelection& weights) {
+        if (export_model_requested) {
+            export_model_requested(node_id, weights);
+        }
     };
     task_workspace_->rename_model_requested = [this](int node_id, const QString& model_id) {
         if (rename_model_requested) { rename_model_requested(node_id, model_id); }

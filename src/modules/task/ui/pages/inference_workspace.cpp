@@ -1,9 +1,9 @@
+#include <QMessageBox>
 #include "modules/task/ui/samples/thumbnail_loader.h"
 #include "modules/task/ui/samples/sample_rows.h"
 #include "modules/task/ui/pages/inference_workspace.h"
 
 #include "common/ui/ui_metrics.h"
-#include "modules/model_management/ui/weight_conversion_popup.h"
 #include "modules/task/application/annotation/classification_annotation_state.h"
 #include "modules/task/application/catalog/model_spec_catalog.h"
 #include "modules/task/application/task_dataset_binding.h"
@@ -30,7 +30,6 @@
 #include <QFont>
 #include <QFrame>
 #include <QGridLayout>
-#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QItemSelectionModel>
 #include <QLabel>
@@ -39,7 +38,6 @@
 #include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
-#include <QScreen>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
@@ -272,39 +270,20 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     });
     model_browser_ = new ProjectModelBrowser(models);
     model_browser_->setObjectName("inferenceProjectModelBrowser");
-    model_browser_->set_branch_check_selection();
     model_browser_->set_management_multi_selection(true);
-    model_browser_->set_detail_visible(false);
-    model_browser_->convert_weight_requested = [this](const QString& model_id, const QString& weight_id, QWidget* anchor) {
-        if (!service_ || queue_enabled_) {
-            return;
-        }
-        const jocelin::model::ModelEntry* model = service_->find_model(model_id);
-        const jocelin::model::ModelWeight* source = model
-            ? jocelin::model::find_weight(*model, weight_id.toStdString()) : nullptr;
-        if (!model || !source) {
-            return;
-        }
-        WeightConversionPopup popup(*model, *source, anchor);
-        popup.adjustSize();
-        const QPoint position = anchor->mapToGlobal(QPoint(0, anchor->height()));
-        QScreen* screen = QGuiApplication::screenAt(position);
-        if (screen) {
-            const QRect bounds = screen->availableGeometry();
-            popup.move(qBound(bounds.left(), position.x(), qMax(bounds.left(), bounds.right() - popup.width() + 1)),
-                       qBound(bounds.top(), position.y(), qMax(bounds.top(), bounds.bottom() - popup.height() + 1)));
-        } else {
-            popup.move(position);
-        }
-        if (popup.exec() == QDialog::Accepted && convert_weight_requested) {
-            convert_weight_requested(model_id, weight_id, popup.target_format());
+    model_browser_->convert_weight_requested = [this](const QString& model_id, const QString& weight_id,
+                                                       jocelin::config::WeightType target) {
+        if (service_ && convert_weight_requested) {
+            convert_weight_requested(model_id, weight_id, target);
         }
     };
     model_browser_->import_requested = [this] {
         if (import_model_requested) import_model_requested();
     };
-    model_browser_->export_requested = [this](const QString& id) {
-        if (export_model_requested) export_model_requested(id);
+    model_browser_->export_requested = [this](const ModelWeightSelection& weights) {
+        if (export_model_requested) {
+            export_model_requested(weights);
+        }
     };
     model_browser_->rename_requested = [this](const QString& id) {
         if (rename_model_requested) { rename_model_requested(id); }
@@ -325,7 +304,7 @@ InferenceWorkspace::InferenceWorkspace(QWidget* parent) : QWidget(parent) {
     model_browser_->clear_models_requested = [this] {
         if (clear_models_requested) clear_models_requested();
     };
-    model_browser_->weight_checks_changed = [this] {
+    model_browser_->selection_updated = [this] {
         refresh_device_types();
         commit_result_selection();
         update_command_presentation();
@@ -437,6 +416,7 @@ void InferenceWorkspace::set_service(TaskWorkspaceService* service) {
     model_browser_->set_models({});
     invalidate_source_images();
     service_ = service;
+    model_browser_->set_detail_service(service);
     sample_filter_->bind(service_, filter_state);
     {
         const QSignalBlocker blocker(sample_search_);
@@ -487,7 +467,7 @@ void InferenceWorkspace::update_models() {
     if (service_->selected_model_id().isEmpty() && !task_models.empty()) {
         service_->select_inference_model(QString::fromStdString(task_models.front().id));
     }
-    model_browser_->set_current_model_id(service_->selected_model_id());
+
     refresh_device_types();
 }
 
@@ -634,7 +614,7 @@ void InferenceWorkspace::commit_result_selection() {
     if (rebuilding_ || !service_) {
         return;
     }
-    const ModelWeightSelection checked = model_browser_->checked_weights();
+    const ModelWeightSelection checked = model_browser_->selected_weights();
     if (checked.size() == 1) {
         service_->select_inference_result(checked.front().first, checked.front().second);
         if (!service_->inference_selection_changed) {
@@ -654,7 +634,6 @@ void InferenceWorkspace::synchronize_result_selection() {
     if (!service_) {
         return;
     }
-    model_browser_->set_current_model_id(service_->selected_model_id());
     update_command_presentation();
     refresh_canvas();
 }
@@ -664,7 +643,7 @@ void InferenceWorkspace::refresh_device_types() {
         return;
     }
     using jocelin::config::DeviceType;
-    const jocelin::model::ModelWeight* weight = selected_weight(model_browser_->checked_weights());
+    const jocelin::model::ModelWeight* weight = selected_weight(model_browser_->selected_weights());
     cpu_only_weight_ = false;
     if (weight && jocelin::model::weight_supports_device(*weight, DeviceType::Cpu)) {
         cpu_only_weight_ = !jocelin::model::weight_supports_device(*weight, DeviceType::Gpu);
@@ -697,7 +676,7 @@ void InferenceWorkspace::refresh_device_types() {
             device_type_label(type),
             QString::fromStdString(jocelin::config::to_string(type)));
     }
-    device_type_->setToolTip(cpu_only_weight_ ? tr("The checked Weight branch requires CPU.") : QString{});
+    device_type_->setToolTip(cpu_only_weight_ ? tr("The selected Weight branch requires CPU.") : QString{});
     const int preferred_index = device_type_->findData(preferred);
     if (preferred_index >= 0) device_type_->setCurrentIndex(preferred_index);
     refresh_devices();
@@ -840,7 +819,7 @@ void InferenceWorkspace::update_command_presentation() {
     }
     start_->setAccessibleName(tr("Infer"));
 
-    const ModelWeightSelection checked = model_browser_->checked_weights();
+    const ModelWeightSelection checked = model_browser_->selected_weights();
     const jocelin::runtime::ComputeDevice* compute = selected_device();
     const jocelin::model::ModelWeight* weight = selected_weight(checked);
     const jocelin::model::ModelEntry* checked_model = weight ? service_->find_model(checked.front().first) : nullptr;
@@ -880,24 +859,23 @@ void InferenceWorkspace::update_command_presentation() {
     QString checked_label;
     if (checked_model) {
         checked_label = tr("%1 · %2").arg(QString::fromStdString(checked_model->name), checked.front().second);
-    } else if (checked.empty()) {
-        checked_label = tr("No Weight branch checked");
-    } else {
-        checked_label = tr("%1 Weight branches checked").arg(checked.size());
+    } else if (model_browser_->row_selected() && !model_browser_->multiple_selected()) {
+        checked_label = tr("当前模型无 LibTorch 权重");
     }
+    checked_target_->setVisible(!checked_label.isEmpty());
     checked_target_->setText(checked_label);
     checked_target_->setToolTip(checked_label);
     if (total == 0) {
         start_->setToolTip(filtered ? tr("No images match the current filters.")
                                     : tr("Add Task images before starting inference."));
     } else if (!weight) {
-        start_->setToolTip(tr("Check exactly one Weight branch to run inference."));
+        start_->setToolTip(tr("请选择一个用于推理的权重"));
     } else if (!compute) {
         start_->setToolTip(tr("Select an available CPU or GPU device."));
     } else if (!class_space_matches) {
         start_->setToolTip(tr("The model categories must match the current Task."));
     } else if (!available) {
-        start_->setToolTip(tr("The checked Weight branch requires its asset files and a compatible device and runtime."));
+        start_->setToolTip(tr("The selected Weight branch requires its asset files and a compatible device and runtime."));
     } else {
         start_->setToolTip(
             tr("Run inference for %1 with %2 on %3.")
@@ -905,14 +883,20 @@ void InferenceWorkspace::update_command_presentation() {
                      weight_type_label(weight->format),
                      QString::fromStdString(compute->display_name)));
     }
-    start_->setEnabled(canvas_->supported() && total > 0 && available);
+    const bool prompt = model_browser_->multiple_selected() || (model_browser_->row_selected() && checked.empty());
+    start_->setEnabled(prompt || (canvas_->supported() && total > 0 && available));
 }
 
 void InferenceWorkspace::request_start() {
     if (!images_ || !start_ || !start_->isEnabled() || !model_browser_) {
         return;
     }
-    const ModelWeightSelection checked = model_browser_->checked_weights();
+    if (model_browser_->multiple_selected() || model_browser_->selected_weights().empty()) {
+        QMessageBox::information(this, tr("Infer"), model_browser_->multiple_selected()
+            ? tr("请选择一个用于推理的权重") : tr("当前模型无 LibTorch 权重"));
+        return;
+    }
+    const ModelWeightSelection checked = model_browser_->selected_weights();
     const jocelin::runtime::ComputeDevice* compute = selected_device();
     const jocelin::model::ModelWeight* weight = selected_weight(checked);
     if (!compute || !weight || !ModelWeightAssets::inference_weight_available(*weight, compute->device)) {

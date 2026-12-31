@@ -16,6 +16,9 @@
 #include <infer_network/ov/cls/cls_native_export.h>
 #include <infer_network/ov/od/od_native_export.h>
 #include <infer_network/ov/sg/sg_native_export.h>
+#ifdef STUDIO_HAS_TENSORRT
+#include <infer_network/trt/common/native_export.h>
+#endif
 #include <runtime/device_service.h>
 #include <runtime/inference_route.h>
 #include <QDateTime>
@@ -37,6 +40,16 @@
 
 namespace studio {
 namespace {
+QString conversion_format_name(jocelin::config::WeightType type) {
+    using jocelin::config::WeightType;
+    switch (type) {
+    case WeightType::Onnx: return QStringLiteral("ONNX");
+    case WeightType::OpenVino: return QStringLiteral("OpenVINO");
+    case WeightType::TensorRt: return QStringLiteral("TensorRT");
+    default: throw std::invalid_argument("unsupported conversion format");
+    }
+}
+
 bool select_compute_device(
     QWidget* parent,
     jocelin::runtime::ComputeDevice* selected)
@@ -586,7 +599,8 @@ void ExecutionModule::start_weight_conversion(
             throw std::runtime_error("save the project before converting a weight");
         }
         const bool openvino = target == jocelin::config::WeightType::OpenVino;
-        const QString format_name = openvino ? QStringLiteral("OpenVINO") : QStringLiteral("ONNX");
+        const bool tensorrt = target == jocelin::config::WeightType::TensorRt;
+        const QString format_name = conversion_format_name(target);
         const QString description = tr("Converting weight to %1…").arg(format_name);
         const QString source_id = weight_id;
         active_->model_id = model_id;
@@ -621,8 +635,22 @@ void ExecutionModule::start_weight_conversion(
             relative.startsWith("../") || QFileInfo(relative).isAbsolute()) {
             throw std::runtime_error("model assets must belong to the current Task node");
         }
-        const QString extension = openvino ? QStringLiteral(".xml") : QStringLiteral(".onnx");
-        const QString base_id = openvino ? QStringLiteral("openvino_fp32") : QStringLiteral("onnx_fp32");
+        if (tensorrt) {
+            const auto& preferred = service.task().device;
+            const auto devices = jocelin::runtime::available_compute_devices();
+            const auto gpu = std::find_if(devices.begin(), devices.end(), [&](const auto& item) {
+                return jocelin::config::is_gpu(item.device) &&
+                    (!jocelin::config::is_gpu(preferred) || item.device.index == preferred.index);
+            });
+            if (gpu == devices.end()) {
+                throw std::runtime_error("TensorRT conversion requires an available CUDA GPU");
+            }
+            config.device = gpu->device;
+            log(tr("TensorRT GPU: %1").arg(QString::fromStdString(gpu->display_name)));
+        }
+        const QString extension = tensorrt ? QStringLiteral(".engine") :
+            openvino ? QStringLiteral(".xml") : QStringLiteral(".onnx");
+        const QString base_id = QString::fromStdString(jocelin::config::to_string(target)) + QStringLiteral("_fp32");
         QString target_id = base_id;
         QString output_path = QDir(directory).filePath(target_id + extension);
         const auto assets_exist = [target](const QString& path) {
@@ -637,11 +665,11 @@ void ExecutionModule::start_weight_conversion(
             output_path = QDir(directory).filePath(target_id + extension);
         }
         log(tr("Converting %1 to %2").arg(QString::fromStdString(model->name), format_name));
-        watcher->setFuture(QtConcurrent::run([config, openvino, checkpoint = source->path,
+        watcher->setFuture(QtConcurrent::run([config, target, checkpoint = source->path,
             parent_id = source->id, id = target_id.toStdString(), path = output_path.toStdString()] {
             ConversionOutcome outcome;
             try {
-                if (openvino) {
+                if (target == jocelin::config::WeightType::OpenVino) {
                     const jocelin::Ov::NativeExportRequest request{config, checkpoint, path, id, parent_id};
                     switch (config.tool_type) {
                     case jocelin::config::ToolType::Sg:
@@ -658,7 +686,11 @@ void ExecutionModule::start_weight_conversion(
                             QStringLiteral("OpenVINO conversion is unavailable for this Task")};
                         break;
                     }
-                } else {
+#ifdef STUDIO_HAS_TENSORRT
+                } else if (target == jocelin::config::WeightType::TensorRt) {
+                    outcome.weight = jocelin::Trt::export_model({config, checkpoint, path, id, parent_id});
+#endif
+                } else if (target == jocelin::config::WeightType::Onnx) {
                     outcome.weight = jocelin::infer_network::conversion::onnx::export_task_model(
                         {config, checkpoint, path, id, parent_id});
                 }
@@ -713,8 +745,7 @@ bool ExecutionModule::weight_conversion_completed(const ConversionOutcome& outco
     }
     workspace_.refresh_models();
     if (!error) {
-        const QString format_name = outcome.weight.format == jocelin::config::WeightType::OpenVino
-            ? QStringLiteral("OpenVINO") : QStringLiteral("ONNX");
+        const QString format_name = conversion_format_name(outcome.weight.format);
         const QString success = tr("Weight converted to %1").arg(format_name);
         message(success, 5000);
         log(success);

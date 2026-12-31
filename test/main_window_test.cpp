@@ -1,3 +1,4 @@
+#include "model_grid_interaction.h"
 #include "app/main_window.h"
 #include "modules/task/ui/pages/dataset_selection_view.h"
 #include "modules/task/ui/pages/inference_workspace.h"
@@ -699,7 +700,7 @@ int main(int argc, char** argv) try {
     if (!window.findChild<QWidget*>("inferenceProjectModelBrowser") ||
         !inference_images ||
         !inference_device_type || !inference_device ||
-        !checked_weight || checked_weight->text().isEmpty() ||
+        !checked_weight || !checked_weight->isHidden() ||
         !window.findChild<QSpinBox*>("inferenceBatchSize")) return 23;
     if (inference_device_type->findText("CPU") < 0 ||
         inference_device_type->currentText() != "CPU" ||
@@ -710,12 +711,6 @@ int main(int argc, char** argv) try {
         QWidget* browser = workspace.findChild<QWidget*>(name);
         return browser ? browser->findChild<QTreeWidget*>("projectModelBrowserList") : nullptr;
     };
-    const auto branch_check = [](QTreeWidget* rows, int column) {
-        QWidget* cell = rows && rows->topLevelItemCount() > 0
-            ? rows->itemWidget(rows->topLevelItem(0), column) : nullptr;
-        return cell ? cell->findChild<QCheckBox*>("projectModelWeightDeleteCheckBox") : nullptr;
-    };
-
     const auto create_weight_file = [&root](const QString& name) {
         QFile file(root.filePath(name));
         return file.open(QIODevice::WriteOnly) && file.write("route-test") > 0;
@@ -898,42 +893,31 @@ int main(int argc, char** argv) try {
     owned_workspace.bind(&model_graph, 2);
     auto* annotation_models = owned_workspace.findChild<QWidget*>("annotationProjectModelBrowser");
     auto* annotation_model_rows = annotation_models ? annotation_models->findChild<QTreeWidget*>("projectModelBrowserList") : nullptr;
-    auto* annotation_branch = annotation_model_rows && annotation_model_rows->topLevelItemCount() > 0
-        ? qobject_cast<QComboBox*>(annotation_model_rows->itemWidget(annotation_model_rows->topLevelItem(0), 1)) : nullptr;
     QComboBox* annotation_weight = owned_workspace.findChild<QComboBox*>("annotationWeightBranch");
     QLabel* annotation_result = owned_workspace.findChild<QLabel*>("segmentationAnnotationResultDetails");
     auto* result_model = owned_workspace.findChild<QComboBox*>("resultsModelSelector");
     auto* result_branch = owned_workspace.findChild<QComboBox*>("resultsWeightBranch");
     QTreeWidget* inference_rows = model_rows(owned_workspace, "inferenceProjectModelBrowser");
-    QWidget* libtorch_cell = inference_rows && inference_rows->topLevelItemCount() > 0
-        ? inference_rows->itemWidget(inference_rows->topLevelItem(0), 1) : nullptr;
-    QComboBox* inference_branch = libtorch_cell ? libtorch_cell->findChild<QComboBox*>("projectModelWeightBranch") : nullptr;
-    QCheckBox* inference_check = branch_check(inference_rows, 1);
     QPushButton* owned_start = owned_workspace.findChild<QPushButton*>("inferenceStartButton");
     auto* result_table = owned_workspace.findChild<QTableWidget*>("taskResultsTable");
     studio::ImageResultCanvas* infer_canvas = dynamic_cast<studio::ImageResultCanvas*>(
         owned_workspace.findChild<QWidget*>("inferenceSegmentationCanvas"));
     auto* annotation_canvas = dynamic_cast<studio::MaskCanvas*>(owned_workspace.findChild<QWidget*>("segmentationMaskCanvas"));
-    if (!annotation_branch || !annotation_weight || !annotation_result || !result_model || !result_branch || !inference_branch || !inference_check || !owned_start ||
+    if (!annotation_model_rows || !annotation_weight || !annotation_result || !result_model || !result_branch || !inference_rows || !owned_start ||
         !result_table || !infer_canvas || !annotation_canvas) {
         throw std::runtime_error("branch result selectors or previews missing");
     }
     using Step = studio::TaskWorkspace::Step;
     owned_workspace.activate_step(Step::Annotation);
     for (const auto& branch : {QString("libtorch_alternate"), QString("libtorch_fp32"), QString("no_result")}) {
-        const int index = annotation_branch->findData(branch);
-        if (index < 0) {
-            throw std::runtime_error("Annotation weight branch is missing from its model cell");
-        }
-        annotation_branch->setCurrentIndex(index);
-        QMetaObject::invokeMethod(annotation_branch, "activated", Qt::DirectConnection, Q_ARG(int, index));
+        model_grid::click(annotation_model_rows, 0, 1, Qt::NoModifier, branch);
         owned_workspace.activate_step(Step::Inference);
         owned_workspace.activate_step(Step::Results);
         const bool available = branch != "no_result";
         if (annotation_weight->currentData().toString() != branch ||
             result_branch->currentData().toString() != branch ||
             result_model->currentData().toString() != "route_model" ||
-            inference_check->isChecked() || owned_start->isEnabled() || result_table->rowCount() != (available ? 1 : 0) ||
+            inference_rows->selectionModel()->hasSelection() || owned_start->isEnabled() || result_table->rowCount() != (available ? 1 : 0) ||
             infer_canvas->has_prediction_overlay() != available || annotation_canvas->has_prediction_overlay() != available) {
             throw std::runtime_error("branch selection did not synchronize Results/Inference/Annotation or empty state");
         }
@@ -960,7 +944,7 @@ int main(int argc, char** argv) try {
     annotation_weight->setCurrentIndex(annotation_weight->findData("libtorch_alternate"));
     owned_workspace.activate_step(Step::Results);
     if (result_branch->currentData().toString() != "libtorch_alternate" || !annotation_result->text().contains("0.7500") ||
-        inference_check->isChecked() || owned_start->isEnabled()) {
+        inference_rows->selectionModel()->hasSelection() || owned_start->isEnabled()) {
         throw std::runtime_error("Annotation branch selector did not restore the exact result independently of Infer");
     }
     const int saved_branch_index = result_branch->findData("libtorch_fp32");
@@ -981,51 +965,36 @@ int main(int argc, char** argv) try {
         throw std::runtime_error("SG confusion matrix did not show the selected labeled result");
     }
     owned_workspace.activate_step(Step::Inference);
-    const int alternate_index = inference_branch->findData("libtorch_alternate");
-    inference_branch->setCurrentIndex(alternate_index);
-    QMetaObject::invokeMethod(inference_branch, "activated", Qt::DirectConnection, Q_ARG(int, alternate_index));
-    inference_check->click();
-    if (alternate_index < 0 || annotation_weight->currentData().toString() != "libtorch_alternate" ||
-        !owned_start->isEnabled() || inference_rows->topLevelItem(0)->checkState(0) != Qt::PartiallyChecked) {
+    model_grid::click(inference_rows, 0, 1, Qt::NoModifier, "libtorch_alternate");
+    if (annotation_weight->currentData().toString() != "libtorch_alternate" || !owned_start->isEnabled()) {
         throw std::runtime_error("Inference branch selection did not update Results");
     }
-    const int first_branch_index = inference_branch->findData("libtorch_fp32");
-    inference_branch->setCurrentIndex(first_branch_index);
-    QMetaObject::invokeMethod(inference_branch, "activated", Qt::DirectConnection, Q_ARG(int, first_branch_index));
-    if (first_branch_index < 0 || inference_check->isChecked() || !owned_start->isEnabled() ||
-        annotation_weight->currentData().toString() != "libtorch_alternate") {
-        throw std::runtime_error("Changing the format dropdown changed the checked branch");
+    model_grid::click(inference_rows, 0, 1, Qt::NoModifier, "libtorch_fp32");
+    if (annotation_weight->currentData().toString() != "libtorch_fp32" || !owned_start->isEnabled()) {
+        throw std::runtime_error("Changing the displayed weight did not update the selection");
     }
-    inference_check->click();
-    if (owned_start->isEnabled()) {
-        throw std::runtime_error("Multiple checked branches enabled inference");
+    model_grid::click(inference_rows, 0, 1, Qt::NoModifier, "libtorch_alternate");
+    model_grid::click(inference_rows, 0, 0);
+    if (!inference_rows->selectionModel()->isSelected(inference_rows->model()->index(0, 0)) ||
+        !owned_start->isEnabled()) {
+        throw std::runtime_error("Selecting a row did not target LibTorch");
     }
-    inference_check->click();
-    QTreeWidgetItem* inference_row = inference_rows->topLevelItem(0);
-    inference_row->setCheckState(0, Qt::Checked);
-    QLabel* owned_checked_weight = owned_workspace.findChild<QLabel*>("inferenceCheckedWeight");
-    if (!inference_check->isChecked() || owned_start->isEnabled() || !owned_checked_weight ||
-        !owned_checked_weight->text().contains("5")) {
-        throw std::runtime_error("Checking a model row did not include every branch");
-    }
-    inference_row->setCheckState(0, Qt::Unchecked);
-    if (inference_check->isChecked() || owned_start->isEnabled()) {
-        throw std::runtime_error("Unchecking a model row retained branch checks");
+    model_grid::key(inference_rows, Qt::Key_Escape);
+    if (inference_rows->selectionModel()->hasSelection() || owned_start->isEnabled()) {
+        throw std::runtime_error("Escape retained the inference selection");
     }
     owned_workspace.activate_step(Step::Annotation);
-    QTreeWidgetItem* annotation_row = annotation_model_rows->topLevelItem(0);
-    QMetaObject::invokeMethod(annotation_model_rows, "itemClicked", Qt::DirectConnection,
-                              Q_ARG(QTreeWidgetItem*, annotation_row), Q_ARG(int, 4));
+    model_grid::click(annotation_model_rows, 0, 4);
     if (annotation_weight->currentData().toString() != "libtorch_alternate" || !annotation_canvas->has_prediction_overlay()) {
         throw std::runtime_error("Clicking an empty Annotation format cell cleared the selected branch");
     }
     if (!annotation_model_rows || annotation_model_rows->topLevelItemCount() != 2)
         throw std::runtime_error("Annotation has no Node ModelList row selector");
-    annotation_model_rows->setCurrentItem(annotation_model_rows->topLevelItem(1));
+    model_grid::click(annotation_model_rows, 1, 0);
     if (annotation_canvas->has_prediction_overlay()) {
         throw std::runtime_error("Annotation model row selection did not clear missing results");
     }
-    annotation_model_rows->setCurrentItem(annotation_model_rows->topLevelItem(0));
+    model_grid::click(annotation_model_rows, 0, 0);
     if (annotation_weight->currentData().toString() != "libtorch_alternate" || !annotation_canvas->has_prediction_overlay()) {
         throw std::runtime_error("Annotation model row selection did not restore its exact branch");
     }
@@ -1040,11 +1009,8 @@ int main(int argc, char** argv) try {
         route_workspace.findChild<QComboBox*>("inferenceDeviceType");
     QTreeWidget* route_rows = model_rows(route_workspace, "inferenceProjectModelBrowser");
     QPushButton* route_start = route_workspace.findChild<QPushButton*>("inferenceStartButton");
-    QCheckBox* route_onnx = branch_check(route_rows, 2);
-    QCheckBox* route_openvino = branch_check(route_rows, 3);
-    QCheckBox* route_tensorrt = branch_check(route_rows, 4);
     if (!route_device_type || route_device_type->currentText() != "CPU" ||
-        !route_start || route_start->isEnabled() || !route_onnx || !route_openvino || !route_tensorrt) {
+        !route_start || route_start->isEnabled() || !route_rows) {
         return 92;
     }
     // Checking a weight of a patch-trained model shows its read-only patch
@@ -1062,7 +1028,6 @@ int main(int argc, char** argv) try {
         {"step_size", QJsonArray{64, 128}}}).toJson());
     patch_record.close();
     route_service.task().model_list.entries().front().asset_directory = patch_assets.toStdString();
-    QCheckBox* route_libtorch = branch_check(route_rows, 1);
     auto* repair = route_workspace.findChild<QComboBox*>("inferencePatchRepair");
     QLabel* patch_info = route_workspace.findChild<QLabel*>("inferencePatchInfo");
     QCheckBox* morphology_switch = route_workspace.findChild<QCheckBox*>("sgFilterMorphology");
@@ -1071,7 +1036,7 @@ int main(int argc, char** argv) try {
     QLineEdit* patch_confidence = route_workspace.findChild<QLineEdit*>("sgFilterPixelConfidence");
     QPushButton* patch_apply = route_workspace.findChild<QPushButton*>("inferenceFilterApply");
     QPushButton* patch_reset = route_workspace.findChild<QPushButton*>("inferenceFilterReset");
-    if (!repair || !repair->isHidden() || !route_libtorch || !patch_info || !morphology_switch || !morphology_iterations || !morphology_radius ||
+    if (!repair || !repair->isHidden() || !patch_info || !morphology_switch || !morphology_iterations || !morphology_radius ||
         !patch_reset || morphology_radius->minimum() != 1 || morphology_radius->value() != 1 ||
         !patch_confidence || !patch_apply || !patch_info->isHidden() || !morphology_switch->isEnabled()) {
         throw std::runtime_error("whole-image model showed patch geometry or locked morphology");
@@ -1089,7 +1054,7 @@ int main(int argc, char** argv) try {
     if (route_service.task().inference_config.morphological_refine) {
         throw std::runtime_error("whole-image morphology preference was not applied");
     }
-    route_libtorch->click();
+    model_grid::click(route_rows, 0, 1);
     application.processEvents();
     if (repair->isHidden() || repair->currentIndex() != 0 || repair->count() != 3 ||
         patch_info->isHidden() || !patch_info->text().contains("128 × 256") ||
@@ -1110,21 +1075,20 @@ int main(int argc, char** argv) try {
         route_service.task().inference_config.morph_radius != 2) {
         throw std::runtime_error("locked Apply changed the whole-image morphology preference");
     }
-    route_libtorch->click();
+    model_grid::key(route_rows, Qt::Key_Escape);
     application.processEvents();
     if (!patch_info->isHidden() || morphology_switch->isChecked() ||
         !morphology_switch->isEnabled() || route_start->isEnabled() ||
         route_service.task().inference_config.confidence_threshold != 0.875f) {
         throw std::runtime_error("returning to a whole-image model lost the saved preferences");
     }
-    for (QCheckBox* unavailable : {route_openvino, route_tensorrt}) {
-        unavailable->click();
-        if (!unavailable->isChecked() || route_start->isEnabled()) {
+    for (int column : {3, 4}) {
+        model_grid::click(route_rows, 0, column);
+        if (!route_rows->selectionModel()->isSelected(route_rows->model()->index(0, column)) || route_start->isEnabled()) {
             return 93;
         }
-        unavailable->click();
     }
-    route_onnx->click();
+    model_grid::click(route_rows, 0, 2);
     studio::InferenceLaunchRequest launched;
     route_workspace.start_requested = [&launched](const studio::InferenceLaunchRequest& request) { launched = request; };
     route_start->click();

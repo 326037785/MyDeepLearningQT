@@ -42,7 +42,7 @@ RuntimeReview::RuntimeReview(TaskWorkspaceService& service, const QString& sampl
     models_ = new ProjectModelBrowser(tabs);
     models_->setObjectName("runtimeReviewModels");
     models_->set_management_actions_enabled(false);
-    models_->set_detail_visible(true);
+    models_->set_detail_service(&service_);
     tabs->addTab(models_, tr("Models"));
     connect(tabs, &QTabWidget::currentChanged, this, [this](int index) {
         if (index == 1) { refresh_models(); }

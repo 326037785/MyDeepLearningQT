@@ -55,7 +55,7 @@ public:
     std::function<void(const InferenceLaunchRequest&)> start_requested;
     std::function<void(const QString&, const QString&, jocelin::config::WeightType)> convert_weight_requested;
     std::function<void()> import_model_requested;
-    std::function<void(const QString&)> export_model_requested;
+    std::function<void(const ModelWeightSelection&)> export_model_requested;
     std::function<void(const QString&)> rename_model_requested;
     std::function<void(const QStringList&)> delete_models_requested;
     std::function<void(const ModelWeightSelection&)> delete_model_weights_requested;

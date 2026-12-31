@@ -40,6 +40,12 @@ target_link_libraries(DeepLearningStudioLib PUBLIC
     PRIVATE StudioSplitCodec)
 target_compile_definitions(DeepLearningStudioLib PUBLIC QT_NO_KEYWORDS NOMINMAX)
 
+if(DeepLearning_TENSORRT_RUNTIME_DLLS)
+    set_property(SOURCE modules/model_management/application/weight_conversion.cpp
+                        modules/execution/application/execution_module.cpp
+                 APPEND PROPERTY COMPILE_DEFINITIONS STUDIO_HAS_TENSORRT)
+endif()
+
 add_executable(DeepLearningStudio WIN32
     "${CMAKE_SOURCE_DIR}/resources/studio.qrc"
     app/main.cpp)

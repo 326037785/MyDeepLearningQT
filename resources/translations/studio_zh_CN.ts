@@ -437,6 +437,14 @@
   </context>
   <context>
     <name>studio::ProjectModelBrowser</name>
+    <message><source>Models</source><translation>模型</translation></message>
+    <message><source>Convert model…</source><translation>转换模型…</translation></message>
+    <message><source>Export selection…</source><translation>导出所选项…</translation></message>
+    <message><source>Delete selection…</source><translation>删除所选项…</translation></message>
+    <message><source>This model has no LibTorch weights.</source><translation>当前模型无 LibTorch 权重。</translation></message>
+    <message><source>%1 models</source><translation>%1 个模型</translation></message>
+    <message><source>%1 models selected</source><translation>已选 %1 个模型</translation></message>
+    <message><source>%1 weights selected</source><translation>已选 %1 个权重</translation></message>
     <message><source>Rename model…</source><translation>重命名模型…</translation></message>
 </context>
 <context>
@@ -1037,4 +1045,43 @@ Cancel keeps Project data unchanged; unavailable weights cannot be used for trai
     <message><source>Heatmap</source><translation>热力图</translation></message>
     <message><source>Prediction</source><translation>预测</translation></message>
   </context>
+<context>
+    <name>studio::ModelDetails</name>
+    <message><source>Keep on top</source><translation>窗口置顶</translation></message>
+    <message><source>Stop keeping on top</source><translation>取消置顶</translation></message>
+    <message><source>Close</source><translation>关闭</translation></message>
+    <message><source>Model details</source><translation>模型详情</translation></message>
+    <message><source>Overview</source><translation>概览</translation></message>
+    <message><source>Evaluation</source><translation>评估</translation></message>
+    <message><source>Weights</source><translation>权重</translation></message>
+    <message><source>Model configuration</source><translation>模型配置</translation></message>
+    <message><source>Task</source><translation>任务</translation></message>
+    <message><source>Network</source><translation>网络</translation></message>
+    <message><source>Capacity</source><translation>规模</translation></message>
+    <message><source>Input size</source><translation>输入尺寸</translation></message>
+    <message><source>Classes</source><translation>类别数</translation></message>
+    <message><source>Weight precision</source><translation>权重精度</translation></message>
+    <message><source>Validation</source><translation>验证集</translation></message>
+    <message><source>%1 classes</source><translation>%1个类别</translation></message>
+    <message><source>Mean IoU</source><translation>平均交并比</translation></message>
+    <message><source>Pixel accuracy</source><translation>像素准确率</translation></message>
+    <message><source>Accuracy</source><translation>准确率</translation></message>
+    <message><source>F1 score</source><translation>F1分数</translation></message>
+    <message><source>IoU by class</source><translation>各类别IoU</translation></message>
+    <message><source>F1 by class</source><translation>各类别F1</translation></message>
+    <message><source>Precision</source><translation>精确率</translation></message>
+    <message><source>Recall</source><translation>召回率</translation></message>
+    <message><source>Runtime artifacts</source><translation>运行时权重</translation></message>
+    <message><source>Missing file</source><translation>文件缺失</translation></message>
+    <message><source>Weight variants</source><translation>权重版本</translation></message>
+    <message><source>Created %1</source><translation>创建于%1</translation></message>
+    <message><source>Semantic Segmentation</source><translation>语义分割</translation></message>
+    <message><source>Object Detection</source><translation>目标检测</translation></message>
+    <message><source>Classification</source><translation>图像分类</translation></message>
+    <message><source>Anomaly Detection</source><translation>异常检测</translation></message>
+    <message><source>No evaluation results for this weight.</source><translation>当前权重暂无评估结果。</translation></message>
+    <message><source>Confusion matrix · % by actual class</source><translation>混淆矩阵（按真实类别归一化，%）</translation></message>
+    <message><source>Actual %1 · Predicted %2 · %3</source><translation>真实%1，预测%2，计数%3</translation></message>
+    <message><source>%1 / 4 available</source><translation>%1/4可用</translation></message>
+</context>
 </TS>

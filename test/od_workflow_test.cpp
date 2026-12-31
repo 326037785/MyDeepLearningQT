@@ -1,3 +1,4 @@
+#include "model_grid_interaction.h"
 #include "app/main_window.h"
 #include "modules/model_management/application/model_actions.h"
 #include "modules/project/application/project_manager.h"
@@ -241,9 +242,7 @@ int main(int argc, char** argv) try {
     QWidget* browser = control<QWidget>(window, "inferenceProjectModelBrowser");
     QTreeWidget* rows = control<QTreeWidget>(*browser, "projectModelBrowserList");
     require(rows->topLevelItemCount() == 1, "OD model did not reach the Inference ModelList");
-    QWidget* cell = rows->itemWidget(rows->topLevelItem(0), 1);
-    require(cell != nullptr, "OD model did not expose its LibTorch branch");
-    control<QCheckBox>(*cell, "projectModelWeightDeleteCheckBox")->click();
+    model_grid::click(rows, 0, 1);
     control<QToolButton>(window, "inferenceFilterToggle")->click();
     QDoubleSpinBox* confidence = control<QDoubleSpinBox>(window, "odFilterConfidence");
     QDoubleSpinBox* nms_iou = control<QDoubleSpinBox>(window, "odFilterNmsIou");
@@ -295,7 +294,7 @@ int main(int argc, char** argv) try {
     }
     for (const Conversion& conversion : conversions) {
         control<QPushButton>(window, "workspaceStep5Button")->click();
-        cell = rows->itemWidget(rows->topLevelItem(0), 1);
+        model_grid::click(rows, 0, 0);
         QTimer::singleShot(0, [&] {
             QWidget* popup = QApplication::activePopupWidget();
             if (!popup) {
@@ -308,7 +307,7 @@ int main(int argc, char** argv) try {
             control<QPushButton>(*popup, conversion.button)->click();
             control<QPushButton>(*popup, "weightConversionConfirm")->click();
         });
-        control<QToolButton>(*cell, "projectModelConvertButton")->click();
+        control<QToolButton>(*browser, "projectModelConvertButton")->click();
         wait_for([&] {
             return jocelin::model::find_weight(*task().model_list.find(model_id), conversion.weight_id) != nullptr;
         }, dialog_error, "OD weight conversion did not finish");
@@ -317,19 +316,7 @@ int main(int argc, char** argv) try {
             jocelin::model::find_weight(*task().model_list.find(model_id), conversion.weight_id);
         require(converted_weight->format == conversion.format && converted_weight->parent_weight_id == weight_id,
             "OD conversion did not record the target format and source branch");
-        QTreeWidgetItem* model_row = rows->topLevelItem(0);
-        for (int column = 1; column < rows->columnCount(); ++column) {
-            QWidget* branch_cell = rows->itemWidget(model_row, column);
-            if (branch_cell) {
-                QCheckBox* checked = control<QCheckBox>(*branch_cell, "projectModelWeightDeleteCheckBox");
-                if (checked->isChecked()) {
-                    checked->click();
-                }
-            }
-        }
-        QWidget* converted_cell = rows->itemWidget(model_row, conversion.column);
-        require(converted_cell != nullptr, "OD converted branch is missing");
-        control<QCheckBox>(*converted_cell, "projectModelWeightDeleteCheckBox")->click();
+        model_grid::click(rows, 0, conversion.column);
         require(infer->isEnabled() && device->currentData().toString() == "cpu" &&
                 !control<QSpinBox>(window, "inferenceBatchSize")->isVisible(),
             "OD converted branch did not offer single-image CPU inference");
@@ -397,7 +384,11 @@ int main(int argc, char** argv) try {
         }
     });
     model_dialogs.start(5);
-    model_actions.export_model(task_id, QString::fromStdString(model_id));
+    studio::ModelWeightSelection selected_weights;
+    for (const auto& weight : task().model_list.find(model_id)->weights) {
+        selected_weights.emplace_back(QString::fromStdString(model_id), QString::fromStdString(weight.id));
+    }
+    model_actions.export_model(task_id, selected_weights);
     model_dialogs.stop();
     const QStringList packages = QDir(export_directory).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     require(dialog_error.isEmpty() && packages.size() == 1, "OD model package export failed");

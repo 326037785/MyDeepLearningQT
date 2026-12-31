@@ -381,9 +381,8 @@ void add_components(QTabWidget* tabs) {
     QCheckBox* empty_models = new QCheckBox("Show empty ModelList", models_section->parentWidget());
     models_section->addWidget(empty_models);
     ProjectModelBrowser* models = new ProjectModelBrowser(models_section->parentWidget());
-    models->set_model_check_selection(true);
+    models->set_management_multi_selection(true);
     models->set_management_actions_enabled(false);
-    models->set_detail_visible(false);
     jocelin::model::ModelEntry model;
     model.id = "gallery-model";
     model.name = "Surface inspection / 表面检测";

@@ -28,6 +28,8 @@
     <file alias="zoom-out.svg">icons/zoom-out.svg</file>
     <file alias="fit.svg">icons/fit.svg</file>
     <file alias="save.svg">icons/save.svg</file>
+    <file alias="pin.svg">icons/pin.svg</file>
+    <file alias="close.svg">icons/close.svg</file>
     <file alias="eye.svg">icons/eye.svg</file>
     <file alias="select.svg">icons/select.svg</file>
     <file alias="trash.svg">icons/trash.svg</file>

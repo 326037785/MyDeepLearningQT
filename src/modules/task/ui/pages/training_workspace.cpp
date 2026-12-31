@@ -51,15 +51,21 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
     sidebar->addWidget(card, 1);
     model_browser_ = new ProjectModelBrowser(models_panel);
     model_browser_->setObjectName("trainingProjectModelBrowser");
-    model_browser_->set_model_check_selection(true);
-    model_browser_->set_branch_check_selection();
     model_browser_->set_management_multi_selection(true);
-    model_browser_->set_detail_visible(false);
+    model_browser_->set_training_mode();
+    model_browser_->convert_weight_requested = [this](const QString& model_id, const QString& weight_id,
+                                                       jocelin::config::WeightType target) {
+        if (service_ && convert_weight_requested) {
+            convert_weight_requested(model_id, weight_id, target);
+        }
+    };
     model_browser_->import_requested = [this] {
         if (import_model_requested) { import_model_requested(); }
     };
-    model_browser_->export_requested = [this](const QString& id) {
-        if (export_model_requested) { export_model_requested(id); }
+    model_browser_->export_requested = [this](const ModelWeightSelection& weights) {
+        if (export_model_requested) {
+            export_model_requested(weights);
+        }
     };
     model_browser_->rename_requested = [this](const QString& id) {
         if (rename_model_requested) { rename_model_requested(id); }
@@ -89,10 +95,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
             }
         }
     };
-    model_browser_->checked_model_changed = [this](const QString& id) {
-        if (!rebuilding_ && service_) { service_->select_inference_model(id); }
-        update_model_compatibility();
-    };
+    model_browser_->selection_updated = [this] { update_model_compatibility(); };
     models_layout->addWidget(model_browser_, 3);
     source_status_ = helper_label({}, models_panel);
     source_status_->setObjectName("trainingModelCompatibility");
@@ -167,6 +170,7 @@ TrainingWorkspace::TrainingWorkspace(QWidget* parent) : QWidget(parent) {
 
 void TrainingWorkspace::set_service(TaskWorkspaceService* service) {
     service_ = service;
+    model_browser_->set_detail_service(service);
     if (service_) {
         refresh();
     } else {
@@ -215,15 +219,24 @@ void TrainingWorkspace::update_model_compatibility() {
     const bool paused = !training_busy_ && active && active->training_status == jocelin::model::ModelTrainingStatus::Paused;
     const bool can_start = !paused;
 
-    if (service_) {
-        for (const auto& model : models_) {
-            const jocelin::model::ModelWeight* weight = paused ? nullptr : service_->training_source_weight(model);
-            const QString weight_id = weight ? QString::fromStdString(weight->id) : QString{};
-            model_browser_->set_model_check_eligible(QString::fromStdString(model.id), weight_id);
+    const auto* selected = model_browser_->current_model();
+    const ModelWeightSelection weights = model_browser_->selected_weights();
+    if (!paused && selected && service_) {
+        const auto* source = service_->training_source_weight(*selected);
+        if (weights.empty() || !source || QString::fromStdString(source->id) != weights.front().second) {
+            const QString hint = weights.empty() ? tr("当前模型无 LibTorch 权重")
+                : tr("训练仅支持可用的 LibTorch 权重");
+            source_status_->setText(hint);
+            source_status_->setToolTip(hint);
+            source_status_->show();
+            source_status_->setProperty("inlineWarning", true);
+            model_compatibility_severity_ = "incompatible";
+            settings_->start()->setEnabled(can_start);
+            return;
         }
     }
 
-    if (model_browser_->multiple_weights_checked()) {
+    if (model_browser_->multiple_selected()) {
         source_status_->show();
         model_compatibility_severity_.clear();
         const QString hint = tr("请选择想要继承/迁移的权重");
@@ -233,7 +246,7 @@ void TrainingWorkspace::update_model_compatibility() {
         settings_->start()->setEnabled(can_start);
         return;
     }
-    const jocelin::model::ModelEntry* source = model_browser_->checked_model();
+    const jocelin::model::ModelEntry* source = model_browser_->current_model();
     if (paused || !source) {
         model_compatibility_severity_.clear();
         source_status_->setText(paused ? tr("Training paused · Resume to continue") : QString{});
@@ -299,7 +312,7 @@ void TrainingWorkspace::request_start() {
     if (!service_ || !start_requested || !settings_->start()->isEnabled()) {
         return;
     }
-    if (model_browser_->multiple_weights_checked()) {
+    if (model_browser_->multiple_selected()) {
         QMessageBox::warning(this, tr("Start training"), tr("请选择想要继承/迁移的权重"));
         return;
     }
@@ -311,7 +324,7 @@ void TrainingWorkspace::request_start() {
         QMessageBox::warning(this, tr("Target size"), tr("请输入足够大的目标尺寸"));
         return;
     }
-    const jocelin::model::ModelEntry* source = model_browser_->checked_model();
+    const jocelin::model::ModelEntry* source = model_browser_->current_model();
     if (source && model_compatibility_severity_ == "incompatible") {
         QMessageBox::warning(this, tr("Model is incompatible"), source_status_->text());
         return;
@@ -349,13 +362,15 @@ void TrainingWorkspace::begin(int epochs) {
     const jocelin::model::ModelEntry* model = controlled_model();
     if (model) {
         set_models(service_->models());
-        model_browser_->set_current_model_id(QString::fromStdString(model->id));
+        model_browser_->clear_selection();
+        update_model_compatibility();
     }
     monitor_->begin(model, epochs);
 }
 
 void TrainingWorkspace::update_progress(const TrainingProgress& value) {
     monitor_->update_progress(value);
+    model_browser_->refresh_training_metric();
 }
 
 void TrainingWorkspace::show_execution_state(const QString& state) {

@@ -1,3 +1,4 @@
+#include "model_grid_interaction.h"
 #include "common/diagnostics/exception.h"
 #include "modules/diagnostics/activity_log.h"
 #include "modules/execution/application/execution_module.h"
@@ -22,6 +23,7 @@
 #include <QCheckBox>
 #include <QContextMenuEvent>
 #include <QDialog>
+#include <QTabBar>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -343,68 +345,42 @@ int main(int argc, char** argv) try {
         training.show();
         QApplication::processEvents();
         QTreeWidget* list = training.findChild<QTreeWidget*>("projectModelBrowserList");
-        QTreeWidgetItem* item = list->topLevelItem(0);
-        QStyleOptionViewItem option;
-        option.initFrom(list);
-        option.rect = list->visualItemRect(item);
-        option.features = QStyleOptionViewItem::HasCheckIndicator;
-        const QPoint position = list->style()->subElementRect(
-            QStyle::SE_ItemViewItemCheckIndicator, &option, list).center();
-        QMouseEvent press(QEvent::MouseButtonPress, position, Qt::LeftButton,
-                          Qt::LeftButton, Qt::NoModifier);
-        QMouseEvent release(QEvent::MouseButtonRelease, position, Qt::LeftButton,
-                            Qt::NoButton, Qt::NoModifier);
-        QApplication::sendEvent(list->viewport(), &press);
-        QApplication::sendEvent(list->viewport(), &release);
-        require(item->checkState(0) == Qt::Checked,
-                "completed model checkbox did not accept a mouse click");
+        model_grid::click(list, 0, 0);
         studio::TrainingLaunchRequest launch;
         training.start_requested = [&](const studio::TrainingLaunchRequest& request) { launch = request; };
         training.request_start();
         require(launch.mode == "inherit" && launch.model_id == QString::fromStdString(source.id),
                 "checked compatible model did not launch inheritance");
-        item->setCheckState(0, Qt::Unchecked);
-        QWidget* training_cell = list->itemWidget(item, 1);
-        QCheckBox* weight_check = training_cell
-            ? training_cell->findChild<QCheckBox*>("projectModelWeightDeleteCheckBox") : nullptr;
-        require(weight_check, "training weight checkbox missing");
-        weight_check->click();
+        model_grid::click(list, 0, 1);
         launch = {};
         training.request_start();
         require(launch.mode == "inherit" && launch.model_id == QString::fromStdString(source.id),
                 "checking only the LibTorch training weight did not launch inheritance");
-        weight_check->click();
+        model_grid::key(list, Qt::Key_Escape);
         training.request_start();
-        require(launch.mode.isEmpty() && launch.model_id.isEmpty(),
-                "unchecking the training weight retained the source");
-        QCheckBox* select_all = training.findChild<QCheckBox*>("projectModelSelectAllCheckBox");
-        require(select_all, "training model select all missing");
-        select_all->click();
-        require(item->checkState(0) == Qt::Unchecked, "bulk deletion selected a training source");
-        select_all->click();
+        require(launch.mode.isEmpty() && launch.model_id.isEmpty(), "Clearing selection retained the source");
         jocelin::model::ModelWeight inference = source.weights.front();
         inference.id = "inference_only";
         inference.role = jocelin::model::WeightRole::Inference;
         source.weights.push_back(inference);
         training.set_models({source});
-        item = list->topLevelItem(0);
-        training_cell = list->itemWidget(item, 1);
-        QComboBox* branch = training_cell ? training_cell->findChild<QComboBox*>("projectModelWeightBranch") : nullptr;
-        require(branch && branch->count() == 2, "training weight branches missing");
-        for (int index : {0, 1}) {
-            branch->setCurrentIndex(index);
-            QMetaObject::invokeMethod(branch, "activated", Qt::DirectConnection, Q_ARG(int, index));
-            training.request_start();
-            require((index == 0 ? launch.mode == "inherit" : launch.mode.isEmpty()), "wrong source after switching LibTorch branch");
-        }
+        model_grid::click(list, 0, 1);
+        training.request_start();
+        require(launch.mode == "inherit", "LibTorch cell lost its training source");
+        model_grid::click(list, 0, 1, Qt::NoModifier, "inference_only");
+        QTimer::singleShot(0, [] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                box->accept();
+            }
+        });
+        launch = {};
+        training.request_start();
+        require(launch.mode.isEmpty(), "Inference-only branch started training");
         source.weights.pop_back();
         source.creation_mode = jocelin::model::ModelCreationMode::Import;
         source.training_status = jocelin::model::ModelTrainingStatus::Imported;
         training.set_models({source});
-        training_cell = list->itemWidget(list->topLevelItem(0), 1);
-        weight_check = training_cell ? training_cell->findChild<QCheckBox*>("projectModelWeightDeleteCheckBox") : nullptr;
-        require(weight_check, "imported training weight checkbox missing");
-        weight_check->click();
+        model_grid::click(list, 0, 1);
         training.request_start();
         require(launch.mode == "transfer" && launch.model_id == QString::fromStdString(source.id),
                 "imported model entered project-local inheritance");
@@ -417,12 +393,7 @@ int main(int argc, char** argv) try {
                 "checked model with a different class schema did not launch transfer");
         source.training_status = jocelin::model::ModelTrainingStatus::Stopped;
         training.set_models({source});
-        list->topLevelItem(0)->setCheckState(0, Qt::Unchecked);
-        QApplication::sendEvent(list->viewport(), &press);
-        QApplication::sendEvent(list->viewport(), &release);
-        require(list->topLevelItem(0)->checkState(0) == Qt::Checked,
-                "stopped model checkbox did not accept a mouse click");
-        launch = {};
+        model_grid::click(list, 0, 0);
         training.request_start();
         require(launch.mode == "transfer" && launch.model_id == QString::fromStdString(source.id),
                 "stopped model with weights could not be selected for transfer");
@@ -448,12 +419,12 @@ int main(int argc, char** argv) try {
         training.set_models({source, without_history});
         QWidget* chart = training.findChild<QWidget*>("embeddedLossChart");
         require(chart && list->topLevelItemCount() == 2, "training history chart or model rows are missing");
-        list->setCurrentItem(list->topLevelItem(1));
+        model_grid::click(list, 1, 0);
         const QImage empty_chart = chart->grab().toImage();
-        list->setCurrentItem(list->topLevelItem(0));
+        model_grid::click(list, 0, 0);
         require(!empty_chart.isNull() && chart->grab().toImage() != empty_chart,
                 "selecting a saved model did not render training history");
-        list->setCurrentItem(list->topLevelItem(1));
+        model_grid::click(list, 1, 0);
         require(chart->grab().toImage() == empty_chart, "model selection retained a different model's history");
 
     }
@@ -467,142 +438,91 @@ int main(int argc, char** argv) try {
         multiple.weights.push_back(alternate);
         studio::ProjectModel empty = added;
         empty.id = "empty_model";
+        empty.name = "Empty model";
         empty.weights.clear();
+        browser.set_management_multi_selection(true);
         browser.set_models({multiple, empty});
+        browser.set_current_model_id(QString::fromStdString(multiple.id));
         browser.resize(800, 400);
         browser.show();
         QApplication::processEvents();
         QTreeWidget* list = browser.findChild<QTreeWidget*>("projectModelBrowserList");
         QToolButton* detail_button = browser.findChild<QToolButton*>("projectModelDetailsButton");
-        QScrollArea* detail_scroll = browser.findChild<QScrollArea*>("projectModelDetailScroll");
-        require(list && detail_button && detail_scroll && detail_scroll->isHidden(),
+        require(list && detail_button && !browser.findChild<QDialog*>("projectModelDetailCard"),
                 "model details did not start collapsed");
-        browser.resize(420, 210);
+        const QSize grid_size = list->size();
         detail_button->click();
         QApplication::processEvents();
-        QScrollBar* detail_bar = detail_scroll->verticalScrollBar();
-        require(detail_button->isChecked() && detail_scroll->isVisible() && detail_bar->maximum() > 0,
-                "model details did not open with vertical scrolling in a short pane");
-        const QList<QLabel*> detail_fields = detail_scroll->widget()->findChildren<QLabel*>();
-        require(!detail_fields.isEmpty(), "model details did not contain fields");
-        for (QLabel* field : detail_fields) {
-            const int required_height = field->hasHeightForWidth()
-                ? field->heightForWidth(field->width()) : field->minimumSizeHint().height();
-            require(field->height() >= required_height, "model details clipped a field");
-        }
-        detail_bar->setValue(detail_bar->maximum());
-        QLabel* last_field = detail_fields.back();
-        const QPoint last_field_bottom = last_field->mapTo(detail_scroll->viewport(), last_field->rect().bottomLeft());
-        require(detail_scroll->viewport()->rect().contains(last_field_bottom),
-                "the last model detail could not be reached by scrolling");
+        auto* popup = browser.findChild<QDialog*>("projectModelDetailCard");
+        require(popup && popup->isVisible() && popup->isWindow() && list->size() == grid_size,
+                "model details did not open independently of the grid");
+        auto* tabs = popup->findChild<QTabBar*>("modelDetailTabs");
+        require(tabs && tabs->count() == 3, "model detail pages are missing");
+        require(!popup->isModal() && popup->windowType() == Qt::Tool, "model details blocked the workspace");
+        popup->move(90, 90);
+        popup->resize(520, 440);
+        QApplication::processEvents();
+        const QRect floating = popup->geometry();
+        tabs->setCurrentIndex(2);
+        auto* pin = popup->findChild<QToolButton*>("modelDetailPin");
+        require(pin, "missing pin button");
+        pin->click();
+        QApplication::processEvents();
+        require(popup->windowFlags().testFlag(Qt::WindowStaysOnTopHint) && popup->geometry() == floating,
+                "pinning did not keep the window on top in place");
+        model_grid::click(list, 1, 0);
         detail_button->click();
-        require(!detail_button->isChecked() && detail_scroll->isHidden(), "eye button did not close model details");
-        list->itemDoubleClicked(list->topLevelItem(0), 0);
-        require(detail_button->isChecked() && detail_scroll->isVisible(), "double-click did not open model details");
-        list->itemDoubleClicked(list->topLevelItem(0), 0);
-        require(!detail_button->isChecked() && detail_scroll->isHidden(), "double-click did not close model details");
+        browser.activateWindow();
+        QApplication::processEvents();
+        const auto panels = browser.findChildren<QDialog*>("projectModelDetailCard");
+        require(panels.size() == 2 && popup->isVisible() && popup->geometry() == floating,
+                "opening another model replaced or moved the first window");
+        auto* other = panels.front() == popup ? panels.back() : panels.front();
+        require(other->isVisible() && !other->windowFlags().testFlag(Qt::WindowStaysOnTopHint),
+                "second window inherited the first pin");
+        browser.clear_selection();
+        browser.set_models({multiple, empty});
+        require(popup->isVisible() && other->isVisible() && popup->geometry() == floating &&
+                popup->findChild<QTabBar*>("modelDetailTabs")->currentIndex() == 2 &&
+                popup->findChild<QToolButton*>("modelDetailPin")->isChecked(),
+                "refresh reset the pinned model details");
+        other->findChild<QToolButton*>("modelDetailClose")->click();
+        require(!other->isVisible() && popup->isVisible(), "close affected the wrong window");
+        popup->findChild<QToolButton*>("modelDetailPin")->click();
+        require(!popup->windowFlags().testFlag(Qt::WindowStaysOnTopHint), "window did not unpin");
+        popup->close();
+        browser.set_current_model_id(QString::fromStdString(multiple.id));
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QMouseEvent double_click(QEvent::MouseButtonDblClick, list->visualRect(list->model()->index(0, 0)).center(),
+                                 Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(list->viewport(), &double_click);
+        popup = browser.findChild<QDialog*>("projectModelDetailCard");
+        require(popup && popup->isVisible(), "double-click did not open model details");
+        popup->reject();
+        require(!popup->isVisible(), "dismissal did not close model details");
         browser.resize(800, 400);
         QApplication::processEvents();
-        QAction* remove_row = browser.findChild<QAction*>("projectModelDeleteRowAction");
-        QAction* menu_action = remove_row;
-        QStringList removed_rows;
-        browser.delete_models_requested = [&](const QStringList& ids) { removed_rows = ids; };
-        bool menu_opened = false;
-        QTimer close_menu;
-        QObject::connect(&close_menu, &QTimer::timeout, [&] {
-            QMenu* popup = qobject_cast<QMenu*>(QApplication::activePopupWidget());
-            if (popup) {
-                menu_opened = true;
-                menu_action->trigger();
-                popup->close();
-            }
-        });
-        for (int row = 0; row < 2; ++row) {
-            menu_opened = false;
-            const QPoint row_position(40, list->visualItemRect(list->topLevelItem(row)).center().y());
-            QContextMenuEvent context(QContextMenuEvent::Mouse, row_position,
-                                     list->viewport()->mapToGlobal(row_position));
-            close_menu.start(5);
-            QApplication::sendEvent(list->viewport(), &context);
-            close_menu.stop();
-            require(menu_opened && removed_rows == QStringList{row == 0
-                        ? QString::fromStdString(multiple.id) : QStringLiteral("empty_model")},
-                    "right click did not offer deletion of the clicked model row");
-        }
-        QWidget* cell = list->itemWidget(list->topLevelItem(0), 1);
-        QComboBox* branch = cell->findChild<QComboBox*>("projectModelWeightBranch");
-        branch->setCurrentIndex(1);
-        QMetaObject::invokeMethod(branch, "activated", Qt::DirectConnection, Q_ARG(int, 1));
-        menu_action = browser.findChild<QAction*>("projectModelDeleteCellAction");
-        QStringList removed_weight;
-        browser.delete_model_weight_requested = [&](const QString& model_id, const QString& weight_id) {
-            removed_weight = QStringList{model_id, weight_id};
-        };
-        for (QWidget* content : {cell, static_cast<QWidget*>(branch)}) {
-            menu_opened = false;
-            const QPoint position = content->rect().center();
-            QContextMenuEvent context(QContextMenuEvent::Mouse, position, content->mapToGlobal(position));
-            close_menu.start(5);
-            QApplication::sendEvent(content, &context);
-            close_menu.stop();
-            require(menu_opened && removed_weight == QStringList{QString::fromStdString(multiple.id), "alternate"},
-                    "right click did not target the displayed weight branch");
-        }
-        QCheckBox* select_all = browser.findChild<QCheckBox*>("projectModelSelectAllCheckBox");
         QAction* remove = browser.findChild<QAction*>("projectModelDeleteAction");
-        int branch_deletions = 0;
-        int model_clears = 0;
-        browser.delete_model_weights_requested = [&](const studio::ModelWeightSelection& weights) {
-            branch_deletions = static_cast<int>(weights.size());
-        };
-        browser.clear_models_requested = [&] { ++model_clears; };
-        for (QCheckBox* target : browser.findChildren<QCheckBox*>("projectModelWeightDeleteCheckBox")) {
-            target->setChecked(true);
-        }
-        remove->trigger();
-        require(branch_deletions == 1 && model_clears == 0,
-                "checking branches escalated into model deletion");
-        browser.set_models({multiple, empty});
-        select_all->click();
-        remove->trigger();
-        require(model_clears == 1 && branch_deletions == 1,
-                "Select all did not clear complete models");
-        browser.set_models({empty});
-        require(select_all->isEnabled(), "empty model rows cannot be selected for deletion");
-        select_all->click();
-        remove->trigger();
-        require(model_clears == 2, "Select all retained empty model rows");
-        browser.set_models({});
-        require(!remove->isEnabled() && !select_all->isEnabled(),
-                "model deletion selection survived an empty list");
-
-        browser.set_branch_check_selection();
-        browser.set_models({multiple, empty});
+        QStringList removed_rows;
         studio::ModelWeightSelection removed_branches;
+        browser.delete_models_requested = [&](const QStringList& ids) { removed_rows = ids; };
         browser.delete_model_weights_requested = [&](const studio::ModelWeightSelection& weights) {
             removed_branches = weights;
         };
-        QTreeWidgetItem* model_row = list->topLevelItem(0);
-        cell = list->itemWidget(model_row, 1);
-        branch = cell->findChild<QComboBox*>("projectModelWeightBranch");
-        QCheckBox* target = cell->findChild<QCheckBox*>("projectModelWeightDeleteCheckBox");
-        require(branch && target, "Inference branch controls are missing");
-        const QString selected_branch = branch->currentData().toString();
-        const QString selected_model = QString::fromStdString(multiple.id);
-        target->click();
-        const int other_index = 1 - branch->currentIndex();
-        branch->setCurrentIndex(other_index);
-        QMetaObject::invokeMethod(branch, "activated", Qt::DirectConnection, Q_ARG(int, other_index));
+        const QString id = QString::fromStdString(multiple.id);
+        model_grid::click(list, 0, 1, Qt::NoModifier, "alternate");
         remove->trigger();
-        require(!target->isChecked() && removed_branches == studio::ModelWeightSelection{{selected_model, selected_branch}},
-                "Deletion used the displayed branch instead of the checked branch");
-        model_row->setCheckState(0, Qt::Checked);
+        require(removed_branches == studio::ModelWeightSelection{{id, "alternate"}} && removed_rows.empty(),
+                "Cell deletion targeted another weight");
+        model_grid::click(list, 0, 0);
         remove->trigger();
-        require(removed_branches.size() == 2 && model_clears == 2,
-                "Checking an Inference row did not target only its branches");
-        select_all->click();
+        require(removed_rows == QStringList{id}, "Model key did not delete its row");
+        model_grid::key(list, Qt::Key_A, Qt::ControlModifier);
         remove->trigger();
-        require(model_clears == 3, "Inference Select all did not target the complete model list");
+        require(removed_rows.size() == 2 && removed_rows.contains(id) && removed_rows.contains("empty_model"),
+                "Select all did not include complete models and empty rows");
+        browser.set_models({});
+        require(!remove->isEnabled(), "Deletion remained enabled for an empty grid");
     }
     const auto export_directory = temporary.filePath("Export");
     require(QDir().mkpath(export_directory), "cannot create export destination");
@@ -614,7 +534,11 @@ int main(int argc, char** argv) try {
         }
     });
     export_dialog.start(20);
-    workspace.export_model_requested(node, QString::fromStdString(added.id));
+    studio::ModelWeightSelection export_weights;
+    for (const auto& weight : added.weights) {
+        export_weights.emplace_back(QString::fromStdString(added.id), QString::fromStdString(weight.id));
+    }
+    workspace.export_model_requested(node, export_weights);
     export_dialog.stop();
     const auto exports = QDir(export_directory).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     require(exports.size() == 1, "model export did not create a bundle");
@@ -873,9 +797,9 @@ int main(int argc, char** argv) try {
     models.models_changed = [&] { ++changes; workspace.refresh_models(); };
     workspace.edit_node(&project.active_workflow().document.graph, node, {});
     QWidget* browser = workspace.findChild<QWidget*>("inferenceProjectModelBrowser");
-    QCheckBox* select_all = browser ? browser->findChild<QCheckBox*>("projectModelSelectAllCheckBox") : nullptr;
+    QTreeWidget* grid = browser ? browser->findChild<QTreeWidget*>("projectModelBrowserList") : nullptr;
     QAction* remove = browser ? browser->findChild<QAction*>("projectModelDeleteAction") : nullptr;
-    require(select_all && remove && select_all->isEnabled(), "Select all is unavailable in the Task workspace");
+    require(grid && remove, "Model grid is unavailable in the Task workspace");
     QTimer deletion_dialogs;
     QObject::connect(&deletion_dialogs, &QTimer::timeout, [&] {
         QMessageBox* message = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
@@ -883,7 +807,7 @@ int main(int argc, char** argv) try {
             message->button(QMessageBox::Yes)->click();
         }
     });
-    select_all->click();
+    model_grid::key(grid, Qt::Key_A, Qt::ControlModifier);
     deletion_dialogs.start(5);
     remove->trigger();
     deletion_dialogs.stop();
@@ -892,10 +816,7 @@ int main(int argc, char** argv) try {
     for (QTreeWidget* list : workspace.findChildren<QTreeWidget*>("projectModelBrowserList")) {
         require(list->topLevelItemCount() == 0, "a workspace retained deleted model rows");
     }
-    QWidget* detail = browser->findChild<QWidget*>("projectModelDetailCard");
-    for (QLabel* label : detail->findChildren<QLabel*>()) {
-        require(label->toolTip().isEmpty(), "deleted model asset path remained in details");
-    }
+    require(!browser->findChild<QDialog*>("projectModelDetailCard"), "Deleted model details remained open");
     for (const QString& directory : removed_directories) {
         require(!QDir(directory).exists(), "deleted model assets remain");
     }

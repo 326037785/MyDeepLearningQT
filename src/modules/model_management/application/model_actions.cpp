@@ -179,7 +179,7 @@ ModelActions::ModelActions(ProjectManager& project, QWidget* parent)
 
 void ModelActions::mount(NodeWorkspace& workspace) {
     workspace.import_model_requested = [this](int id) { import_model(id); };
-    workspace.export_model_requested = [this](int id, const QString& model) { export_model(id, model); };
+    workspace.export_model_requested = [this](int id, const ModelWeightSelection& weights) { export_model(id, weights); };
     workspace.rename_model_requested = [this](int id, const QString& model) { rename_model(id, model); };
     workspace.delete_models_requested = [this](int id, const QStringList& models) { delete_models(id, models); };
     workspace.delete_model_weights_requested = [this](int id, const ModelWeightSelection& weights) {
@@ -581,83 +581,101 @@ void ModelActions::import_model(int node_id) {
     }
 }
 
-void ModelActions::export_model(int node_id, const QString& model_id) {
+void ModelActions::export_model(int node_id, const ModelWeightSelection& selection) {
     TaskWorkspaceService service(project_.active_workflow().document.graph, node_id);
-    const auto* model = service.find_model(model_id);
-    if (!model) return;
+    QMap<QString, QSet<QString>> groups;
+    for (const auto& [model_id, weight_id] : selection) {
+        groups[model_id].insert(weight_id);
+    }
+    if (groups.isEmpty()) {
+        return;
+    }
     const QString parent = QFileDialog::getExistingDirectory(
         dialog_parent_, tr("Export Task model"), project_.root_directory());
     if (parent.isEmpty()) return;
-    try {
-        const QString stamp = QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmss");
-        const QString destination = QDir(parent).filePath(
-            QString::fromStdString(model->id) + "-" + stamp);
-        QTemporaryDir staging(QDir(parent).filePath(".model-export-XXXXXX"));
-        if (!staging.isValid()) {
-            throw std::runtime_error("cannot create model export directory");
+    QStringList failures;
+    for (auto group = groups.cbegin(); group != groups.cend(); ++group) {
+        const auto* model = service.find_model(group.key());
+        if (!model) {
+            failures.append(group.key());
+            continue;
         }
-        QJsonArray classes;
-        for (const auto& value : model->classes)
-            classes.append(QJsonObject{
-                {"id", QString::fromStdString(value.id)},
-                {"name", QString::fromStdString(value.name)}});
-        QJsonArray weights;
-        for (const auto& weight : model->weights) {
-            const QFileInfo source(QString::fromStdString(weight.path));
-            const QString id = QString::fromStdString(weight.id);
-            if (ProjectStorage::validated_relative_path(id, "model weight id") != id || QFileInfo(id).fileName() != id) {
-                throw std::runtime_error("model weight id must be a file name");
+        try {
+            const QString stamp = QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmss");
+            const QString destination = QDir(parent).filePath(
+                QString::fromStdString(model->id) + "-" + stamp);
+            QTemporaryDir staging(QDir(parent).filePath(".model-export-XXXXXX"));
+            if (!staging.isValid()) {
+                throw std::runtime_error("cannot create model export directory");
             }
-            const QString filename = id +
-                (source.suffix().isEmpty() ? QString{} : "." + source.suffix());
-            copy_weight_files(weight.format, source.absoluteFilePath(), QDir(staging.path()).filePath(filename));
-            QJsonArray supported_devices;
-            const auto device_types = weight.supported_device_types.empty()
-                ? jocelin::model::default_supported_devices(weight.format)
-                : weight.supported_device_types;
-            for (const auto type : device_types)
-                supported_devices.append(QString::fromStdString(jocelin::config::to_string(type)));
-            QJsonObject weight_object{
-                {"id", QString::fromStdString(weight.id)},
-                {"format", QString::fromStdString(jocelin::config::to_string(weight.format))},
-                {"precision", QString::fromStdString(jocelin::model::to_string(weight.precision))},
-                {"role", QString::fromStdString(jocelin::model::to_string(weight.role))},
-                {"file", filename},
-                {"parent_weight_id", QString::fromStdString(weight.parent_weight_id)},
-                {"created_at", QString::fromStdString(weight.created_at)},
-                {"supported_devices", supported_devices},
-                {"runtime_name", QString::fromStdString(weight.runtime_name)},
-                {"runtime_version", QString::fromStdString(weight.runtime_version)},
-                {"artifact_version", QString::fromStdString(weight.artifact_version)},
-                {"onnx_opset", weight.onnx_opset},
-                {"input_signature", QString::fromStdString(weight.input_signature)},
-                {"output_signature", QString::fromStdString(weight.output_signature)},
-                {"target_architecture", QString::fromStdString(weight.target_architecture)}};
-            weight_object.insert("normalization", ModelListStorage::normalization_to_json(weight.normalization, weight.format));
-            weight_object.insert("associated_files", ModelWeightAssets::associated_files(weight.format, filename));
-            weights.append(weight_object);
+            QJsonArray classes;
+            for (const auto& value : model->classes)
+                classes.append(QJsonObject{
+                    {"id", QString::fromStdString(value.id)},
+                    {"name", QString::fromStdString(value.name)}});
+            QJsonArray weights;
+            for (const auto& weight : model->weights) {
+                if (!group.value().contains(QString::fromStdString(weight.id))) {
+                    continue;
+                }
+                const QFileInfo source(QString::fromStdString(weight.path));
+                const QString id = QString::fromStdString(weight.id);
+                if (ProjectStorage::validated_relative_path(id, "model weight id") != id || QFileInfo(id).fileName() != id) {
+                    throw std::runtime_error("model weight id must be a file name");
+                }
+                const QString filename = id +
+                    (source.suffix().isEmpty() ? QString{} : "." + source.suffix());
+                copy_weight_files(weight.format, source.absoluteFilePath(), QDir(staging.path()).filePath(filename));
+                QJsonArray supported_devices;
+                const auto device_types = weight.supported_device_types.empty()
+                    ? jocelin::model::default_supported_devices(weight.format)
+                    : weight.supported_device_types;
+                for (const auto type : device_types)
+                    supported_devices.append(QString::fromStdString(jocelin::config::to_string(type)));
+                QJsonObject weight_object{
+                    {"id", QString::fromStdString(weight.id)},
+                    {"format", QString::fromStdString(jocelin::config::to_string(weight.format))},
+                    {"precision", QString::fromStdString(jocelin::model::to_string(weight.precision))},
+                    {"role", QString::fromStdString(jocelin::model::to_string(weight.role))},
+                    {"file", filename},
+                    {"parent_weight_id", QString::fromStdString(weight.parent_weight_id)},
+                    {"created_at", QString::fromStdString(weight.created_at)},
+                    {"supported_devices", supported_devices},
+                    {"runtime_name", QString::fromStdString(weight.runtime_name)},
+                    {"runtime_version", QString::fromStdString(weight.runtime_version)},
+                    {"artifact_version", QString::fromStdString(weight.artifact_version)},
+                    {"onnx_opset", weight.onnx_opset},
+                    {"input_signature", QString::fromStdString(weight.input_signature)},
+                    {"output_signature", QString::fromStdString(weight.output_signature)},
+                    {"target_architecture", QString::fromStdString(weight.target_architecture)}};
+                weight_object.insert("normalization", ModelListStorage::normalization_to_json(weight.normalization, weight.format));
+                weight_object.insert("associated_files", ModelWeightAssets::associated_files(weight.format, filename));
+                weights.append(weight_object);
+            }
+            write_json_file(QDir(staging.path()).filePath("model.json"), QJsonObject{
+                {"format", "deep_learning_project_model"},
+                {"name", QString::fromStdString(model->name)},
+                {"created_at", QString::fromStdString(model->created_at)},
+                {"task", QString::fromStdString(jocelin::config::to_string(model->task))},
+                {"model_index", model->model_index},
+                {"model_scale", QString::fromStdString(jocelin::config::to_string(model->model_scale))},
+                {"image_width", model->image_width},
+                {"image_height", model->image_height},
+                {"classes", classes},
+                {"software_trained", model->creation_mode != jocelin::model::ModelCreationMode::Import ||
+                    model->imported_from_software_training},
+                {"metric_name", QString::fromStdString(model->metric_name)},
+                {"metric", model->metric},
+                {"weights", weights}});
+            ProjectStorage::commit_staging(staging.path(), destination);
+            status(
+                tr("%1 exported to %2").arg(QString::fromStdString(model->name), destination), 5000);
+        } catch (const std::exception& error) {
+            failures.append(group.key() + " · " + QString::fromUtf8(error.what()));
         }
-        write_json_file(QDir(staging.path()).filePath("model.json"), QJsonObject{
-            {"format", "deep_learning_project_model"},
-            {"name", QString::fromStdString(model->name)},
-            {"created_at", QString::fromStdString(model->created_at)},
-            {"task", QString::fromStdString(jocelin::config::to_string(model->task))},
-            {"model_index", model->model_index},
-            {"model_scale", QString::fromStdString(jocelin::config::to_string(model->model_scale))},
-            {"image_width", model->image_width},
-            {"image_height", model->image_height},
-            {"classes", classes},
-            {"software_trained", model->creation_mode != jocelin::model::ModelCreationMode::Import ||
-                model->imported_from_software_training},
-            {"metric_name", QString::fromStdString(model->metric_name)},
-            {"metric", model->metric},
-            {"weights", weights}});
-        ProjectStorage::commit_staging(staging.path(), destination);
-        status(
-            tr("%1 exported to %2").arg(QString::fromStdString(model->name), destination), 5000);
-    } catch (const std::exception& error) {
-        QMessageBox::warning(
-            dialog_parent_, tr("Cannot export model"), QString::fromUtf8(error.what()));
+    }
+    if (!failures.empty()) {
+        QMessageBox::warning(dialog_parent_, tr("Cannot export model"), failures.join("\n"));
     }
 }
 

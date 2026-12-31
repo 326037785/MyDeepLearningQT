@@ -177,8 +177,10 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
     training_->import_model_requested = [this] {
         if (import_model_requested) import_model_requested(node_id_);
     };
-    training_->export_model_requested = [this](const QString& model_id) {
-        if (export_model_requested) export_model_requested(node_id_, model_id);
+    training_->export_model_requested = [this](const ModelWeightSelection& weights) {
+        if (export_model_requested) {
+            export_model_requested(node_id_, weights);
+        }
     };
     training_->rename_model_requested = [this](const QString& model_id) {
         if (rename_model_requested) { rename_model_requested(node_id_, model_id); }
@@ -202,8 +204,10 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
     inference_->import_model_requested = [this] {
         if (import_model_requested) import_model_requested(node_id_);
     };
-    inference_->export_model_requested = [this](const QString& model_id) {
-        if (export_model_requested) export_model_requested(node_id_, model_id);
+    inference_->export_model_requested = [this](const ModelWeightSelection& weights) {
+        if (export_model_requested) {
+            export_model_requested(node_id_, weights);
+        }
     };
     inference_->rename_model_requested = [this](const QString& model_id) {
         if (rename_model_requested) { rename_model_requested(node_id_, model_id); }
@@ -230,12 +234,14 @@ TaskWorkspace::TaskWorkspace(QWidget* parent) : QWidget(parent) {
             infer_requested(node_id_, request);
         }
     };
-    inference_->convert_weight_requested = [this](const QString& model_id, const QString& weight_id,
+    const auto request_conversion = [this](const QString& model_id, const QString& weight_id,
                                                     jocelin::config::WeightType target) {
         if (convert_weight_requested) {
             convert_weight_requested(node_id_, model_id, weight_id, target);
         }
     };
+    training_->convert_weight_requested = request_conversion;
+    inference_->convert_weight_requested = request_conversion;
     UiMetrics::apply_semantic_metrics(this);
     activate_step(Step::Data);
 }

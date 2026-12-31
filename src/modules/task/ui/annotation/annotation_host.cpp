@@ -196,7 +196,7 @@ void AnnotationHost::build_models_tab() {
     models_ = new ProjectModelBrowser(tab);
     models_->setObjectName("annotationProjectModelBrowser");
     models_->set_management_actions_enabled(false);
-    models_->set_detail_visible(false);
+    models_->set_detail_service(service_);
     models_->selection_changed = [this](const QString& model_id) {
         if (service_) {
             service_->select_inference_model(model_id);
@@ -212,7 +212,6 @@ void AnnotationHost::build_models_tab() {
             service_->select_inference_result(model_id, weight_id);
         }
     };
-    models_->set_weight_selection_mode(true);
     models_layout->addWidget(models_, 1);
     weight_branch_ = new QComboBox(tab);
     weight_branch_->setObjectName("annotationWeightBranch");

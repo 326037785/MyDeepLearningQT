@@ -13,7 +13,7 @@ public:
     ModelActions(ProjectManager& project, QWidget* parent);
     void mount(NodeWorkspace& workspace);
     void import_model(int node_id);
-    void export_model(int node_id, const QString& model_id);
+    void export_model(int node_id, const ModelWeightSelection& weights);
     void rename_model(int node_id, const QString& model_id);
     void delete_models(int node_id, const QStringList& model_ids, const QString& weight_id = {},
                        const ModelWeightSelection& weights = {});

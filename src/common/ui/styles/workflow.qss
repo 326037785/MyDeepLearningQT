@@ -25,18 +25,8 @@ QWidget#recentProjectCell { background: #F8FAFD; }
 QLabel#recentProjectsEmpty, QFrame[emptyState=true] { background: #F8FAFB; border: 1px dashed #C8D6DA; border-radius: 8px; padding: 16px; }
 QPushButton[nodeLibraryItem=true] { background: transparent; border: 0; padding: 6px 12px; font-size: 12px; font-weight: 500; }
 QPushButton[nodeLibraryItem=true]:hover { background: #DDF5EE; }
-QTreeWidget#projectModelBrowserList { font-size: 12px; border: none; outline: none; background: white; }
-QTreeWidget#projectModelBrowserList::item { border-bottom: 1px solid #EDF1F3; }
-QTreeWidget#projectModelBrowserList::item:hover:!selected { background: #F3F8F8; }
-QWidget#modelWeightCell, QWidget#modelWeightCell QCheckBox { background: transparent; }
-QWidget#modelWeightCell QLabel { color: #254C52; font-size: 12px; }
-QComboBox#projectModelWeightBranch { padding: 2px 4px; border: 1px solid #D6E2E5; border-radius: 4px; }
-QToolButton#projectModelImportButton { background: #E8F6F1; border: 1px solid #C5E7DC; border-radius: 4px; color: #006F5D; padding: 4px 8px; font-weight: 600; }
-QToolButton#projectModelImportButton:hover { background: #D2EFE6; }
-QToolButton#projectModelImportButton:disabled { color: #87999C; background: #F3F6F7; }
-QCheckBox#projectModelSelectAllCheckBox { font-size: 12px; color: #455C67; spacing: 5px; }
+QTreeWidget#projectModelBrowserList { font-size: 12px; border: 1px solid #D6E2E5; border-radius: 8px; outline: none; background: white; }
 QTreeWidget#projectModelBrowserList QHeaderView::section { font-size: 12px; padding: 8px 4px; color: #536775; background: #F3F6F8; }
-QTreeWidget#projectModelBrowserList::item:selected { background: #DDF5EE; color: #123C35; }
 QFrame#workflowContextHeader { background: #FFFFFF; border-bottom: 1px solid #DCE4E7; }
 QLabel[libraryGroup=true] { background: #EDF2F5; color: #172B32; font-weight: 700; border-radius: 4px; padding: 8px; }
 QTabBar#workflowTabs { background: #FFFFFF; }
@@ -49,3 +39,26 @@ QFrame#canvasViewTools QToolButton { background: #FFFFFF; border: 0; border-radi
 QFrame#canvasViewTools QToolButton:hover, QFrame#canvasViewTools QToolButton:checked { background: #DDF5EE; }
 QFrame#minimapPanel { background: #FFFFFF; border-top: 1px solid #DCE4E7; }
 QGraphicsView#workflowMinimapView { background: #F4F7F6; border: 1px solid #DCE4E7; border-radius: 5px; }
+
+QFrame#modelDetailSurface { background: #F8FAFB; border: 1px solid #D6E2E5; border-radius: 14px; }
+QFrame#modelDetailSurface QScrollArea, QFrame#modelDetailSurface QScrollArea > QWidget > QWidget { background: transparent; border: none; }
+QFrame#modelDetailSurface QLabel { color: #172B32; background: transparent; border: none; font-size: 14px; }
+QFrame#modelDetailSurface QLabel[detailRole="caption"] { color: #536775; }
+QFrame#modelDetailSurface QLabel[detailRole="meta"] { font-size: 12px; color: #455C67; }
+QFrame#modelDetailSurface QLabel[detailRole="title"] { font-size: 20px; font-weight: 700; }
+QFrame#modelDetailSurface QLabel[detailRole="icon"] { background: #E8F6F1; padding: 10px; border-radius: 10px; }
+QFrame#modelDetailSurface QLabel[detailRole="badge"] { background: white; color: #455C67; font-size: 12px; padding: 7px 10px; border-radius: 6px; }
+QFrame#modelDetailSurface QLabel[detailRole="heading"] { font-weight: 600; font-size: 14px; }
+QFrame#modelDetailSurface QLabel[detailRole="primary"] { color: #087A5C; font-size: 24px; font-weight: 700; }
+QFrame#modelDetailSurface QLabel[detailRole="score"] { font-size: 18px; font-weight: 700; }
+QFrame#modelDetailSurface QLabel[detailRole="available"] { color: #087A5C; font-weight: 600; }
+QFrame#modelDetailSurface QLabel[detailRole="footer"] { border-top: 1px solid #DCE4E7; padding: 14px 16px; color: #536775; }
+QFrame#modelDetailSurface QFrame[detailBox=true] { border-radius: 8px; border: 1px solid #DCE4E7; background: white; }
+QTabBar#modelDetailTabs::tab { font-size: 14px; background: transparent; border-bottom: 1px solid #DCE4E7; color: #536775; padding: 12px 6px; }
+QTabBar#modelDetailTabs::tab:selected { color: #087A5C; border-bottom: 2px solid #087A5C; }
+QFrame#modelDetailSurface QProgressBar { background: #EDF1F3; border: none; border-radius: 4px; }
+QFrame#modelDetailSurface QProgressBar::chunk { background: #0EA67A; border-radius: 4px; }
+QFrame#modelDetailSurface QProgressBar[classColor="0"]::chunk { background: #528DD9; }
+QFrame#modelDetailSurface QProgressBar[classColor="1"]::chunk { background: #D99B32; }
+QFrame#modelDetailSurface QTableWidget { background: transparent; border: none; }
+QFrame#modelDetailSurface QHeaderView::section { border: none; background: #F8FAFB; color: #536775; }

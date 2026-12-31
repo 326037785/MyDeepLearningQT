@@ -7,14 +7,12 @@
 #include <QWidget>
 
 #include <functional>
-#include <set>
+#include <QItemSelectionModel>
 #include <utility>
 #include <vector>
 
 class QAction;
-class QCheckBox;
-class QFrame;
-class QGridLayout;
+class QModelIndex;
 class QLabel;
 class QMenu;
 class QToolButton;
@@ -22,6 +20,9 @@ class QTreeWidget;
 class QTreeWidgetItem;
 
 namespace studio {
+
+class TaskWorkspaceService;
+class ModelDetailWindow;
 
 class ProjectModelBrowser final : public QWidget {
 public:
@@ -39,31 +40,17 @@ public:
 
     void clear_selection();
 
-    QStringList selected_model_ids() const;
-
-    bool multiple_weights_checked() const { return checked_weights_.size() > 1; }
-
-    QString checked_model_id() const;
-
-    const jocelin::model::ModelEntry* checked_model() const;
-
-    void set_checked_model_id(const QString& id);
-
-    void set_model_check_selection(bool enabled);
-
-    void set_branch_check_selection();
-
-    ModelWeightSelection checked_weights() const;
-
+    bool multiple_selected() const;
+    bool row_selected() const;
+    ModelWeightSelection selected_weights() const;
     void set_management_multi_selection(bool enabled);
-
-    void set_model_check_eligible(const QString& id, const QString& weight_id);
 
     void set_management_actions_enabled(bool enabled);
 
-    void set_detail_visible(bool visible);
+    void set_detail_service(const TaskWorkspaceService* service);
+    void refresh_training_metric();
 
-    void set_weight_selection_mode(bool enabled);
+    void set_training_mode() { model_for_training_ = true; }
 
     void set_current_weight(
         const QString& model_id,
@@ -72,11 +59,10 @@ public:
 
     std::function<void(const QString&)> selection_changed;
     std::function<void(const QString&, const QString&)> weight_branch_selection_changed;
-    std::function<void(const QString&, const QString&, QWidget*)> convert_weight_requested;
-    std::function<void(const QString&)> checked_model_changed;
-    std::function<void()> weight_checks_changed;
+    std::function<void(const QString&, const QString&, jocelin::config::WeightType)> convert_weight_requested;
+    std::function<void()> selection_updated;
     std::function<void()> import_requested;
-    std::function<void(const QString&)> export_requested;
+    std::function<void(const ModelWeightSelection&)> export_requested;
     std::function<void(const QString&)> rename_requested;
     std::function<void(const QStringList&)> delete_models_requested;
     std::function<void(const ModelWeightSelection&)> delete_model_weights_requested;
@@ -84,53 +70,41 @@ public:
     std::function<void()> clear_models_requested;
 
 private:
-    void set_row_weight_checks(const jocelin::model::ModelEntry& model, bool checked);
-
-    void weight_checks_updated();
+    void selection_updated_by_user();
+    void select_all_models();
+    void fit_columns();
+    void choose_branch(const QModelIndex& index);
+    void select_range(const QModelIndex& index, Qt::KeyboardModifiers modifiers, bool dragging);
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
     static int column_for_weight_format(jocelin::config::WeightType format);
 
     static QString precision_label(jocelin::model::WeightPrecision precision);
 
-    void set_weight_cell(
-        QTreeWidgetItem* item,
-        int column,
-        const jocelin::model::ModelEntry& model,
-        jocelin::config::WeightType format);
-
-    void add_field(QGridLayout* layout, int row, const QString& name, QLabel*& value);
-
-    void update_detail();
+    void open_details();
+    void populate_details(ModelDetailWindow* popup, const jocelin::model::ModelEntry* model);
+    void refresh_details();
+    void update_actions();
 
     QTreeWidget* table_ = nullptr;
-    QFrame* detail_ = nullptr;
-    QLabel* model_name_ = nullptr;
-    QLabel* task_ = nullptr;
-    QLabel* network_ = nullptr;
-    QLabel* capacity_ = nullptr;
-    QLabel* input_ = nullptr;
-    QLabel* classes_ = nullptr;
-    QLabel* metric_ = nullptr;
-    QLabel* created_ = nullptr;
-    QLabel* weights_ = nullptr;
+    const TaskWorkspaceService* detail_service_ = nullptr;
     QToolButton* details_ = nullptr;
-    QToolButton* import_button_ = nullptr;
-    QToolButton* delete_button_ = nullptr;
-    QCheckBox* select_all_ = nullptr;
+    QList<ModelDetailWindow*> detail_windows_;
+    QLabel* count_ = nullptr;
+    QLabel* selected_count_ = nullptr;
+    QToolButton* convert_button_ = nullptr;
+    QAction* convert_ = nullptr;
     QMenu* management_menu_ = nullptr;
     QAction* import_ = nullptr;
     QAction* export_ = nullptr;
     QAction* rename_ = nullptr;
     QAction* delete_ = nullptr;
-    QAction* delete_cell_ = nullptr;
-    QAction* delete_row_ = nullptr;
-    QAction* clear_ = nullptr;
     std::vector<jocelin::model::ModelEntry> models_;
-    std::set<std::pair<QString, QString>> checked_weights_;
-    bool branch_check_selection_ = false;
-    bool model_check_selection_ = false;
-    QString dropdown_source_id_;
-    bool all_models_selected_ = false;
+    QPersistentModelIndex anchor_;
+    QItemSelection before_drag_;
+    bool dragging_ = false;
+    bool multi_ = false;
+    bool model_for_training_ = false;
     bool management_actions_enabled_ = true;
 };
 
